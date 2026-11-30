@@ -971,11 +971,7 @@ async fn install_sh_is_checked_against_the_signed_lists_installer_entry_not_gith
     let (ev, _) = run_install(&f, r).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
-    let requests = f.fetch.requests();
-    assert!(
-        !requests.iter().any(|u| u.starts_with(GITHUB_RELEASE_API)),
-        "{requests:?}"
-    );
+    assert_no_github_lookup(&f.fetch);
 }
 
 #[tokio::test]
@@ -987,12 +983,54 @@ async fn an_install_sh_that_does_not_match_the_signed_list_is_refused() {
     f.fetch.add(INSTALL_SH_URL, evil.to_vec());
     list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
     f.fetch.add(SIGNED_INSTALL_SH_URL, evil.to_vec());
+    let fetch = f.fetch.clone();
     let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert_no_github_lookup(&fetch);
     assert!(
         reason.contains("does not match the hash the signed release list gives it"),
         "{reason}"
     );
     assert!(reason.contains(SIGNED_INSTALL_SH_URL), "{reason}");
+}
+
+fn assert_no_github_lookup(fetch: &FakeFetch) {
+    let requests = fetch.requests();
+    assert!(
+        !requests.iter().any(|u| u.starts_with(GITHUB_RELEASE_API)),
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_signed_installer_url_that_cannot_be_fetched_fails_without_trying_github() {
+    let mut f = Fakes::standard(&["pi"]);
+    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
+    let fetch = f.fetch.clone();
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(
+        reason.contains("could not fetch install.sh from the URL the signed release list"),
+        "{reason}"
+    );
+    assert!(reason.contains(SIGNED_INSTALL_SH_URL), "{reason}");
+    assert_no_github_lookup(&fetch);
+}
+
+#[tokio::test]
+async fn an_install_sh_whose_size_differs_from_the_signed_list_is_refused() {
+    let mut f = Fakes::standard(&["pi"]);
+    let mut entry = installer_entry(&sha(INSTALL_SH));
+    entry["size"] = json!(INSTALL_SH.len() + 1);
+    list_installer(&mut f, entry);
+    f.fetch.add(SIGNED_INSTALL_SH_URL, INSTALL_SH.to_vec());
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(
+        reason.contains(&format!(
+            "is {} bytes, but the signed release list gives it {}",
+            INSTALL_SH.len(),
+            INSTALL_SH.len() + 1
+        )),
+        "{reason}"
+    );
 }
 
 #[tokio::test]

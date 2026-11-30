@@ -102,8 +102,12 @@ after signing stops the step before anything is downloaded or sent to the printe
 A signed list's `installer` entry (`{url, sha256, size}`, written by HelixScreen's
 `generate-manifest.sh --installer`) is where `helix_install` takes `install.sh` and its hash
 from, so GitHub's release assets play no part in what the printer runs. A script that does not
-match that hash stops the step before anything is sent. A list with no `installer` entry, or
-one read unsigned, leaves `install.sh` to GitHub's asset digest, and the run's log says so.
+match that hash or size, or that cannot be fetched from that URL, stops the step before anything
+is sent; GitHub's copy is never tried in its place. A list with no `installer` entry, or one
+read unsigned, leaves `install.sh` to GitHub's asset digest, and the run's log says so.
+
+Out of scope: a host serving an older list whose signature still verifies (a hold-back). The
+signature proves a list genuine, not that it is the newest.
 
 The HelixScreen release workflow signs the lists with a key of its own (key id
 `A91F86E5AB692257`, held offline), separate from the printer-list key above. Its setup, the

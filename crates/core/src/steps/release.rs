@@ -52,6 +52,8 @@ impl ReleaseManifest {
 pub(crate) struct ReleaseAsset {
     pub(crate) url: String,
     pub(crate) sha256: String,
+    #[serde(default)]
+    pub(crate) size: Option<u64>,
 }
 
 impl ReleaseAsset {
@@ -281,8 +283,9 @@ pub(crate) fn listed_asset(release: &ReleaseManifest, name: &str) -> Option<Arti
 /// Where a release's `install.sh` hash comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptSource {
-    /// The `installer` entry of a release list whose signature verified.
-    SignedList,
+    /// The `installer` entry of a release list whose signature verified, with the size in
+    /// bytes it gives, if any.
+    SignedList { size: Option<u64> },
     /// GitHub's digest of the release asset.
     Github,
 }
@@ -296,7 +299,10 @@ pub(crate) async fn installer_script(
 ) -> Result<(Artifact, ScriptSource), StepOutcome> {
     match &release.installer {
         Some(entry) if release.signed => {
-            return Ok((entry.artifact("install.sh"), ScriptSource::SignedList))
+            return Ok((
+                entry.artifact("install.sh"),
+                ScriptSource::SignedList { size: entry.size },
+            ))
         }
         Some(_) => ctx.log(format!(
             "the release list for {} is unsigned, so install.sh is checked against GitHub's \

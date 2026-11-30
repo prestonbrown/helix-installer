@@ -430,7 +430,7 @@ async fn resolve(
     let script_local = fetch_artifact(ctx.env, &script, &cache, &|_, _| {})
         .await
         .map_err(|e| match (e, source) {
-            (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList) => {
+            (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList { .. }) => {
                 StepOutcome::failed(format!(
                     "install.sh ({}) does not match the hash the signed release list gives it \
                      (expected {expected}, got {got}), so it was not sent to the printer and \
@@ -438,8 +438,28 @@ async fn resolve(
                     script.url
                 ))
             }
+            (DownloadError::Network(e), ScriptSource::SignedList { .. }) => {
+                StepOutcome::failed(format!(
+                    "could not fetch install.sh from the URL the signed release list gives it \
+                     ({}): {e}. GitHub's copy is not tried, because only the signed list's \
+                     hash is trusted for it.",
+                    script.url
+                ))
+            }
             (e, _) => StepOutcome::failed(format!("install.sh: {e}")),
         })?;
+    if let ScriptSource::SignedList { size: Some(want) } = source {
+        let got = std::fs::metadata(&script_local)
+            .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?
+            .len();
+        if got != want {
+            return Err(StepOutcome::failed(format!(
+                "install.sh ({}) is {got} bytes, but the signed release list gives it {want}, \
+                 so it was not sent to the printer and nothing was installed.",
+                script.url
+            )));
+        }
+    }
     // install.sh only understands --progress in newer releases; an older one prints its usage
     // and exits, after the upload has already filled the printer's /tmp.
     let script_text = std::fs::read(&script_local)
