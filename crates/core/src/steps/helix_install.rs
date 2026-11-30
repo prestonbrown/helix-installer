@@ -5,10 +5,10 @@
 //! its `HELIX-PROGRESS` lines to the result. The uninstall mode uploads and runs only
 //! `install.sh --uninstall`.
 
-use super::download::fetch_artifact;
+use super::download::{fetch_artifact, DownloadError};
 use super::job::{self, Followed};
 use super::progress::{parse_progress_line, ProgressEvent, StepStatus};
-use super::release::{self, safe_name, ReleaseManifest};
+use super::release::{self, safe_name, ReleaseManifest, ScriptSource};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome, UPDATED_TO_FACT};
 use crate::identify::GENERIC_REFUSE_DOC;
@@ -426,10 +426,20 @@ async fn resolve(
     let Some(cache) = ctx.cache_dir.map(PathBuf::from) else {
         return Err(StepOutcome::failed("no download cache directory is set"));
     };
-    let script = release::github_asset_cached(ctx, &release.tag, "install.sh").await?;
+    let (script, source) = release::installer_script(ctx, &release).await?;
     let script_local = fetch_artifact(ctx.env, &script, &cache, &|_, _| {})
         .await
-        .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?;
+        .map_err(|e| match (e, source) {
+            (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList) => {
+                StepOutcome::failed(format!(
+                    "install.sh ({}) does not match the hash the signed release list gives it \
+                     (expected {expected}, got {got}), so it was not sent to the printer and \
+                     nothing was installed.",
+                    script.url
+                ))
+            }
+            (e, _) => StepOutcome::failed(format!("install.sh: {e}")),
+        })?;
     // install.sh only understands --progress in newer releases; an older one prints its usage
     // and exits, after the upload has already filled the printer's /tmp.
     let script_text = std::fs::read(&script_local)

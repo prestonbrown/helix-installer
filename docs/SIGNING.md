@@ -99,6 +99,12 @@ the tarball a `helix_install` uploads, the K-Touch zip a `serial_flash` writes),
 `crates/core/src/keys.rs`. A missing signature, one made with another key, or a list changed
 after signing stops the step before anything is downloaded or sent to the printer.
 
+A signed list's `installer` entry (`{url, sha256, size}`, written by HelixScreen's
+`generate-manifest.sh --installer`) is where `helix_install` takes `install.sh` and its hash
+from, so GitHub's release assets play no part in what the printer runs. A script that does not
+match that hash stops the step before anything is sent. A list with no `installer` entry, or
+one read unsigned, leaves `install.sh` to GitHub's asset digest, and the run's log says so.
+
 The HelixScreen release workflow signs the lists with a key of its own (key id
 `A91F86E5AB692257`, held offline), separate from the printer-list key above. Its setup, the
 reviewer-gated `release-signing` environment and the secrets, is in the HelixScreen repository

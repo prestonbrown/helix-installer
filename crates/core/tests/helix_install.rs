@@ -923,6 +923,111 @@ async fn an_install_sh_asset_without_a_digest_fails() {
     assert!(reason.contains("digest"), "{reason}");
 }
 
+const SIGNED_INSTALL_SH_URL: &str = "https://releases.helixscreen.org/releases/v1.1.5/install.sh";
+
+/// Republishes both channels' signed lists with `installer` as their `installer` entry.
+fn list_installer(f: &mut Fakes, installer: Value) {
+    let mut list: Value = serde_json::from_slice(&f.release_list).unwrap();
+    list["installer"] = installer;
+    f.release_list = list.to_string().into_bytes();
+    for channel in [Channel::Stable, Channel::Beta] {
+        publish_release_list(&f.fetch, channel, f.release_list.clone());
+    }
+}
+
+/// An `installer` entry naming `install.sh` at its release URL with `sha256`.
+fn installer_entry(sha256: &str) -> Value {
+    json!({ "url": SIGNED_INSTALL_SH_URL, "sha256": sha256, "size": INSTALL_SH.len() })
+}
+
+/// Runs the install to its end and returns that event with the run's log.
+async fn run_install(f: &Fakes, mut r: Runner) -> (Event, String) {
+    f.ssh.script_job(vec![
+        (pl(&["platform", "pi"]).as_str(), None),
+        (pl(&["result", "ok"]).as_str(), None),
+        ("", Some(0)),
+    ]);
+    let (ev, _) = settle(&mut r).await;
+    (ev, format!("{:?}", r.state().log))
+}
+
+fn uploaded_install_sh(f: &Fakes) -> Vec<Vec<u8>> {
+    f.ssh
+        .uploads()
+        .into_iter()
+        .filter(|(path, _)| path.ends_with("/install.sh"))
+        .map(|(_, bytes)| bytes)
+        .collect()
+}
+
+#[tokio::test]
+async fn install_sh_is_checked_against_the_signed_lists_installer_entry_not_github() {
+    // GitHub's digest is wrong: only the signed list's hash can let the script through.
+    let bad = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(b"other")) });
+    let mut f = Fakes::new(&["pi"], bad);
+    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
+    f.fetch.add(SIGNED_INSTALL_SH_URL, INSTALL_SH.to_vec());
+    let r = f.runner("root", install_step(json!("pi")), json!({}));
+    let (ev, _) = run_install(&f, r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
+    let requests = f.fetch.requests();
+    assert!(
+        !requests.iter().any(|u| u.starts_with(GITHUB_RELEASE_API)),
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_install_sh_that_does_not_match_the_signed_list_is_refused() {
+    // The served script and GitHub's digest agree with each other, not with the signed hash.
+    let evil: &[u8] = b"#!/bin/sh\ncase \"$1\" in --progress) ;; esac\nrm -rf /\n";
+    let gh = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(evil)) });
+    let mut f = Fakes::new(&["pi"], gh);
+    f.fetch.add(INSTALL_SH_URL, evil.to_vec());
+    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
+    f.fetch.add(SIGNED_INSTALL_SH_URL, evil.to_vec());
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(
+        reason.contains("does not match the hash the signed release list gives it"),
+        "{reason}"
+    );
+    assert!(reason.contains(SIGNED_INSTALL_SH_URL), "{reason}");
+}
+
+#[tokio::test]
+async fn a_release_list_naming_no_installer_falls_back_to_githubs_digest() {
+    let f = Fakes::standard(&["pi"]);
+    let r = f.runner("root", install_step(json!("pi")), json!({}));
+    let (ev, log) = run_install(&f, r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
+    assert!(
+        f.fetch
+            .requests()
+            .contains(&format!("{GITHUB_RELEASE_API}/{TAG}")),
+        "{:?}",
+        f.fetch.requests()
+    );
+    assert!(log.contains("names no install.sh"), "{log}");
+}
+
+#[tokio::test]
+async fn an_unsigned_lists_installer_entry_is_not_trusted() {
+    // Read without a release key, the list's entry shares the archives' trust domain, so
+    // GitHub's digest still decides: a wrong entry hash does not stop a GitHub-checked script.
+    let mut f = Fakes::standard(&["pi"]);
+    list_installer(&mut f, installer_entry(&sha(b"other")));
+    f.fetch.add(SIGNED_INSTALL_SH_URL, b"other".to_vec());
+    let r = f
+        .runner("root", install_step(json!("pi")), json!({}))
+        .with_release_pubkey(None);
+    let (ev, log) = run_install(&f, r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
+    assert!(log.contains("is unsigned"), "{log}");
+}
+
 #[tokio::test]
 async fn a_release_without_install_sh_fails() {
     let other = json!({ "name": "README.md", "browser_download_url": "https://example.invalid/r", "digest": "sha256:00" });

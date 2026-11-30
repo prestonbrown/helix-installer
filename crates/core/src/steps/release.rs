@@ -28,6 +28,12 @@ pub(crate) struct ReleaseManifest {
     version: Option<String>,
     pub(crate) tag: String,
     pub(crate) assets: BTreeMap<String, ReleaseAsset>,
+    /// The release's `install.sh`, when the list names one.
+    #[serde(default)]
+    installer: Option<ReleaseAsset>,
+    /// Whether the list's signature verified against the release key before it was parsed.
+    #[serde(skip)]
+    signed: bool,
 }
 
 impl ReleaseManifest {
@@ -177,7 +183,10 @@ pub(crate) async fn newest(
     for &channel in channels {
         let list_url = releases_manifest_url(channel);
         let release: ReleaseManifest = match release_key {
-            Some(key) => fetch_signed_release_list(env, key, channel, &list_url).await?,
+            Some(key) => ReleaseManifest {
+                signed: true,
+                ..fetch_signed_release_list(env, key, channel, &list_url).await?
+            },
             None => fetch_json(env, &list_url, "the release list").await?,
         };
         let version = release.release_version()?;
@@ -267,6 +276,41 @@ pub(crate) fn listed_asset(release: &ReleaseManifest, name: &str) -> Option<Arti
         .values()
         .find(|a| a.file_name() == name)
         .map(|a| a.artifact(name))
+}
+
+/// Where a release's `install.sh` hash comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptSource {
+    /// The `installer` entry of a release list whose signature verified.
+    SignedList,
+    /// GitHub's digest of the release asset.
+    Github,
+}
+
+/// The release's `install.sh` and the source of its hash. A signed list's `installer` entry
+/// decides alone, so writing to GitHub's releases cannot change the script the printer runs;
+/// a list without the entry, or one read unsigned, leaves the hash to GitHub's digest.
+pub(crate) async fn installer_script(
+    ctx: &mut super::StepCtx<'_>,
+    release: &ReleaseManifest,
+) -> Result<(Artifact, ScriptSource), StepOutcome> {
+    match &release.installer {
+        Some(entry) if release.signed => {
+            return Ok((entry.artifact("install.sh"), ScriptSource::SignedList))
+        }
+        Some(_) => ctx.log(format!(
+            "the release list for {} is unsigned, so install.sh is checked against GitHub's \
+             digest",
+            release.tag
+        )),
+        None => ctx.log(format!(
+            "the release list for {} names no install.sh, so it is checked against GitHub's \
+             digest",
+            release.tag
+        )),
+    }
+    let script = github_asset_cached(ctx, &release.tag, "install.sh").await?;
+    Ok((script, ScriptSource::Github))
 }
 
 /// The asset `name` of the GitHub release `tag`, checked against the asset's `digest`.
