@@ -4,7 +4,19 @@
   import { onMount } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
-  import { cardSubtitle, cardTitle, manualModels, readyLine, startLabel, unsupportedLines, whereLine } from "../lib/candidates";
+  import {
+    addressHelp,
+    cardSubtitle,
+    cardTitle,
+    emptyLines,
+    manualModels,
+    noAnswerLines,
+    readyLine,
+    startLabel,
+    unsupportedLines,
+    whereLine,
+    worksInstead,
+  } from "../lib/candidates";
   import Copyable from "../lib/Copyable.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
@@ -66,6 +78,12 @@
     }
   }
 
+  /** Switches to the model-and-address path with this card's address filled in. */
+  function chooseByHand(c: CandidateView) {
+    address = c.address;
+    mode = "manual";
+  }
+
   async function recordPrinter(c: CandidateView) {
     try {
       recording = { name: cardTitle(c), json: await api.recordPrinter(c.key) };
@@ -118,11 +136,10 @@
   {:else if found.length === 0}
     <div class="card empty">
       <h2>No printers found</h2>
-      <p class="muted">
-        Check that the printer is switched on and connected to your Wi-Fi or network cable, then search
-        again. A printer that isn't connected to a network yet won't show up here. A K-Touch plugged in by
-        USB shows up here too; on Windows it may need the CH340 USB driver from WCH first.
-      </p>
+      <p class="muted">The installer looked on your network and on this computer's USB ports.</p>
+      <ul class="tips muted">
+        {#each emptyLines(session.platform) as line}<li>{line}</li>{/each}
+      </ul>
     </div>
   {:else}
     <ul class="found">
@@ -146,8 +163,13 @@
               {@const [status, why] = unsupportedLines(c)}
               <p class="status warn">{status}</p>
               {#if why}<p class="muted small">{why}</p>{/if}
+              {@const instead = worksInstead(c.doc)}
+              {#if instead}<p class="small instead"><strong>What works instead:</strong> {instead}</p>{/if}
             {:else}
-              <p class="status warn">This printer didn't answer.</p>
+              <p class="status warn">{noAnswerLines.status}</p>
+              <ul class="tips muted small">
+                {#each noAnswerLines.checks as line}<li>{line}</li>{/each}
+              </ul>
             {/if}
             {#if session.recordMode}
               <button class="link" onclick={() => recordPrinter(c)}>Record this printer</button>
@@ -160,6 +182,8 @@
               </button>
             {:else if c.status === "unsupported" && c.doc}
               <button onclick={() => openGuide(c.doc!)}>Read the install guide</button>
+            {:else if c.status === "no_answer"}
+              <button onclick={() => chooseByHand(c)}>{noAnswerLines.action}</button>
             {/if}
           </div>
         </li>
@@ -212,10 +236,7 @@
     <input type="text" inputmode="decimal" placeholder="192.168.1.50" bind:value={address} />
   </label>
   {#if addressError}<p class="field-error" role="alert">{addressError}</p>{/if}
-  <p class="muted small">
-    Your printer shows its address on its screen, usually under Settings, then Network or Wi-Fi. It is four
-    numbers with dots between them.
-  </p>
+  <p class="muted small">{addressHelp(manual.models.find((p) => p.id === model))}</p>
 
   <div class="actions sticky">
     <button
@@ -345,6 +366,13 @@
   .field-error {
     color: var(--danger);
     font-weight: 600;
+  }
+  .tips {
+    margin: 0.25rem 0 0;
+    padding-left: 1.2rem;
+  }
+  .instead {
+    margin: 0.25rem 0 0;
   }
   .usb-hint {
     margin-top: 0.75rem;

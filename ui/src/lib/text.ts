@@ -148,3 +148,18 @@ export function setAsideText(set: { count: number; path: string }): string {
   const files = set.count === 1 ? "1 print file is" : `${set.count} print files are`;
   return `Your ${files} safe on the printer in ${set.path}. Finishing the install puts them back, and so does running the installer on this printer again later.`;
 }
+
+/** A running clock: `1:35`, or `1:02:05` past an hour. */
+export function clockText(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/** How long a wait usually takes, in the user's words. */
+export function usuallyText(expectedS: number): string {
+  const minutes = Math.max(1, Math.round(expectedS / 60));
+  return `Usually about ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}

@@ -14,6 +14,8 @@ export interface PrinterView {
   verified: Verified | null;
   /** Found only by its USB id: it cannot be reached by typing an address. */
   usb_only: boolean;
+  /** Where this model shows its network address, for the manual address step. */
+  address_hint: string | null;
 }
 
 export type CandidateStatus = "ready" | "choose" | "unsupported" | "no_answer";
@@ -40,6 +42,8 @@ export interface CandidateView {
 
 export interface AppInfo {
   version: string;
+  /** The OS the app runs on: `macos`, `windows` or `linux`. */
+  platform: string;
   image_base: string | null;
 }
 
@@ -103,6 +107,8 @@ export interface RunInfo {
   step: number;
   total_steps: number;
   step_kind: string | null;
+  /** How long the current step usually takes, when it is a wait with a known duration. */
+  expected_s: number | null;
   committed: boolean;
   guide: string;
   /** Why a run that ended early is done ("1.1.0 is installed, and the newest ..."). */

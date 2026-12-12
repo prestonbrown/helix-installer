@@ -5,7 +5,8 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 export default defineConfig(({ mode }) => ({
   plugins: [svelte()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // The repo root is readable so a test can check the printer list the app ships with.
+  server: { port: 1420, strictPort: true, fs: { allow: [".."] } },
   // The mock layer answers every command and reads the staging printer list and its images
   // from the repo's manifest.
   ...(mode === "mock"

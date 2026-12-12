@@ -9,7 +9,18 @@
   import { openGuide } from "../lib/open";
   import { printerName, session } from "../lib/session.svelte";
   import { signInInput, sudoInput } from "../lib/login";
-  import { confirmHeading, finishScreen, formatBytes, isUrl, keepPowerText, sentence, stepLabel, unchangedLines } from "../lib/text";
+  import {
+    clockText,
+    confirmHeading,
+    finishScreen,
+    formatBytes,
+    isUrl,
+    keepPowerText,
+    sentence,
+    stepLabel,
+    unchangedLines,
+    usuallyText,
+  } from "../lib/text";
   import { nameLines } from "../lib/candidates";
   import type { AdvanceView, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
@@ -32,6 +43,26 @@
 
   const ev = $derived(view?.event ?? null);
   const run = $derived(view?.run ?? null);
+
+  // How long the current wait has been on screen: the clock restarts when the step changes.
+  let waitStep = $state<number | null>(null);
+  let waitStarted = $state(0);
+  let now = $state(Date.now());
+  const waiting = $derived(ev?.event === "progress" && run?.step_kind === "wait_for");
+
+  $effect(() => {
+    if (!waiting || !run) {
+      waitStep = null;
+      return;
+    }
+    if (waitStep !== run.step) {
+      waitStep = run.step;
+      waitStarted = Date.now();
+      now = waitStarted;
+    }
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
 
   /** Sends the answer, then keeps asking while the engine reports progress. */
   async function send(input: Input | null = null) {
@@ -334,6 +365,12 @@
     <section class="card body">
       <h1>{ev.title}</h1>
       {#if ev.detail}<p class="muted">{ev.detail}</p>{/if}
+      {#if waiting}
+        <p class="wait-clock" role="timer">
+          <strong>Waiting {clockText((now - waitStarted) / 1000)}</strong>
+          {#if run?.expected_s}<span class="muted"> {usuallyText(run.expected_s)}</span>{/if}
+        </p>
+      {/if}
       <div class="bar" class:indeterminate={ev.fraction === null}>
         <span style:width={ev.fraction === null ? "35%" : `${Math.round(ev.fraction * 100)}%`}></span>
       </div>
@@ -517,6 +554,9 @@
   }
   .drive-name {
     font-weight: 600;
+  }
+  .wait-clock {
+    margin: 0.5rem 0 0;
   }
   .bar {
     height: 10px;

@@ -88,3 +88,55 @@ export function manualModels(printers: PrinterView[]): { models: PrinterView[]; 
     usbLines: printers.filter((p) => p.usb_only).map((p) => `${p.name}? Plug it in by USB instead.`),
   };
 }
+
+/** What the empty result says to check. The K-Touch driver line is for Windows, the only place
+ * a plugged-in screen needs one; the permission line is for macOS, which hides every device on
+ * the network from an app that was not allowed to look. */
+export function emptyLines(platform: string): string[] {
+  const lines = [
+    "Check that the printer is switched on and on the same network as this computer.",
+    "A printer that isn't connected to a network yet won't show up here.",
+  ];
+  if (platform === "macos") {
+    lines.push("Allow this app under System Settings > Privacy & Security > Local Network, then search again.");
+  }
+  if (platform === "windows") {
+    lines.push("A K-Touch plugged in by USB needs the CH340 USB driver from WCH first.");
+  }
+  return lines;
+}
+
+/** What a card says about a printer that did not answer. */
+export const noAnswerLines = {
+  status: "This printer didn't answer.",
+  checks: [
+    "Check that it is switched on and on the same network as this computer.",
+    "Printers on their stock software often answer nothing. Choose the model and address instead.",
+  ],
+  action: "Choose model and address",
+};
+
+/** The guide section each refused printer's link points at, and what works for it instead. */
+const WORKS_INSTEAD: Record<string, string> = {
+  "snapmaker-u1": "Install by hand with root access. The guide has the steps.",
+  "qidi-with-a-tjc-screen": "Run HelixScreen as a remote screen on a separate touchscreen device.",
+  sovol: "Install by hand, or run HelixScreen as a remote screen.",
+  "elegoo-neptune-4": "Run HelixScreen as a remote screen on a separate touchscreen device.",
+  "elegoo-centauri-carbon": "Flash COSMOS firmware first, then install by hand. Stock firmware can't run it.",
+  "flashforge-creator-5": "Z-Mod and Reforge bring HelixScreen with them. Update it from those.",
+  "anycubic-kobra": "Needs community firmware such as Rinkhals, then a remote screen or an on-device install.",
+};
+
+/** What works instead for a printer the installer turns away, from the section of the
+ * unsupported-printers guide its link names. `null` for any other link. */
+export function worksInstead(doc: string | null): string | null {
+  const m = doc?.match(/\/easy-installer-unsupported\/?#([\w-]+)$/);
+  return (m && WORKS_INSTEAD[m[1]]) || null;
+}
+
+/** The line under the address field: where this model shows its address, or where printers
+ * usually do. */
+export function addressHelp(model: PrinterView | undefined): string {
+  const where = model?.address_hint ?? "Your printer shows its address on its screen, usually under Settings, then Network or Wi-Fi.";
+  return `${where} It is four numbers with dots between them.`;
+}
