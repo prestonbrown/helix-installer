@@ -139,7 +139,7 @@ const withPhotos: CandidateView[] = [
     ...forgex,
     photo: "printers/flashforge-adventurer-5x.png",
     status: "ready",
-    helix_version: "v1.2.0-alpha.11",
+    helix_version: "1.2.0-alpha.11",
     doc: null,
     reason: null,
   },

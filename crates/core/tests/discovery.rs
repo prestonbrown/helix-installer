@@ -401,7 +401,7 @@ async fn a_forgex_install_shows_through_its_release_info() {
     );
     let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
     assert_eq!(f["helix_installed"], json!(true));
-    assert_eq!(f["helix_version"], json!("v1.2.0-alpha.11"));
+    assert_eq!(f["helix_version"], json!("1.2.0-alpha.11"));
 }
 
 #[tokio::test]

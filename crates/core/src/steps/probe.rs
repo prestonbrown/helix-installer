@@ -191,8 +191,13 @@ pub fn release_info_facts(info: &Value) -> Facts {
         return f;
     }
     f.insert("helix_installed".to_string(), Value::Bool(true));
-    if let Some(v) = str_at(info, &["version"]).filter(|v| v.as_str() != Some("")) {
-        f.insert("helix_version".to_string(), v);
+    // The file names the tag ("v1.2.0"); Moonraker's update manager gives the bare version.
+    let version = info
+        .get("version")
+        .and_then(Value::as_str)
+        .map(|v| v.strip_prefix('v').unwrap_or(v));
+    if let Some(v) = version.filter(|v| !v.is_empty()) {
+        f.insert("helix_version".to_string(), Value::String(v.to_string()));
     }
     f
 }
