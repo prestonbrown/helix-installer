@@ -628,3 +628,71 @@ fn a_refusal_puts_a_or_an_before_the_model_name_as_it_is_said() {
     ));
     assert!(picked.contains("an Elegoo Neptune 4"), "{picked}");
 }
+
+/// Two printers share a macro; one is told apart by an object it carries, the other by the
+/// lack of that object, and a refused guard names the one whose objects are unknown.
+fn shared_macro_manifest() -> Manifest {
+    let printer = |id: &str, identify: serde_json::Value, recipe: &str| {
+        serde_json::json!({
+            "id": id, "name": id, "identify": identify,
+            "recipes": [{ "when": { "state": "modded:moonraker" }, "recipe": recipe }],
+            "fallback": { "refuse": true, "doc": "https://example.test/doc" }
+        })
+    };
+    let step = serde_json::json!([{ "type": "info", "text": "x" }]);
+    serde_json::from_value(serde_json::json!({
+        "manifest_version": 1, "min_app_version": "0.1.0",
+        "printers": [
+            printer("with_ifs", serde_json::json!([{ "klipper_objects": { "contains_all": ["macro", "ifs"] } }]), "a"),
+            printer("no_ifs", serde_json::json!([{ "klipper_objects": { "contains": "macro", "without": ["ifs"] } }]), "b"),
+            printer("udp", serde_json::json!([{ "flashforge_udp.model": "X", "klipper_objects": { "lacks": "macro" } }]), "c"),
+        ],
+        "artifacts": {}, "recipes": { "a": step, "b": step, "c": step }
+    }))
+    .unwrap()
+}
+
+fn objects(list: &[&str]) -> Facts {
+    serde_json::from_value(serde_json::json!({ "has_moonraker": true, "klipper_objects": list }))
+        .unwrap()
+}
+
+#[test]
+fn a_contains_condition_can_exclude_objects_that_name_another_printer() {
+    let m = shared_macro_manifest();
+    assert_eq!(
+        identify(&m, &objects(&["macro", "ifs"])),
+        recipe("with_ifs", modded(), "a")
+    );
+    assert_eq!(
+        identify(&m, &objects(&["macro"])),
+        recipe("no_ifs", modded(), "b")
+    );
+}
+
+#[test]
+fn a_lacks_condition_matches_a_printer_that_reports_nothing_for_the_fact() {
+    let m = shared_macro_manifest();
+    let mut f: Facts = serde_json::from_value(
+        serde_json::json!({ "has_moonraker": true, "flashforge_udp.model": "X" }),
+    )
+    .unwrap();
+    assert_eq!(identify(&m, &f), recipe("udp", modded(), "c"));
+    f.insert("klipper_objects".into(), serde_json::json!(["macro"]));
+    assert_ne!(identify(&m, &f), recipe("udp", modded(), "c"));
+}
+
+#[test]
+fn a_lacks_rule_does_not_turn_every_other_printer_into_a_partial_match_of_a_refused_one() {
+    let mut m = shared_macro_manifest();
+    let udp = m.printers.iter_mut().find(|p| p.id == "udp").unwrap();
+    udp.refused = true;
+    udp.recipes.clear();
+    assert!(matches!(
+        identify(&m, &objects(&["extruder"])),
+        Identified::Refuse {
+            printer_id: None,
+            ..
+        }
+    ));
+}

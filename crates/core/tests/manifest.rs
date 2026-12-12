@@ -143,7 +143,7 @@ fn cond_type_follows_the_key() {
     }
     assert!(matches!(
         &m.printers[0].identify[1]["plugins"],
-        Cond::Contains { contains } if contains == "klipper"
+        Cond::Contains { contains, .. } if contains == "klipper"
     ));
     assert!(matches!(
         &m.printers[0].recipes[0].when["fw_version"],
@@ -186,7 +186,7 @@ fn manifest_round_trips_through_json() {
     ));
     assert!(matches!(
         &again.printers[0].identify[1]["plugins"],
-        Cond::Contains { contains } if contains == "klipper"
+        Cond::Contains { contains, .. } if contains == "klipper"
     ));
 }
 
