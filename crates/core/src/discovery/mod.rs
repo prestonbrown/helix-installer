@@ -6,6 +6,7 @@
 pub mod flashforge;
 pub mod mdns;
 pub mod sweep;
+pub mod target;
 pub mod usb;
 
 use crate::facts::Facts;
@@ -114,6 +115,16 @@ pub fn manual_host(ip: &str) -> Result<Host> {
     ip.parse::<IpAddr>()
         .map(|a| Host::new(a.to_string()))
         .map_err(|_| TransportError::Protocol(format!("not an IP address: {ip:?}")))
+}
+
+/// The printers answering on Moonraker's port in the one network the user typed.
+pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Vec<Candidate> {
+    let hosts = sweep::sweep(env.net.as_ref(), &[net], window).await;
+    futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Asks Moonraker what it can see. `None` when it answers none of the questions.

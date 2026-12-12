@@ -18,7 +18,7 @@
 use async_trait::async_trait;
 use helix_installer_core::app_log::AppLog;
 use helix_installer_core::bundle::support_bundle_with_app_log;
-use helix_installer_core::discovery::{self, Candidate};
+use helix_installer_core::discovery::{self, target, Candidate};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{identify, identify_as, start_state, Identified, StartState};
 use helix_installer_core::manifest::{
@@ -51,6 +51,8 @@ pub enum ErrorKind {
     UnknownPrinter,
     UnknownRun,
     NotAnAddress,
+    /// The network the user typed is public or wider than a /24, so it is not searched.
+    NetworkRefused,
     /// The printer cannot be named from what it answers; the user must pick its model.
     ChooseModel,
     /// Identification refused this printer; `doc` is the guide to follow instead.
@@ -666,6 +668,40 @@ impl AppCore {
         Ok(view)
     }
 
+    /// Looks through the one private network the user typed (`192.168.30.0/24`, `192.168.30.x`)
+    /// for printers, and holds what answers like `discover` does. Only a typed network is ever
+    /// searched here; a plain address or anything public or wider than a /24 is refused.
+    pub async fn search_network(&self, text: &str) -> Result<Vec<CandidateView>, CommandError> {
+        let m = self.manifest().await?;
+        let iface = match target::parse_target(text) {
+            Ok(target::Target::Network(iface)) => iface,
+            Ok(target::Target::Address(_)) | Err(target::TargetError::Unreadable) => {
+                return Err(CommandError::new(
+                    ErrorKind::NotAnAddress,
+                    format!("not a network: {:?}", text.trim()),
+                ))
+            }
+            Err(e @ target::TargetError::Refused(_)) => {
+                return Err(CommandError::new(ErrorKind::NetworkRefused, e.to_string()))
+            }
+        };
+        let found = discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME).await;
+        let views: Vec<CandidateView> = found.iter().map(|c| self.view(&m.manifest, c)).collect();
+        self.log(
+            &format!("network {} found {} printers", iface.ip, views.len()),
+            &[],
+        );
+        for v in &views {
+            self.log(&format!("  {}", describe(v)), &[]);
+        }
+        let mut held = self.candidates.lock().unwrap_or_else(|e| e.into_inner());
+        for c in found {
+            held.retain(|h| h.key != c.key);
+            held.push(c);
+        }
+        Ok(views)
+    }
+
     /// A run id that names no saved run: the time plus a counter, so ids sort by start.
     fn new_run_id(&self) -> String {
         let ms = self
@@ -931,6 +967,14 @@ pub mod ipc {
         ip: String,
     ) -> Result<CandidateView, CommandError> {
         core.add_manual_host(&ip).await
+    }
+
+    #[tauri::command]
+    pub async fn search_network(
+        core: Core<'_>,
+        text: String,
+    ) -> Result<Vec<CandidateView>, CommandError> {
+        core.search_network(&text).await
     }
 
     #[tauri::command]

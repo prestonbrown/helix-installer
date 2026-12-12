@@ -654,6 +654,7 @@ impl Clock for FakeClock {
 #[derive(Default)]
 pub struct FakeNet {
     answers: Mutex<HashMap<(String, u16), Option<String>>>,
+    asked: Mutex<Vec<(String, u16)>>,
 }
 
 impl FakeNet {
@@ -663,6 +664,10 @@ impl FakeNet {
     /// The port accepts connections and sends `banner` as its first line (`None`: silent).
     pub fn answer(&self, addr: &str, port: u16, banner: Option<&str>) {
         lock(&self.answers).insert((addr.into(), port), banner.map(str::to_string));
+    }
+    /// Every (address, port) a connection was tried to, in order.
+    pub fn asked(&self) -> Vec<(String, u16)> {
+        lock(&self.asked).clone()
     }
 }
 
@@ -674,6 +679,7 @@ impl Net for FakeNet {
         port: u16,
         _timeout: Duration,
     ) -> Result<Option<String>> {
+        lock(&self.asked).push((host.addr.clone(), port));
         lock(&self.answers)
             .get(&(host.addr.clone(), port))
             .cloned()

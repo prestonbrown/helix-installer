@@ -31,6 +31,10 @@ const install = async (page) => {
   await page.getByRole("button", { name: "Install HelixScreen" }).first().click();
 };
 
+// The manual screen is longer than the window; its sticky button bar would otherwise sit over
+// the network field in a full-page capture.
+const tall = (p) => p.setViewportSize({ width: p.viewportSize().width, height: 1500 });
+
 const shots = [
   ["picker", "picker", async (p) => p.waitForSelector(".candidate >> nth=2")],
   [
@@ -41,6 +45,64 @@ const shots = [
       await p.getByRole("button", { name: "My printer isn't listed" }).click();
       await p.getByRole("radio", { name: /Creality K1/ }).click();
       await p.getByPlaceholder("192.168.1.50").fill("192.168.1.50");
+    },
+  ],
+  [
+    "picker-network",
+    "picker",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("192.168.30.x");
+    },
+  ],
+  [
+    "picker-network-refused",
+    "picker",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("8.8.8.0/24");
+      await p.getByRole("button", { name: "Search this network" }).click();
+      await p.getByRole("alert").waitFor();
+    },
+  ],
+  [
+    "picker-network-unreadable",
+    "picker",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("my printer");
+      await p.getByRole("button", { name: "Search this network" }).click();
+      await p.getByRole("alert").waitFor();
+    },
+  ],
+  [
+    "picker-network-found",
+    "picker_forgex",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("192.168.30.0/24");
+      await p.getByRole("button", { name: "Search this network" }).click();
+      await p.waitForSelector(".candidate >> nth=2");
+    },
+  ],
+  [
+    "picker-network-empty",
+    "picker",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("10.9.0.x");
+      await p.getByRole("button", { name: "Search this network" }).click();
+      await p.getByRole("status").waitFor();
     },
   ],
   ["confirm", "confirm", async (p) => (await install(p), p.getByRole("button", { name: "Continue" }).waitFor())],

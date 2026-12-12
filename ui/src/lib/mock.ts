@@ -515,6 +515,17 @@ export function install(): void {
       }
       case "add_manual_host":
         return { ...found[0], key: String(a.ip), address: String(a.ip) };
+      case "search_network": {
+        const text = String(a.text).trim();
+        if (/^8\./.test(text) || text.endsWith("/16")) {
+          throw { kind: "network_refused", message: "only a private network can be searched", doc: null };
+        }
+        if (!/^\d+\.\d+\.\d+\.(x|0\/\d+)$/i.test(text)) {
+          throw { kind: "not_an_address", message: `not a network: "${text}"`, doc: null };
+        }
+        const list = text.startsWith("10.9.") ? [] : [found[0], forgex];
+        return new Promise((resolve) => setTimeout(() => resolve(list), 300));
+      }
       case "start_run":
         return "run-mock";
       case "advance": {

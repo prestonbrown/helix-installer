@@ -75,6 +75,21 @@ describe("addManualHost", () => {
   });
 });
 
+describe("searchNetwork", () => {
+  it("sends the typed network and returns what was found", async () => {
+    invoke.mockResolvedValueOnce([{ key: "10.0.0.9" }]);
+    expect(await api.searchNetwork("10.0.0.x")).toEqual([{ key: "10.0.0.9" }]);
+    expect(invoke).toHaveBeenCalledWith("search_network", { text: "10.0.0.x" });
+  });
+  it("tells a refused network what can be searched", async () => {
+    rejectWith("network_refused", "only a private network can be searched");
+    const e = await failure(api.searchNetwork("8.8.8.0/24"));
+    expect(e.kind).toBe("network_refused");
+    expect(e.message).toMatch(/home or office network/);
+    expect(e.message).toMatch(/254/);
+  });
+});
+
 describe("startRun", () => {
   it("sends the key and a null model when none is picked", async () => {
     invoke.mockResolvedValueOnce("run-1");

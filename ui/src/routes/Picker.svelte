@@ -24,6 +24,10 @@
   const manual = $derived(manualModels(session.printers));
   let address = $state("");
   let addressError = $state<string | null>(null);
+  let network = $state("");
+  let networkError = $state<string | null>(null);
+  /** The network last searched when nothing on it answered. */
+  let emptyNetwork = $state<string | null>(null);
 
   async function search() {
     searching = true;
@@ -60,6 +64,27 @@
     } catch (e) {
       const err = e as ApiError;
       if (err.kind === "not_an_address") addressError = err.message;
+      else error = err;
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function searchNetwork() {
+    busy = "network";
+    error = null;
+    networkError = null;
+    try {
+      const typed = network.trim();
+      const hits = await api.searchNetwork(typed);
+      found = [...found.filter((f) => !hits.some((h) => h.key === f.key)), ...hits];
+      emptyNetwork = hits.length === 0 ? typed : null;
+      mode = "list";
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.kind === "not_an_address") {
+        networkError = "That doesn't look like a network. Type it like 192.168.30.0/24 or 192.168.30.x.";
+      } else if (err.kind === "network_refused") networkError = err.message;
       else error = err;
     } finally {
       busy = null;
@@ -106,6 +131,12 @@
   </header>
 
   {#if error}{@render failure(error)}{/if}
+
+  {#if emptyNetwork && !searching}
+    <div class="notice info" role="status">
+      <p>Nothing on {emptyNetwork} looks like a printer. Check that the printer is on that network and switched on.</p>
+    </div>
+  {/if}
 
   {#if searching}
     <div class="searching card">
@@ -177,7 +208,13 @@
   {/if}
 
   <div class="actions">
-    <button disabled={searching} onclick={search}>Search again</button>
+    <button
+      disabled={searching}
+      onclick={() => {
+        emptyNetwork = null;
+        search();
+      }}>Search again</button
+    >
     <button class="link" onclick={() => (mode = "manual")}>My printer isn't listed</button>
   </div>
 {:else}
@@ -216,6 +253,24 @@
     Your printer shows its address on its screen, usually under Settings, then Network or Wi-Fi. It is four
     numbers with dots between them.
   </p>
+
+  <h2 class="second">Or search a network</h2>
+  <p class="muted small">
+    If you don't know the printer's address, search the network it is on. Type the network, like
+    192.168.30.0/24 or 192.168.30.x.
+  </p>
+  <div class="network-row">
+    <label class="field address-field">
+      <span class="visually-hidden">Network to search</span>
+      <input type="text" placeholder="192.168.30.0/24" bind:value={network} />
+    </label>
+    <button disabled={!network.trim() || busy !== null} onclick={searchNetwork}>Search this network</button>
+  </div>
+  {#if networkError}<p class="field-error" role="alert">{networkError}</p>{/if}
+  <ul class="muted small net-rules">
+    <li>Only home and office networks can be searched.</li>
+    <li>It looks at one network of up to 254 addresses.</li>
+  </ul>
 
   <div class="actions sticky">
     <button
@@ -341,6 +396,19 @@
   .address-field {
     max-width: 320px;
     margin-bottom: 0.5rem;
+  }
+  .network-row {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .network-row .address-field {
+    margin-bottom: 0;
+  }
+  .net-rules {
+    margin: 0.5rem 0 0;
+    padding-left: 1.2rem;
   }
   .field-error {
     color: var(--danger);
