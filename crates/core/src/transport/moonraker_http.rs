@@ -124,4 +124,7 @@ impl Moonraker for HttpMoonraker {
         .await
         .map(drop)
     }
+    async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
+        self.get(host, path).await
+    }
 }

@@ -113,6 +113,9 @@ pub trait Moonraker: Send + Sync {
     async fn proc_stats(&self, host: &Host) -> Result<Value>;
     async fn gcode(&self, host: &Host, script: &str) -> Result<()>;
     async fn update_upgrade(&self, host: &Host, name: &str) -> Result<()>;
+    /// Any read-only Moonraker endpoint (`/server/files/roots`, `/server/config`,
+    /// `/server/info`), its `result` unwrapped.
+    async fn get_json(&self, host: &Host, path: &str) -> Result<Value>;
 }
 
 /// The SSH keys this computer could sign in with, as far as can be told without a printer.
@@ -145,6 +148,9 @@ pub trait SshSession: Send {
     ) -> Result<ExecOutput>;
     /// Streams the file with `cat > remote` on an exec channel (no sftp).
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()>;
+    /// Streams the printer's file `remote` into `local` with `cat` on an exec channel and
+    /// returns the bytes written. `local` is left partial on an error; the caller removes it.
+    async fn download(&mut self, remote: &str, local: &Path) -> Result<u64>;
     /// Starts `cmd` detached so it survives the session; `sudo_password`
     /// is fed on stdin.
     async fn spawn_detached(&mut self, cmd: &str, sudo_password: Option<&str>)
