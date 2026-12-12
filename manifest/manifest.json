@@ -291,7 +291,10 @@
       "name": "FlashForge Adventurer 5X",
       "identify": [
         {
-          "flashforge_udp.model": "AD5X"
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "lacks": "gcode_macro SUPPORT_FORGE_X"
+          }
         },
         {
           "klipper_objects": {
@@ -309,7 +312,6 @@
     {
       "id": "ad5x_forgex",
       "name": "FlashForge Adventurer 5X with Forge-X",
-      "refused": true,
       "identify": [
         {
           "cpu_arch": "mips",
@@ -333,6 +335,29 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      "refused": true
+    },
+    {
+      "id": "ad5x_forgex_no_ifs",
+      "name": "FlashForge Adventurer 5X with Forge-X and no IFS module",
+      "refused": true,
+      "identify": [
+        {
+          "cpu_arch": "mips",
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
       }
     },
     {
@@ -344,7 +369,10 @@
         },
         {
           "klipper_objects": {
-            "contains": "gcode_macro SUPPORT_FORGE_X"
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
           }
         },
         {
@@ -428,7 +456,6 @@
     {
       "id": "snapmaker_u1",
       "name": "Snapmaker U1",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -445,7 +472,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#snapmaker-u1"
-      }
+      },
+      "refused": true
     },
     {
       "id": "qidi_tjc",
@@ -504,7 +532,6 @@
     {
       "id": "elegoo_cc1",
       "name": "Elegoo Centauri Carbon",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -516,23 +543,35 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#elegoo-centauri-carbon"
+      },
+      "refused": true
+    },
+    {
+      "id": "flashforge_creator5_reforge",
+      "name": "FlashForge Creator 5 / 5 Pro with Reforge",
+      "refused": true,
+      "identify": [
+        {
+          "klipper_objects": {
+            "contains": "ff_toolchange"
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     },
     {
       "id": "flashforge_creator5",
-      "name": "FlashForge Creator 5 / 5 Pro",
-      "refused": true,
+      "name": "FlashForge Creator 5 / 5 Pro with Z-Mod",
       "identify": [
         {
           "flashforge_udp.model": "Creator5"
         },
         {
           "flashforge_udp.model": "Creator5Pro"
-        },
-        {
-          "klipper_objects": {
-            "contains": "ff_toolchange"
-          }
         },
         {
           "klipper_objects": {
@@ -544,7 +583,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
-      }
+      },
+      "refused": true
     },
     {
       "id": "anycubic_kobra",
