@@ -368,7 +368,15 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       detail: null,
       fraction: null,
     },
-    run: run({ step: 8, step_kind: "wait_for", expected_s: 240, committed: true }),
+    run: run({
+      printer_name: "FlashForge Adventurer 5M",
+      address: "192.168.1.62",
+      host_name: "ad5m",
+      step: 8,
+      step_kind: "wait_for",
+      expected_s: 240,
+      committed: true,
+    }),
   },
   progress: {
     event: {
