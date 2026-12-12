@@ -233,6 +233,7 @@ impl Trace {
                 Prompt::ChooseDrive { .. } => "choose drive".into(),
                 Prompt::Ambiguous { .. } => "ambiguous".into(),
                 Prompt::SudoPassword { user, .. } => format!("sudo password {user}"),
+                Prompt::Backup(_) => "backup".into(),
             })
             .collect()
     }

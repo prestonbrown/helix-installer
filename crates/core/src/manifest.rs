@@ -2,6 +2,7 @@
 
 //! The signed manifest that carries every piece of printer knowledge the installer acts on.
 
+use crate::backup::{Part, Service, Target};
 use crate::cache::sha256_hex;
 use crate::fs_atomic::write_atomic;
 use crate::manifest_sig::verify_signature;
@@ -65,6 +66,17 @@ pub struct Printer {
     /// Absent only on a refused printer.
     #[serde(default)]
     pub restore: Option<RestoreSel>,
+    /// What "Remove HelixScreen" runs on a printer that has it: a restore that takes a backup
+    /// first. Absent: `restore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove: Option<RestoreSel>,
+    /// What each removal or restore recipe puts back in HelixScreen's place ("the stock
+    /// screen", "GuppyScreen"), by recipe id, for the button that starts it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub restores_to: BTreeMap<String, String>,
+    /// The recipe "Restore from a backup" runs: it writes a backup made by this app back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_backup: Option<String>,
     pub fallback: Fallback,
     #[serde(default)]
     pub verified: Option<Verified>,
@@ -570,6 +582,39 @@ pub enum Step {
         #[serde(default)]
         commits: bool,
     },
+    /// Backs up the Moonraker database, config and print files (`parts`) before a step that
+    /// may lose them, once it has checked there is room. `targets` lists where the copy may go:
+    /// the computer, and the printer only when the step it protects leaves the printer's
+    /// gcodes filesystem as it is (`printer_dir`, a hidden folder in the gcodes root). The user
+    /// may skip it; the skip is logged.
+    Backup {
+        parts: Vec<Part>,
+        targets: Vec<Target>,
+        #[serde(default)]
+        printer_dir: Option<String>,
+        /// How this printer stops and starts Moonraker; the database is copied while it is
+        /// stopped.
+        #[serde(default)]
+        moonraker: Option<Service>,
+        /// The database folder, for a Moonraker whose answers do not name it.
+        #[serde(default)]
+        db_dir: Option<String>,
+        #[serde(default)]
+        commits: bool,
+    },
+    /// Writes a backup made by `backup` back to the printer: the user picks one of this
+    /// printer's backups (on the computer, or in `printer_dir` on the printer), and the step
+    /// stops Moonraker, keeps the database it finds as `*.before-restore`, writes the files and
+    /// starts Moonraker again.
+    RestoreBackup {
+        #[serde(default)]
+        printer_dir: Option<String>,
+        moonraker: Service,
+        #[serde(default)]
+        db_dir: Option<String>,
+        #[serde(default)]
+        commits: bool,
+    },
     MoonrakerGcode {
         script: String,
         #[serde(default)]
@@ -642,6 +687,8 @@ impl Step {
             Step::SshLogin { .. } => "ssh_login",
             Step::SshRun { .. } => "ssh_run",
             Step::KeepGcodes { .. } => "keep_gcodes",
+            Step::Backup { .. } => "backup",
+            Step::RestoreBackup { .. } => "restore_backup",
             Step::MoonrakerGcode { .. } => "moonraker_gcode",
             Step::MoonrakerUpdate { .. } => "moonraker_update",
             Step::HelixInstall { .. } => "helix_install",
@@ -671,6 +718,8 @@ impl Step {
             self,
             Step::SshRun { .. }
                 | Step::KeepGcodes { .. }
+                | Step::Backup { .. }
+                | Step::RestoreBackup { .. }
                 | Step::HelixInstall { check: false, .. }
                 | Step::MoonrakerGcode { .. }
                 | Step::MoonrakerUpdate { .. }
@@ -692,6 +741,8 @@ impl Step {
             | Step::SshLogin { commits, .. }
             | Step::SshRun { commits, .. }
             | Step::KeepGcodes { commits, .. }
+            | Step::Backup { commits, .. }
+            | Step::RestoreBackup { commits, .. }
             | Step::MoonrakerGcode { commits, .. }
             | Step::MoonrakerUpdate { commits, .. }
             | Step::HelixInstall { commits, .. }
@@ -699,9 +750,52 @@ impl Step {
         }
     }
 
+    /// The oldest app that can run this step.
+    pub fn min_app_version(&self) -> &'static str {
+        match self {
+            Step::Backup { .. } | Step::RestoreBackup { .. } => BACKUP_APP_VERSION,
+            _ => "0.1.0",
+        }
+    }
+
     /// What is wrong with a step whose fields cannot all be expressed in its JSON type.
     pub fn shape_error(&self) -> Option<&'static str> {
         match self {
+            Step::Backup {
+                parts,
+                targets,
+                printer_dir,
+                moonraker,
+                db_dir,
+                ..
+            } => {
+                if parts.is_empty() || targets.is_empty() {
+                    Some("backup needs at least one part and one target")
+                } else if targets.contains(&Target::Printer) != printer_dir.is_some() {
+                    Some("backup names printer_dir exactly when printer is a target")
+                } else if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
+                    Some("backup's printer_dir is one hidden folder name, like .helix-backups")
+                } else if parts.contains(&Part::Database) && moonraker.is_none() {
+                    Some("backup of the database needs the moonraker stop and start commands")
+                } else if db_dir.as_deref().is_some_and(|d| !d.starts_with('/')) {
+                    Some("backup's db_dir is an absolute path")
+                } else {
+                    None
+                }
+            }
+            Step::RestoreBackup {
+                printer_dir,
+                db_dir,
+                ..
+            } => {
+                if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
+                    Some("restore_backup's printer_dir is one hidden folder name")
+                } else if db_dir.as_deref().is_some_and(|d| !d.starts_with('/')) {
+                    Some("restore_backup's db_dir is an absolute path")
+                } else {
+                    None
+                }
+            }
             Step::Require { range, equals, .. } if range.is_some() == equals.is_some() => {
                 Some("require needs exactly one of range and equals")
             }
@@ -781,6 +875,25 @@ impl Step {
                 ..
             } => Some(Probe::Serial { serial: *serial }),
             _ => None,
+        }
+    }
+}
+
+/// The app version that first runs `backup` and `restore_backup`, and reads the printer
+/// fields `remove`, `restores_to` and `restore_backup`.
+pub const BACKUP_APP_VERSION: &str = "0.2.0";
+
+fn hidden_folder(name: &str) -> bool {
+    name.len() > 1 && name.starts_with('.') && !name.contains('/') && name != ".."
+}
+
+impl Printer {
+    /// The oldest app that reads every field this printer uses.
+    pub fn min_app_version(&self) -> &'static str {
+        if self.remove.is_some() || !self.restores_to.is_empty() || self.restore_backup.is_some() {
+            BACKUP_APP_VERSION
+        } else {
+            "0.1.0"
         }
     }
 }
