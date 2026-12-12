@@ -10,7 +10,9 @@ pub mod usb;
 
 use crate::facts::Facts;
 use crate::manifest::MoonrakerProbe;
-use crate::steps::probe::moonraker_facts;
+use crate::steps::probe::{
+    moonraker_facts, release_info_facts, RELEASE_INFO_DIR, RELEASE_INFO_FILE,
+};
 use crate::transport::{Env, Host, Moonraker, Result, TransportError};
 use serde_json::Value;
 use std::net::IpAddr;
@@ -136,6 +138,18 @@ pub async fn probe_host(mr: &dyn Moonraker, host: &Host) -> Option<Facts> {
             for (k, val) in moonraker_facts(kind, &v) {
                 f.insert(k, val);
             }
+        }
+    }
+    // Forge-X runs HelixScreen outside the update manager; its version file still shows.
+    if let Some(f) = facts
+        .as_mut()
+        .filter(|f| !f.contains_key("helix_installed"))
+    {
+        if let Ok(info) = mr
+            .json_file(host, RELEASE_INFO_DIR, RELEASE_INFO_FILE)
+            .await
+        {
+            f.extend(release_info_facts(&info));
         }
     }
     facts

@@ -18,6 +18,8 @@ struct MoonrakerState {
     update_status: HashMap<String, Value>,
     objects_list: HashMap<String, Value>,
     proc_stats: HashMap<String, Value>,
+    /// (address, "dir/name") to the file's parsed content.
+    json_files: HashMap<(String, String), Value>,
     gcodes: Vec<(String, String)>,
     upgrades: Vec<String>,
     /// Answers `printer_info` gives in turn, the last one repeated; `None` is unreachable.
@@ -72,6 +74,11 @@ impl FakeMoonraker {
     }
     pub fn set_proc_stats(&self, addr: &str, v: Value) {
         lock(&self.state).proc_stats.insert(addr.into(), v);
+    }
+    pub fn set_json_file(&self, addr: &str, dir: &str, name: &str, v: Value) {
+        lock(&self.state)
+            .json_files
+            .insert((addr.into(), format!("{dir}/{name}")), v);
     }
     pub fn set_objects_list(&self, addr: &str, v: Value) {
         lock(&self.state).objects_list.insert(addr.into(), v);
@@ -132,6 +139,13 @@ impl Moonraker for FakeMoonraker {
         lock(&self.state)
             .proc_stats
             .get(&host.addr)
+            .cloned()
+            .ok_or(TransportError::Unreachable)
+    }
+    async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
+        lock(&self.state)
+            .json_files
+            .get(&(host.addr.clone(), format!("{dir}/{name}")))
             .cloned()
             .ok_or(TransportError::Unreachable)
     }

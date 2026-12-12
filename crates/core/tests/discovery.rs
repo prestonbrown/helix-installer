@@ -372,3 +372,75 @@ fn system_info_gives_the_board_model() {
     );
     assert!(!f.contains_key("cpu_model"));
 }
+
+const RELEASE_INFO_DIR: &str = "config/mod_data/helixscreen";
+
+fn forgex_release_info() -> Value {
+    json!({
+        "project_name": "helixscreen",
+        "project_owner": "prestonbrown",
+        "version": "v1.2.0-alpha.11",
+        "asset_name": "helixscreen-ad5m.zip"
+    })
+}
+
+fn forgex_without_update_manager_entry(mr: &FakeMoonraker) {
+    mr.set_printer_info("10.0.0.9", json!({"hostname": "ad5m", "state": "ready"}));
+    mr.set_update_status("10.0.0.9", json!({"version_info": {"klipper": {}}}));
+}
+
+#[tokio::test]
+async fn a_forgex_install_shows_through_its_release_info() {
+    let mr = FakeMoonraker::new();
+    forgex_without_update_manager_entry(&mr);
+    mr.set_json_file(
+        "10.0.0.9",
+        RELEASE_INFO_DIR,
+        "release_info.json",
+        forgex_release_info(),
+    );
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert_eq!(f["helix_installed"], json!(true));
+    assert_eq!(f["helix_version"], json!("v1.2.0-alpha.11"));
+}
+
+#[tokio::test]
+async fn no_release_info_means_not_installed() {
+    let mr = FakeMoonraker::new();
+    forgex_without_update_manager_entry(&mr);
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert!(!f.contains_key("helix_installed"));
+    assert!(!f.contains_key("helix_version"));
+}
+
+#[tokio::test]
+async fn another_projects_release_info_is_not_helixscreen() {
+    let mr = FakeMoonraker::new();
+    forgex_without_update_manager_entry(&mr);
+    mr.set_json_file(
+        "10.0.0.9",
+        RELEASE_INFO_DIR,
+        "release_info.json",
+        json!({"project_name": "klipperscreen", "version": "v0.4.0"}),
+    );
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert!(!f.contains_key("helix_installed"));
+}
+
+#[tokio::test]
+async fn the_update_managers_version_wins_over_release_info() {
+    let mr = FakeMoonraker::new();
+    mr.set_printer_info("10.0.0.9", json!({"hostname": "pi"}));
+    mr.set_update_status(
+        "10.0.0.9",
+        json!({"version_info": {"helixscreen": {"version": "1.0.3"}}}),
+    );
+    mr.set_json_file(
+        "10.0.0.9",
+        RELEASE_INFO_DIR,
+        "release_info.json",
+        forgex_release_info(),
+    );
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert_eq!(f["helix_version"], json!("1.0.3"));
+}
