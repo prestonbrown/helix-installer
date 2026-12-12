@@ -47,6 +47,17 @@ const shots = [
       await p.getByPlaceholder("192.168.1.50").fill("192.168.1.50");
     },
   ],
+  ["picker-photos", "picker_photos", async (p) => (await p.waitForSelector(".candidate >> nth=3"), p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
+  [
+    "picker-photos-models",
+    "picker_photos",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.waitForFunction(() => document.images.length > 5 && [...document.images].every((i) => i.complete && i.naturalWidth > 0));
+    },
+  ],
   [
     "picker-network",
     "picker",

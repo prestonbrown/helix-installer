@@ -130,6 +130,22 @@ const forgex: CandidateView = {
   reason: "this installer cannot put HelixScreen on a FlashForge Adventurer 5X with Forge-X",
 };
 
+/** The picker as it looks with the repo's real printer pictures (`?screen=picker_photos`). A
+ * Forge-X printer that already runs HelixScreen shows its version like any other installed one. */
+const withPhotos: CandidateView[] = [
+  { ...found[0], photo: "printers/creality-k1.png" },
+  { ...found[1], photo: "printers/qidi-q2.png" },
+  {
+    ...forgex,
+    photo: "printers/flashforge-adventurer-5x.png",
+    status: "ready",
+    helix_version: "v1.2.0-alpha.11",
+    doc: null,
+    reason: null,
+  },
+  found[3],
+];
+
 const klipperHost = {
   printer_name: "Raspberry Pi with Klipper",
   address: "192.168.1.163",
@@ -498,9 +514,9 @@ export function install(): void {
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
         }
-        return staging ? stagingPrinters() : printers;
+        return staging || screen === "picker_photos" ? stagingPrinters() : printers;
       case "discover": {
-        const list = screen === "picker_forgex" ? [found[0], forgex, found[3]] : found;
+        const list = screen === "picker_photos" ? withPhotos : screen === "picker_forgex" ? [found[0], forgex, found[3]] : found;
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));
       }
       case "unfinished_runs":
