@@ -1170,7 +1170,25 @@ async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<(), String> {
             }
             fs.write_from(local, &w.to).await?;
         }
-        Place::Printer(from) => fs.copy(from, &w.to).await?,
+        Place::Printer(from) => {
+            match fs.sha256(from).await? {
+                Some(sha) if sha == w.sha256 => {}
+                Some(sha) => {
+                    return Err(format!(
+                        "{from} in the backup is damaged: its sha256 is {sha}, the backup \
+                         recorded {}",
+                        w.sha256
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "the printer cannot compute a sha256, so {from} in the backup cannot be \
+                         checked before it is written back"
+                    ))
+                }
+            }
+            fs.copy(from, &w.to).await?
+        }
     }
     match fs.sha256(&w.to).await? {
         Some(sha) if sha != w.sha256 => Err(format!(

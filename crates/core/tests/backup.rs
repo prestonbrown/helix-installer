@@ -1244,3 +1244,22 @@ async fn an_empty_database_folder_is_refused_and_no_backup_is_made() {
     let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None).await;
     assert!(s.is_ok(), "{s:?}");
 }
+
+#[tokio::test]
+async fn a_damaged_file_in_a_backup_on_the_printer_never_replaces_the_printers_copy() {
+    let mut p = MemPrinter::new();
+    let into = format!("{GC}/.helix-backups");
+    back_up(&mut p, Place::Printer(into.clone()), Scope::All)
+        .await
+        .unwrap();
+    let found = printer_backups(&mut p, &into, "k1").await.remove(0);
+    let Place::Printer(at) = &found.place else {
+        panic!()
+    };
+    let kept = format!("{at}/config/printer.cfg");
+    p.put(&kept, b"[printer]\nkinematics: damaged\n", 100);
+    p.put(&format!("{CFG}/printer.cfg"), b"current", 50);
+    let err = restore_all(&mut p, &found, false).await.unwrap_err();
+    assert!(err.contains("damaged"), "{err}");
+    assert_eq!(p.read(&format!("{CFG}/printer.cfg")).unwrap(), b"current");
+}
