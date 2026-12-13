@@ -359,6 +359,24 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     },
     run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", committed: true, task: "restore_backup" }),
   },
+  moonraker_held: {
+    event: {
+      event: "failed",
+      committed: true,
+      step: 1,
+      reason: "Moonraker did not start again: the printer did not answer",
+      help: null,
+    },
+    run: run({
+      ...q2Run,
+      step: 1,
+      total_steps: 2,
+      step_kind: "restore_backup",
+      committed: true,
+      task: "restore_backup",
+      moonraker_start_by_hand: "sudo systemctl start moonraker",
+    }),
+  },
   removed: {
     event: { event: "done" },
     run: run({

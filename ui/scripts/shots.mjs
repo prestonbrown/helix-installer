@@ -185,6 +185,15 @@ const shots = [
   ["restore-choose", "restore_choose", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-conflict", "restore_conflict", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-progress", "restore_progress", async (p) => (await tall(p), await restore(p), p.waitForSelector(".bar"))],
+  ["moonraker-held", "moonraker_held", async (p) => (await restore(p), p.getByText("I started Moonraker myself").waitFor())],
+  [
+    "moonraker-held-open",
+    "moonraker_held",
+    async (p) => {
+      await restore(p);
+      await p.getByText("I started Moonraker myself").click();
+    },
+  ],
   ["removed", "removed", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
   ["resume-banner", "resume", async (p) => (await p.waitForSelector(".banner"), p.waitForSelector(".candidate"))],
   ["picker-empty-linux", "picker_empty", async (p) => p.getByText("No printers found").waitFor()],

@@ -169,7 +169,7 @@
         <ul>
           <li>The installer then stops trying to start Moonraker.</li>
           {#if run.committed}
-            <li>The install stays listed until you finish it.</li>
+            <li>The {runNoun(run.task)} stays listed until you finish it.</li>
           {:else}
             <li>This {runNoun(run.task)} is closed.</li>
           {/if}
