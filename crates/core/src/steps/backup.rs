@@ -391,12 +391,27 @@ pub fn rename_script(from: &str, to: &str) -> String {
     )
 }
 
+/// Fails when `path` is a symbolic link, a dangling one included: a write through it would
+/// land wherever it points.
+fn refuse_link(path: &str) -> String {
+    format!(
+        "[ -L {p} ] && {{ echo \"{p} is a symbolic link, so it is not written\" >&2; exit 1; }}",
+        p = sh_quote(path)
+    )
+}
+
 pub fn copy_script(from: &str, to: &str) -> String {
     format!(
-        "mkdir -p \"$(dirname {t})\" && cp -p {f} {t}",
+        "{}; mkdir -p \"$(dirname {t})\" && cp -p {f} {t}",
+        refuse_link(to),
         f = sh_quote(from),
         t = sh_quote(to)
     )
+}
+
+/// Makes the folder for `path` and refuses a `path` that is a symbolic link.
+pub fn prepare_write_script(path: &str) -> String {
+    format!("{}; mkdir -p {}", refuse_link(path), sh_quote(&parent(path)))
 }
 
 pub fn list_dirs_script(dir: &str) -> String {
@@ -524,8 +539,9 @@ impl PrinterFs for SshFs<'_, '_> {
     }
 
     async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
-        self.sh(&format!("mkdir -p {}", sh_quote(&parent(path))), SHORT)
-            .await?;
+        self.sh(&prepare_write_script(path), SHORT)
+            .await
+            .map_err(|e| format!("could not write {path}: {e}"))?;
         let sent = match self.ctx.ssh().await {
             Ok(s) => s.upload(local, path).await,
             Err(e) => Err(e),
@@ -1361,6 +1377,29 @@ mod tests {
             fs::canonicalize(&real).unwrap().display()
         );
         assert_eq!(got.trim_end(), want);
+    }
+
+    #[test]
+    fn a_destination_that_is_a_link_is_never_written_through() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        fs::write(&a, "abc").unwrap();
+        let outside = t.path().join("outside");
+        let link = t.path().join("printer.cfg");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let link = link.to_str().unwrap();
+        for script in [
+            copy_script(a.to_str().unwrap(), link),
+            prepare_write_script(link),
+        ] {
+            let out = Command::new("sh").arg("-c").arg(&script).output().unwrap();
+            assert!(!out.status.success(), "{script}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("symbolic link"),
+                "{out:?}"
+            );
+        }
+        assert!(!outside.exists(), "nothing was written through the dangling link");
     }
 
     #[test]
