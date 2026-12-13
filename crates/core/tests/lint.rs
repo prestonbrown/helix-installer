@@ -1091,6 +1091,68 @@ fn with_backups(version: &str) -> Value {
     v
 }
 
+/// `with_backups` plus a "Back up this printer" recipe made of `steps`.
+fn with_backup_task(steps: Value) -> Value {
+    let mut v = with_backups("0.2.0");
+    v["printers"][0]["backup"] = json!("back_up");
+    v["recipes"]["back_up"] = steps;
+    v
+}
+
+#[test]
+fn a_backup_task_takes_its_backup_and_changes_nothing() {
+    let login = json!({"type": "ssh_login", "logins": [], "ask_if_failed": true});
+    assert_eq!(
+        run(
+            with_backup_task(json!([login.clone(), backup_step()])),
+            false
+        ),
+        []
+    );
+    only(
+        with_backup_task(json!([backup_step(), login.clone()])),
+        "last step does not leave the run done",
+    );
+    let errs = run(with_backup_task(json!([login.clone()])), false);
+    assert!(
+        errs.iter().any(|e| e.message.contains("has a backup step")),
+        "{errs:?}"
+    );
+    let errs = run(
+        with_backup_task(json!([
+            {"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": true},
+            backup_step()
+        ])),
+        false,
+    );
+    assert!(
+        errs.iter().any(|e| e.message.contains("changes nothing")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("no point of no return")),
+        "{errs:?}"
+    );
+    let mut v = with_backup_task(json!([backup_step()]));
+    v["min_app_version"] = json!("0.1.0");
+    v["printers"][0].as_object_mut().unwrap().remove("remove");
+    v["printers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("restores_to");
+    v["printers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("restore_backup");
+    let errs = run(v, false);
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("raise min_app_version")),
+        "{errs:?}"
+    );
+}
+
 #[test]
 fn backup_recipes_lint_clean_at_the_app_version_that_runs_them() {
     assert_eq!(run(with_backups("0.2.0"), false), []);

@@ -84,6 +84,13 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
         })
         .collect();
 
+    let backups: BTreeSet<&str> = m
+        .printers
+        .iter()
+        .filter_map(|p| p.backup.as_ref())
+        .flat_map(|r| r.recipes())
+        .collect();
+
     lint_app_version(m, &mut err);
 
     for (id, a) in &m.artifacts {
@@ -109,13 +116,16 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
             m,
             id,
             steps,
-            restores.contains(id.as_str()),
+            restores.contains(id.as_str()) || backups.contains(id.as_str()),
             asset_root,
             !allow_unverified,
             &mut err,
         );
         if removals.contains(id.as_str()) {
             backed_up_first(id, steps, &mut err);
+        }
+        if backups.contains(id.as_str()) {
+            backs_up_only(id, steps, &mut err);
         }
     }
     errs
@@ -154,7 +164,7 @@ fn lint_app_version(m: &Manifest, err: &mut impl FnMut(&str, String)) {
     for p in &m.printers {
         need(
             &p.id,
-            "remove, restores_to, restore_backup or address_hint",
+            "remove, restores_to, restore_backup, backup or address_hint",
             p.min_app_version(),
         );
         need(
@@ -179,12 +189,29 @@ fn backed_up_first(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String))
     }
 }
 
+/// A recipe the "Back up this printer" button runs takes a backup and changes nothing else.
+fn backs_up_only(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String)) {
+    if !steps.iter().any(|s| matches!(s, Step::Backup { .. })) {
+        err(id, "a backup recipe has a backup step".into());
+    }
+    if let Some(i) = first_change(steps) {
+        err(
+            id,
+            format!("a backup recipe changes nothing on the printer, but step {i} does"),
+        );
+    }
+    if steps.iter().any(Step::commits) {
+        err(id, "a backup recipe has no point of no return".into());
+    }
+}
+
 /// A backup kept on the printer can only be put back by a restore that looks in its folder.
 fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, String)) {
     let used = p.recipes.iter().map(|c| c.recipe.as_str()).chain(
         p.restore
             .iter()
             .chain(p.remove.iter())
+            .chain(p.backup.iter())
             .flat_map(|r| r.recipes()),
     );
     let mut kept: Vec<&str> = used
@@ -290,6 +317,11 @@ fn lint_printer(
                 &p.id,
                 format!("restores_to names {name:?}, which is not its restore or remove recipe"),
             );
+        }
+    }
+    for name in p.backup.iter().flat_map(|r| r.recipes()) {
+        if !m.recipes.contains_key(name) {
+            err(&p.id, format!("backup names unknown recipe {name:?}"));
         }
     }
     for name in p.restore_backup.iter().flat_map(|r| r.recipes()) {
@@ -555,7 +587,8 @@ fn is_terminal(s: &Step, is_restore: bool) -> bool {
                 || (is_restore && *target == WaitTarget::KlipperRestart)
         }
         Step::SerialFlash { .. } => true,
-        Step::HelixInstall { .. }
+        Step::Backup { .. }
+        | Step::HelixInstall { .. }
         | Step::MoonrakerUpdate { .. }
         | Step::Require { .. }
         | Step::SshRun { .. }

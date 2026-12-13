@@ -7,8 +7,8 @@
 mod release_list;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    identify, identify_as, remove_for, restore_backup_for, restore_for, Identified, StartState,
-    GENERIC_REFUSE_DOC,
+    backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for, Identified,
+    StartState, GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
 use helix_installer_core::manifest::{Channel, Login, Manifest, Step, WaitTarget};
@@ -2032,6 +2032,7 @@ fn every_install_and_update_recipe_ends_by_seeing_helixscreen_run() {
                 .iter()
                 .chain(p.remove.iter())
                 .chain(p.restore_backup.iter())
+                .chain(p.backup.iter())
         })
         .flat_map(|r| r.recipes())
         .collect();
@@ -4157,4 +4158,45 @@ fn each_removal_backs_up_the_database_folder_its_printer_uses() {
         });
         assert_eq!(db_dir, Some(want.map(String::from)), "{id}");
     }
+}
+
+/// "Back up this printer" takes the backup the printer's removal takes (parts, targets, space
+/// checks, Moonraker service, database folder), chosen by the same facts, and stops there.
+#[test]
+fn every_printer_with_a_removal_can_be_backed_up_alone_as_its_removal_backs_it_up() {
+    let m = staging();
+    let zmod = facts(json!({ "cpu_arch": "armv7l", "klipper_objects": ["zmod", "mcu eboard"] }));
+    let forgex = fleet("ad5m_forgex");
+    let mut seen = 0;
+    for p in m.printers.iter().filter(|p| p.remove.is_some()) {
+        for f in [&forgex, &zmod, &Facts::new()] {
+            let Some(removal) = remove_for(&m, &p.id, f) else {
+                assert_eq!(backup_for(&m, &p.id, f), None, "{}", p.id);
+                continue;
+            };
+            let backup = backup_for(&m, &p.id, f)
+                .unwrap_or_else(|| panic!("{} has no backup for {removal}", p.id));
+            let step = |id: &str| {
+                m.recipes[id].iter().find_map(|s| match s {
+                    Step::Backup { .. } => {
+                        let mut v = serde_json::to_value(s).unwrap();
+                        v.as_object_mut().unwrap().remove("commits");
+                        Some(v)
+                    }
+                    _ => None,
+                })
+            };
+            assert_eq!(
+                step(&backup),
+                step(&removal),
+                "{backup} backs up as {removal}"
+            );
+            assert!(
+                matches!(m.recipes[&backup].last(), Some(Step::Backup { .. })),
+                "{backup} stops after its backup"
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen >= 11, "{seen}");
 }

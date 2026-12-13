@@ -165,6 +165,8 @@ class Build(unittest.TestCase):
         k1["remove"] = "k1_remove"
         k1["restores_to"] = {"k1_remove": "the screen it had before"}
         k1["restore_backup"] = "k1_put_back"
+        k1["backup"] = [{"when": {"cpu_arch": "mips"}, "recipe": "k1_back_up"}]
+        st["recipes"]["k1_back_up"] = [{"type": "backup", "parts": ["config"], "targets": ["computer"]}]
         st["recipes"]["k1_remove"] = [{"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": True}]
         st["recipes"]["k1_put_back"] = [{"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": True}]
         return st
@@ -172,7 +174,7 @@ class Build(unittest.TestCase):
     def test_a_printers_removal_and_restore_runs_stay_out_until_published(self):
         m = pm.build(self.with_tasks(), spec(k1={"recipes": ["k1_update"], "verified": VERIFIED}), images())
         k1 = m["printers"][0]
-        for key in ("remove", "restores_to", "restore_backup"):
+        for key in ("remove", "restores_to", "restore_backup", "backup"):
             self.assertNotIn(key, k1)
         self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore"})
 
@@ -183,11 +185,19 @@ class Build(unittest.TestCase):
         self.assertEqual(k1["remove"], "k1_remove")
         self.assertEqual(k1["restores_to"], {"k1_remove": "the screen it had before"})
         self.assertNotIn("restore_backup", k1)
+        self.assertNotIn("backup", k1)
         self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore", "k1_remove"})
+
+    def test_a_published_backup_task_brings_the_recipes_its_choices_name(self):
+        s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": ["backup"]})
+        m = pm.build(self.with_tasks(), s, images())
+        k1 = m["printers"][0]
+        self.assertEqual(k1["backup"], [{"when": {"cpu_arch": "mips"}, "recipe": "k1_back_up"}])
+        self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore", "k1_back_up"})
 
     def test_a_printer_published_as_refused_has_no_tasks(self):
         m = pm.build(self.with_tasks(), spec(k1={"refuse": True}), images())
-        for key in ("remove", "restores_to", "restore_backup"):
+        for key in ("remove", "restores_to", "restore_backup", "backup"):
             self.assertNotIn(key, m["printers"][0])
         self.assertEqual(m["recipes"], {})
 

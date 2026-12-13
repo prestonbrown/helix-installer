@@ -78,6 +78,10 @@ pub struct Printer {
     /// is chosen by the facts, like `remove`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_backup: Option<RestoreSel>,
+    /// The recipe "Back up this printer" runs: a backup and nothing else. A list is chosen by
+    /// the facts, like `remove`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<RestoreSel>,
     pub fallback: Fallback,
     #[serde(default)]
     pub verified: Option<Verified>,
@@ -936,7 +940,7 @@ impl Step {
 }
 
 /// The app version that first runs `backup` and `restore_backup`, and reads the printer
-/// fields `remove`, `restores_to` and `restore_backup`.
+/// fields `remove`, `restores_to`, `restore_backup` and `backup`.
 pub const BACKUP_APP_VERSION: &str = "0.2.0";
 /// The first app that reads a printer's `address_hint` and a wait's `expected_s`; an older
 /// one refuses a list naming either.
@@ -949,7 +953,11 @@ fn hidden_folder(name: &str) -> bool {
 impl Printer {
     /// The oldest app that reads every field this printer uses.
     pub fn min_app_version(&self) -> &'static str {
-        if self.remove.is_some() || !self.restores_to.is_empty() || self.restore_backup.is_some() {
+        if self.remove.is_some()
+            || !self.restores_to.is_empty()
+            || self.restore_backup.is_some()
+            || self.backup.is_some()
+        {
             BACKUP_APP_VERSION
         } else if self.address_hint.is_some() {
             FIELDS_0_2_APP_VERSION
@@ -973,7 +981,8 @@ impl Printer {
             .chain(self.recipes.iter().map(|c| &c.when))
             .chain(choices(&self.restore))
             .chain(choices(&self.remove))
-            .chain(choices(&self.restore_backup));
+            .chain(choices(&self.restore_backup))
+            .chain(choices(&self.backup));
         if maps
             .flat_map(|m| m.values())
             .any(|c| c.min_app_version() != "0.1.0")

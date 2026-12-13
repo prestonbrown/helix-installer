@@ -78,6 +78,7 @@ const found: CandidateView[] = [
     reason: null,
     remove: null,
     restore_backup: false,
+    backup: false,
   },
   {
     key: "SN-Q2",
@@ -95,6 +96,7 @@ const found: CandidateView[] = [
     reason: null,
     remove: { restores_to: "QIDI's own screen" },
     restore_backup: true,
+    backup: true,
   },
   {
     key: "192.168.1.77",
@@ -112,6 +114,7 @@ const found: CandidateView[] = [
     reason: "printer not recognised",
     remove: null,
     restore_backup: false,
+    backup: false,
   },
   {
     key: "/dev/ttyUSB0",
@@ -129,6 +132,7 @@ const found: CandidateView[] = [
     reason: null,
     remove: null,
     restore_backup: false,
+    backup: false,
   },
 ];
 
@@ -148,6 +152,7 @@ const forgex: CandidateView = {
   reason: "this installer cannot put HelixScreen on a FlashForge Adventurer 5X with Forge-X",
   remove: null,
   restore_backup: false,
+  backup: false,
 };
 
 const silent: CandidateView = {
@@ -166,6 +171,7 @@ const silent: CandidateView = {
   reason: null,
   remove: null,
   restore_backup: false,
+  backup: false,
 };
 
 /** Printers the installer turns away, one per guide section it can send the user to. */
@@ -307,6 +313,36 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       short: null,
     },
     run: run({ ...q2Run, step: 2, total_steps: 6, step_kind: "backup", task: "remove" }),
+  },
+  backup_only: {
+    event: {
+      event: "need_input",
+      prompt: "backup",
+      parts: backupParts,
+      computer: computerRoom,
+      printer: printerRoom,
+      printer_note: null,
+      short: null,
+    },
+    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "backup", task: "backup" }),
+  },
+  backed_up: {
+    event: { event: "done" },
+    run: run({
+      ...q2Run,
+      step: 2,
+      total_steps: 2,
+      step_kind: null,
+      task: "backup",
+      finish_notes: [
+        {
+          step: 1,
+          text: "A backup of the print history and settings, printer config and print files is in this folder",
+          warn: false,
+          path: "/home/sam/.local/share/helixscreen-installer/backups/q2-20261213T014200Z",
+        },
+      ],
+    }),
   },
   restore_choose: {
     event: {

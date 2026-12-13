@@ -1096,6 +1096,60 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
     );
 }
 
+#[tokio::test]
+async fn a_printer_with_a_backup_recipe_offers_a_backup_that_runs_only_the_backup() {
+    for installed in [true, false] {
+        let f = Fakes::new();
+        let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = write_manifest_with_tasks(src.path());
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        v["printers"][2]["backup"] = json!("back_up");
+        v["recipes"]["back_up"] = json!([
+            { "type": "backup", "parts": ["config"], "targets": ["computer"] }
+        ]);
+        let bytes = serde_json::to_vec(&v).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+        let mut pi = json!({ "has_moonraker": true, "klipper_hostname": "pi-box" });
+        if installed {
+            pi["helix_installed"] = json!(true);
+            pi["helix_version"] = json!("1.1.0");
+        }
+        let c = AppCore::new(AppConfig {
+            discovery: Arc::new(Fixed(vec![Candidate::new(Host::new(ADDR), facts(pi))])),
+            app_version: "0.2.0".into(),
+            ..config(&f, data.path(), Some(path))
+        });
+        let views = c.discover().await.unwrap();
+        let card = serde_json::to_value(&views[0]).unwrap();
+        assert_eq!(card["backup"], true, "{card}");
+        let run = c
+            .start_task(
+                &views[0].key,
+                None,
+                serde_json::from_value(json!("backup")).unwrap(),
+            )
+            .await
+            .unwrap();
+        let view = c.advance(&run, None).await.unwrap();
+        assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
+        assert_eq!(view.run.total_steps, 1);
+        assert_eq!(serde_json::to_value(view.run.task).unwrap(), "backup");
+    }
+
+    // Without a backup recipe the card offers none.
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core(
+        &f,
+        data.path(),
+        src.path(),
+        json!({ "has_moonraker": true, "klipper_hostname": "pi-box" }),
+    );
+    let views = c.discover().await.unwrap();
+    assert_eq!(serde_json::to_value(&views[0]).unwrap()["backup"], false);
+}
+
 /// `write_manifest_with_tasks` with the restore-from-backup recipe chosen by the OS: Debian
 /// gets `put_back`, anything named Forge-X gets `put_back_forgex`, which starts with a note.
 fn tasks_core_restore_by_facts(f: &Fakes, data: &Path, src: &Path, os: &str) -> AppCore {

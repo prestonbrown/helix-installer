@@ -115,6 +115,15 @@ export function finishScreen(
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
   const folder = kept.find((n) => n.path)?.path ?? null;
+  if (task === "backup") {
+    const made = keptLines.length > 0 || warnings.length > 0;
+    return {
+      heading: made ? "Your printer is backed up" : "No backup was made",
+      lines: [...keptLines, "Nothing on your printer was changed."],
+      folder,
+      warnings,
+    };
+  }
   if (task === "remove" || task === "restore_backup") {
     const restart = `Your ${printerName} may restart on its own.`;
     const back = task === "remove" && restoresTo ? `Your ${printerName} is back on ${restoresTo}. It may restart on its own.` : restart;
@@ -150,6 +159,7 @@ export function finishScreen(
 export function runNoun(task: RunTask | undefined): string {
   if (task === "remove") return "removal";
   if (task === "restore_backup") return "restore";
+  if (task === "backup") return "backup";
   return "install";
 }
 

@@ -451,7 +451,7 @@
     {@const short = room && !(target === "computer" && otherFolder && folder.trim()) ? shortLine(room, scope, target) : null}
     {@const refused = refusalLine(ev, target, otherFolder ? folder : "")}
     <section class="card body">
-      <h1>Back up your printer first</h1>
+      <h1>{run?.task === "backup" ? "Back up your printer" : "Back up your printer first"}</h1>
       <p class="lead">A copy to put back if you want your printer as it is now.</p>
       <ul class="parts">
         {#each ev.parts as p (p.part)}
@@ -510,9 +510,12 @@
             {/if}
           </div>
         {/if}
-        <label class="check skip">
-          <input type="checkbox" bind:checked={skipBackup} /> Continue without a backup
-        </label>
+        <!-- A backup run has nothing to continue to without its backup. -->
+        {#if run?.task !== "backup"}
+          <label class="check skip">
+            <input type="checkbox" bind:checked={skipBackup} /> Continue without a backup
+          </label>
+        {/if}
         {#if skipBackup}
           <div class="notice warn" role="status">
             Nothing is copied. Your print history, settings and config can't be put back later.

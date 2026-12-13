@@ -282,6 +282,12 @@ pub fn restore_backup_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<S
     pick(printer.restore_backup.as_ref()?, f)
 }
 
+/// The recipe "Back up this printer" runs on this printer, chosen by the facts like `remove`.
+pub fn backup_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<String> {
+    let printer = m.printers.iter().find(|p| p.id == printer_id)?;
+    pick(printer.backup.as_ref()?, f)
+}
+
 fn pick(sel: &RestoreSel, f: &Facts) -> Option<String> {
     match sel {
         RestoreSel::Recipe(r) => Some(r.clone()),

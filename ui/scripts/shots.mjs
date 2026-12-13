@@ -42,6 +42,7 @@ const task = (button) => async (page) => {
 };
 const remove = task("Remove HelixScreen");
 const restore = task("Restore from a backup");
+const backUp = task("Back up this printer");
 
 const shots = [
   ["picker", "picker", async (p) => p.waitForSelector(".candidate >> nth=2")],
@@ -182,6 +183,8 @@ const shots = [
       await p.getByText("Nothing is copied").waitFor();
     },
   ],
+  ["backup-only", "backup_only", async (p) => (await tall(p), await backUp(p), p.getByText("Back up your printer").first().waitFor())],
+  ["backed-up", "backed_up", async (p) => (await backUp(p), p.getByText("Your printer is backed up").waitFor())],
   ["restore-choose", "restore_choose", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-conflict", "restore_conflict", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-progress", "restore_progress", async (p) => (await tall(p), await restore(p), p.waitForSelector(".bar"))],

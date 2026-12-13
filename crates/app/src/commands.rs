@@ -22,10 +22,11 @@ use helix_installer_core::bundle::support_bundle_with_app_log;
 use helix_installer_core::discovery::{self, target, Candidate};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    identify, identify_as, remove_for, restore_backup_for, start_state, Identified, StartState,
+    backup_for, identify, identify_as, remove_for, restore_backup_for, start_state, Identified,
+    StartState,
 };
 use helix_installer_core::manifest::{
-    verify_and_parse, Channel, Manifest, ManifestCache, SignedManifest, Step, Verified,
+    verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel, SignedManifest, Step, Verified,
 };
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
@@ -190,6 +191,8 @@ pub struct CandidateView {
     pub remove: Option<RemoveView>,
     /// "Restore from a backup" is offered.
     pub restore_backup: bool,
+    /// "Back up this printer" is offered.
+    pub backup: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +209,8 @@ pub enum Task {
     Remove,
     /// Write a backup this app made back to the printer.
     RestoreBackup,
+    /// Back the printer up, changing nothing on it.
+    Backup,
 }
 
 /// The recipe that does `task` on a printer that is any of `ids`, when they all name the same
@@ -220,6 +225,7 @@ fn shared_task(
         match task {
             Task::Remove => remove_for(m, id, facts),
             Task::RestoreBackup => restore_backup_for(m, id, facts),
+            Task::Backup => backup_for(m, id, facts),
         }
         .filter(|r| m.recipes.contains_key(r))
     };
@@ -281,6 +287,8 @@ pub enum RunKind {
     Remove,
     /// Writes a backup back to the printer.
     RestoreBackup,
+    /// Backs the printer up and changes nothing on it.
+    Backup,
 }
 
 fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
@@ -290,12 +298,13 @@ fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
     if p.recipes.iter().any(|c| c.recipe == recipe_id) {
         return RunKind::Install;
     }
-    if p.restore_backup
-        .iter()
-        .flat_map(|r| r.recipes())
-        .any(|r| r == recipe_id)
-    {
+    let names =
+        |sel: &Option<RestoreSel>| sel.iter().flat_map(|r| r.recipes()).any(|r| r == recipe_id);
+    if names(&p.restore_backup) {
         return RunKind::RestoreBackup;
+    }
+    if names(&p.backup) {
+        return RunKind::Backup;
     }
     let removes = p
         .remove
@@ -735,6 +744,7 @@ impl AppCore {
             reason: None,
             remove: None,
             restore_backup: false,
+            backup: false,
         };
         match identify(m, &c.facts) {
             Identified::Recipe { printer_id, .. } => {
@@ -744,6 +754,7 @@ impl AppCore {
                 }
                 let ids = [printer_id.clone()];
                 view.restore_backup = shared_task(m, &ids, &c.facts, Task::RestoreBackup).is_some();
+                view.backup = shared_task(m, &ids, &c.facts, Task::Backup).is_some();
                 if let StartState::Helix(v) = start_state(&c.facts) {
                     view.helix_version = Some(v);
                     view.remove =
@@ -758,6 +769,7 @@ impl AppCore {
                 // What every model it could be does alike needs no answer from the user.
                 view.restore_backup =
                     shared_task(m, &candidates, &c.facts, Task::RestoreBackup).is_some();
+                view.backup = shared_task(m, &candidates, &c.facts, Task::Backup).is_some();
                 if let StartState::Helix(v) = start_state(&c.facts) {
                     view.helix_version = Some(v);
                     view.remove =

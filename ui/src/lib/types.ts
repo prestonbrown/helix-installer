@@ -42,10 +42,12 @@ export interface CandidateView {
   remove: { restores_to: string | null } | null;
   /** "Restore from a backup" is offered. */
   restore_backup: boolean;
+  /** "Back up this printer" is offered. */
+  backup: boolean;
 }
 
 /** A run that is not an install or update. */
-export type Task = "remove" | "restore_backup";
+export type Task = "remove" | "restore_backup" | "backup";
 
 /** What a run does. */
 export type RunTask = "install" | Task;

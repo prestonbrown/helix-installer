@@ -166,6 +166,21 @@ describe("a removal or a restore", () => {
   });
 });
 
+describe("a backup run", () => {
+  it("is called a backup", () => {
+    expect(runNoun("backup")).toBe("backup");
+    expect(stoppedHeading("backup")).toBe("Backup stopped");
+  });
+  it("finishes by saying where the backup is and that nothing changed", () => {
+    const kept = [{ step: 1, text: "A backup of the printer config is in this folder", warn: false, path: "/b/k1-1" }];
+    const s = finishScreen(null, null, "Creality K1", null, kept, "backup");
+    expect(s.heading).toBe("Your printer is backed up");
+    expect(s.lines).toEqual(["A backup of the printer config is in this folder.", "Nothing on your printer was changed."]);
+    expect(s.folder).toBe("/b/k1-1");
+    expect(finishScreen(null, null, "Creality K1", null, [], "backup").heading).toBe("No backup was made");
+  });
+});
+
 describe("the answers to a question", () => {
   const choice = (label: string, image: string | null = null) => ({ value: label, label, image });
   it("are tiles while every label is short", () => {

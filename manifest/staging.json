@@ -113,7 +113,8 @@
       "restores_to": {
         "generic_remove": "the screen it had before HelixScreen"
       },
-      "restore_backup": "generic_restore_backup"
+      "restore_backup": "generic_restore_backup",
+      "backup": "generic_backup"
     },
     {
       "id": "qidi",
@@ -154,7 +155,8 @@
       "restores_to": {
         "qidi_remove": "QIDI's own screen"
       },
-      "restore_backup": "qidi_restore_backup"
+      "restore_backup": "qidi_restore_backup",
+      "backup": "qidi_backup"
     },
     {
       "id": "k2",
@@ -192,7 +194,8 @@
       "restores_to": {
         "k2_remove": "Creality's own screen"
       },
-      "restore_backup": "k2_restore_backup"
+      "restore_backup": "k2_restore_backup",
+      "backup": "k2_backup"
     },
     {
       "id": "k1",
@@ -236,7 +239,8 @@
       "restores_to": {
         "k1_remove": "the screen it had before HelixScreen (GrumpyScreen or your Helper Script screen)"
       },
-      "restore_backup": "k1_restore_backup"
+      "restore_backup": "k1_restore_backup",
+      "backup": "k1_backup"
     },
     {
       "id": "ad5x",
@@ -298,6 +302,16 @@
           "recipe": "ad5x_remove"
         }
       ],
+      "backup": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_backup"
+        }
+      ],
       "restores_to": {
         "ad5x_remove": "FlashForge's own screen, with ZMOD kept"
       }
@@ -346,6 +360,7 @@
       "restore": "ad5x_forgex_restore",
       "remove": "ad5x_forgex_remove",
       "restore_backup": "ad5x_forgex_restore_backup",
+      "backup": "ad5x_forgex_backup",
       "restores_to": {
         "ad5x_forgex_remove": "Forge-X's own screen"
       }
@@ -514,6 +529,24 @@
           "recipe": "ad5m_zmod_restore_backup"
         }
       ],
+      "backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_backup"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_backup"
+        }
+      ],
       "restores_to": {
         "ad5m_remove": "Forge-X's own screen",
         "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
@@ -660,6 +693,24 @@
           "recipe": "ad5m_zmod_restore_backup"
         }
       ],
+      "backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_backup"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_backup"
+        }
+      ],
       "restores_to": {
         "ad5m_remove": "Forge-X's own screen",
         "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
@@ -701,6 +752,7 @@
       },
       "restore": "u1_restore",
       "remove": "u1_remove",
+      "backup": "u1_backup",
       "restores_to": {
         "u1_remove": "Snapmaker's own screen"
       }
@@ -794,6 +846,7 @@
       "restore": "cc1_restore",
       "remove": "cc1_remove",
       "restore_backup": "cc1_restore_backup",
+      "backup": "cc1_backup",
       "restores_to": {
         "cc1_remove": "the screen COSMOS chooses"
       }
@@ -862,6 +915,7 @@
       "restore": "creator5_restore",
       "remove": "creator5_remove",
       "restore_backup": "creator5_restore_backup",
+      "backup": "creator5_backup",
       "restores_to": {
         "creator5_remove": "Z-Mod's own screen, with HelixScreen kept installed"
       }
@@ -3639,6 +3693,306 @@
         },
         "db_dir": "/usr/data/config/mod_data/database",
         "commits": true
+      }
+    ],
+    "generic_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      }
+    ],
+    "qidi_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      }
+    ],
+    "k2_backup": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root account information. Read the notice, wait the 30 seconds it asks for, then press OK. Leave that screen open: it shows the root password, which the installer may ask for. Then press I've done this.",
+        "image": "k2/root-account.png",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2024"
+          }
+        ],
+        "ask_if_failed": true,
+        "password_hint": "the password shown on the printer's root screen"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
+      }
+    ],
+    "k1_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2023"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S56moonraker_service stop",
+          "start": "/etc/init.d/S56moonraker_service start"
+        }
+      }
+    ],
+    "ad5x_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+        }
+      }
+    ],
+    "ad5x_forgex_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      }
+    ],
+    "ad5m_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/opt/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        }
+      }
+    ],
+    "ad5m_zmod_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+        }
+      }
+    ],
+    "u1_backup": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root access, and switch it on. Then press I've done this. If the printer runs PAXX Extended Firmware, SSH is already on: just press I've done this.",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "snapmaker"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      }
+    ],
+    "cc1_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      }
+    ],
+    "creator5_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/usr/data/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+        }
       }
     ]
   }

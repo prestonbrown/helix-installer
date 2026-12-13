@@ -234,6 +234,11 @@
               {#if c.remove}
                 <button disabled={busy !== null} onclick={() => startTask(c.key, "remove")}>Remove HelixScreen</button>
               {/if}
+              {#if c.backup}
+                <button class="link" disabled={busy !== null} onclick={() => startTask(c.key, "backup")}>
+                  Back up this printer
+                </button>
+              {/if}
               {#if c.restore_backup}
                 <button class="link" disabled={busy !== null} onclick={() => startTask(c.key, "restore_backup")}>
                   Restore from a backup

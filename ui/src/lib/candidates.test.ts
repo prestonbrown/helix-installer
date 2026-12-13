@@ -20,6 +20,7 @@ const candidate = (over: Partial<CandidateView>): CandidateView => ({
   reason: null,
   remove: null,
   restore_backup: false,
+  backup: false,
   ...over,
 });
 

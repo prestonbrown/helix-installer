@@ -13,9 +13,10 @@ Staging holds every printer and recipe. manifest/publish.json names what is publ
                                                hardware run, each with the recipe_sha256 it ran
                                                (manifest-lint --digests), and awaiting_rerun for
                                                offered recipes changed since
-          "tasks": ["remove", "restore_backup"] the printer's removal (`remove`, `restores_to`)
-                                               and restore-from-backup runs to publish; left
-                                               out, the published printer has neither
+          "tasks": ["remove", "restore_backup", "backup"]
+                                               the printer's removal (`remove`, `restores_to`),
+                                               restore-from-backup and backup runs to publish;
+                                               left out, the published printer has none
       },
       "<printer id>": {"refuse": true},        published as refused: identified, installs nothing
       "<refused staging printer>": {}          copied as it is
@@ -40,7 +41,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_KEYS = {"recipes", "route", "verified", "refuse", "tasks"}
 TOP_KEYS = {"printers", "notes", "min_app_version"}
-TASKS = {"remove", "restore_backup"}
+TASKS = {"remove", "restore_backup", "backup"}
 
 
 class SpecError(Exception):
@@ -86,8 +87,9 @@ def drop_tasks(out, tasks):
     if "remove" not in tasks:
         out.pop("remove", None)
         out.pop("restores_to", None)
-    if "restore_backup" not in tasks:
-        out.pop("restore_backup", None)
+    for task in ("restore_backup", "backup"):
+        if task not in tasks:
+            out.pop(task, None)
     return out
 
 
@@ -153,7 +155,7 @@ def build(staging, spec, img_root):
     printers = [publish_printer(p, sel[p["id"]]) for p in staging["printers"] if p["id"] in sel]
     reached = []
     for p in printers:
-        tasks = restore_recipes(p.get("remove")) + restore_recipes(p.get("restore_backup"))
+        tasks = [r for t in ("remove", "restore_backup", "backup") for r in restore_recipes(p.get(t))]
         for r in [c["recipe"] for c in p["recipes"]] + restore_recipes(p.get("restore")) + tasks:
             if r not in reached:
                 reached.append(r)
