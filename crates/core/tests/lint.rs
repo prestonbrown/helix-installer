@@ -1172,6 +1172,30 @@ fn restore_backup_names_a_recipe_that_writes_one_back() {
 }
 
 #[test]
+fn backups_kept_on_the_printer_are_where_its_restore_looks() {
+    let mut v = with_backups("0.2.0");
+    v["recipes"]["remove"][0]["targets"] = json!(["computer", "printer"]);
+    v["recipes"]["remove"][0]["printer_dir"] = json!(".helix_backups");
+    only(
+        v.clone(),
+        "restore_backup recipe \"put_back\" does not look in",
+    );
+    v["recipes"]["put_back"][0]["printer_dir"] = json!(".other");
+    only(
+        v.clone(),
+        "restore_backup recipe \"put_back\" does not look in",
+    );
+    v["recipes"]["put_back"][0]["printer_dir"] = json!(".helix_backups");
+    assert_eq!(run(v.clone(), false), []);
+    v["printers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("restore_backup");
+    v["recipes"].as_object_mut().unwrap().remove("put_back");
+    only(v, "has no restore_backup recipe to put them back");
+}
+
+#[test]
 fn restores_to_names_only_removal_recipes() {
     let mut v = with_backups("0.2.0");
     v["printers"][0]["restores_to"] = json!({"install": "the stock screen"});

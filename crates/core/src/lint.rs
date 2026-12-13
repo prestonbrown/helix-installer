@@ -179,6 +179,57 @@ fn backed_up_first(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String))
     }
 }
 
+/// A backup kept on the printer can only be put back by a restore that looks in its folder.
+fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, String)) {
+    let used = p.recipes.iter().map(|c| c.recipe.as_str()).chain(
+        p.restore
+            .iter()
+            .chain(p.remove.iter())
+            .flat_map(|r| r.recipes()),
+    );
+    let mut kept: Vec<&str> = used
+        .filter_map(|name| m.recipes.get(name))
+        .flatten()
+        .filter_map(|s| match s {
+            Step::Backup { printer_dir, .. } => printer_dir.as_deref(),
+            _ => None,
+        })
+        .collect();
+    kept.sort_unstable();
+    kept.dedup();
+    if kept.is_empty() {
+        return;
+    }
+    let Some(name) = &p.restore_backup else {
+        err(
+            &p.id,
+            format!(
+                "keeps backups on the printer in {} but has no restore_backup recipe to put them back",
+                kept.join(", ")
+            ),
+        );
+        return;
+    };
+    let looks: Vec<&str> = m
+        .recipes
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| match s {
+            Step::RestoreBackup { printer_dir, .. } => printer_dir.as_deref(),
+            _ => None,
+        })
+        .collect();
+    for dir in kept.into_iter().filter(|d| !looks.contains(d)) {
+        err(
+            &p.id,
+            format!(
+                "keeps backups on the printer in {dir}, but its restore_backup recipe {name:?} does not look in {dir}"
+            ),
+        );
+    }
+}
+
 fn lint_printer(
     m: &Manifest,
     p: &Printer,
@@ -249,6 +300,7 @@ fn lint_printer(
             );
         }
     }
+    lint_printer_backup_dirs(m, p, err);
     match &p.verified {
         None if !allow_unverified => err(&p.id, "printer has no verified record".into()),
         Some(v) => {

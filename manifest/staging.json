@@ -3171,6 +3171,7 @@
       },
       {
         "type": "restore_backup",
+        "printer_dir": ".helix_backups",
         "moonraker": {
           "stop": "systemctl stop moonraker",
           "start": "systemctl start moonraker"
@@ -3195,6 +3196,7 @@
       },
       {
         "type": "restore_backup",
+        "printer_dir": ".helix_backups",
         "moonraker": {
           "stop": "systemctl stop moonraker",
           "start": "systemctl start moonraker"
@@ -3225,6 +3227,7 @@
       },
       {
         "type": "restore_backup",
+        "printer_dir": ".helix_backups",
         "moonraker": {
           "stop": "/etc/init.d/moonraker stop",
           "start": "/etc/init.d/moonraker start"
