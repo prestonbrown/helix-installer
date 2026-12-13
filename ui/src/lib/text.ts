@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Wording the screens share, keyed by the manifest step type the engine reports.
-import type { DoneKind, FinishNote } from "./types";
+import type { DoneKind, FinishNote, RunTask } from "./types";
 
 const STEP_LABELS: Record<string, string> = {
   info: "Getting ready",
@@ -18,6 +18,8 @@ const STEP_LABELS: Record<string, string> = {
   moonraker_update: "Updating HelixScreen",
   helix_install: "Installing HelixScreen",
   serial_flash: "Writing HelixScreen to the screen",
+  backup: "Backing up your printer",
+  restore_backup: "Restoring your backup",
 
 };
 
@@ -57,6 +59,8 @@ export function stoppedState(kind: string | null): string {
       return "The printer's software is partly changed. The printer may restart or show an unusual screen until this step finishes.";
     case "wait_for":
       return "The printer has been changed and the installer is waiting for it to start up again. Some printers take a long time to start after an update.";
+    case "restore_backup":
+      return "Only part of the backup was written back. The printer's web pages may not load until the restore finishes.";
     case "moonraker_gcode":
     case "moonraker_update":
       return "The installer asked your printer to switch to HelixScreen, and the switch did not finish. The printer's screen may be blank or restarting.";
@@ -88,9 +92,18 @@ export function finishScreen(
   printerName: string,
   updatedTo: string | null = null,
   kept: FinishNote[] = [],
+  task: RunTask = "install",
 ): { heading: string; lines: string[]; warnings: string[] } {
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
+  if (task === "remove" || task === "restore_backup") {
+    const restart = `Your ${printerName} may restart on its own.`;
+    return {
+      heading: task === "remove" ? "HelixScreen is removed" : "Your backup is restored",
+      lines: [note ? sentence(note) : restart, ...keptLines],
+      warnings,
+    };
+  }
   if (kind === "up_to_date") {
     return {
       heading: "HelixScreen is up to date",
@@ -108,6 +121,19 @@ export function finishScreen(
     ],
     warnings,
   };
+}
+
+/** What the run is called in "Stop the install" and "Install stopped". */
+export function runNoun(task: RunTask | undefined): string {
+  if (task === "remove") return "removal";
+  if (task === "restore_backup") return "restore";
+  return "install";
+}
+
+/** The heading of a run the user stopped before it changed anything. */
+export function stoppedHeading(task: RunTask | undefined): string {
+  const noun = runNoun(task);
+  return `${noun[0].toUpperCase()}${noun.slice(1)} stopped`;
 }
 
 export function isUrl(s: string | null | undefined): s is string {

@@ -9,9 +9,10 @@
   import { openGuide } from "../lib/open";
   import { printerName, session } from "../lib/session.svelte";
   import { signInInput, sudoInput } from "../lib/login";
-  import { confirmHeading, finishScreen, formatBytes, isUrl, keepPowerText, sentence, stepLabel, unchangedLines } from "../lib/text";
+  import { confirmHeading, finishScreen, formatBytes, isUrl, keepPowerText, runNoun, sentence, stepLabel, stoppedHeading, unchangedLines } from "../lib/text";
+  import { canSend, fits, leftOutLine, partLine, partName, roomLine, shortLine, startChoice } from "../lib/backup";
   import { nameLines } from "../lib/candidates";
-  import type { AdvanceView, Input } from "../lib/types";
+  import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
 
   let { runId, onexit }: { runId: string; onexit: () => void } = $props();
@@ -30,6 +31,13 @@
   let loginRefused = $state(false);
   let drive = $state<string | null>(null);
 
+  let target = $state<BackupTarget>("computer");
+  let scope = $state<BackupScope>("all");
+  let folder = $state("");
+  let skipBackup = $state(false);
+  let otherFolder = $state(false);
+  let shownBackup: BackupPrompt | null = null;
+
   const ev = $derived(view?.event ?? null);
   const run = $derived(view?.run ?? null);
 
@@ -46,6 +54,10 @@
         v = await api.advance(runId);
       }
       loginRefused = sentLogin && v.event.event === "need_input" && v.event.prompt === "login";
+      if (v.event.event === "need_input" && v.event.prompt === "backup" && !shownBackup) {
+        shownBackup = v.event;
+        ({ target, scope } = startChoice(v.event));
+      }
       if (v.event.event === "need_input" && v.event.prompt === "login" && !user) {
         user = v.event.user_hint ?? "";
       }
@@ -71,6 +83,12 @@
     send(input);
   }
 
+  function sendBackup(e: SubmitEvent) {
+    e.preventDefault();
+    const other = target === "computer" && otherFolder && folder.trim() ? folder.trim() : null;
+    send({ input: "backup", value: { target, folder: other, scope, skip: skipBackup } });
+  }
+
   function paragraphs(text: string): string[] {
     return text.split(/\n\s*\n/).filter((p) => p.trim());
   }
@@ -83,7 +101,7 @@
 
 {#snippet stopLink()}
   {#if run && !run.committed}
-    <button class="link" disabled={busy} onclick={() => send({ input: "cancel" })}>Stop the install</button>
+    <button class="link" disabled={busy} onclick={() => send({ input: "cancel" })}>Stop the {runNoun(run.task)}</button>
   {/if}
 {/snippet}
 
@@ -330,6 +348,86 @@
         </div>
       {/if}
     </section>
+  {:else if ev.event === "need_input" && ev.prompt === "backup"}
+    {@const left = leftOutLine(ev.parts)}
+    {@const room = target === "computer" ? ev.computer : ev.printer}
+    {@const short = room && !(target === "computer" && otherFolder && folder.trim()) ? shortLine(room, scope, target) : null}
+    <section class="card body">
+      <h1>Back up your printer first</h1>
+      <p class="lead">A copy to put back if you want your printer as it is now.</p>
+      <ul class="parts">
+        {#each ev.parts as p (p.part)}
+          <li class:left={scope === "database_and_config" && p.part === "gcodes"}>
+            <span>{partName(p.part)}</span><span class="muted">{partLine(p)}</span>
+          </li>
+        {/each}
+      </ul>
+      {#if ev.short}<div class="notice danger" role="alert">{sentence(ev.short)}</div>{/if}
+      <form onsubmit={sendBackup}>
+        <fieldset class="targets" disabled={skipBackup}>
+          <legend>Where to keep it</legend>
+          <label class="target" class:selected={target === "computer"}>
+            <input type="radio" name="target" value="computer" bind:group={target} />
+            <span class="target-name">This computer</span>
+            <span class="muted small">{ev.computer.location}</span>
+            <span class="muted small">{roomLine(ev.computer, scope)}</span>
+          </label>
+          {#if ev.printer}
+            <label class="target" class:selected={target === "printer"}>
+              <input type="radio" name="target" value="printer" bind:group={target} />
+              <span class="target-name">The printer</span>
+              <span class="muted small">{ev.printer.location}</span>
+              <span class="muted small">{roomLine(ev.printer, scope)}</span>
+            </label>
+          {:else if ev.printer_note}
+            <p class="muted small"><strong>Not on the printer.</strong> {sentence(ev.printer_note)}</p>
+          {/if}
+        </fieldset>
+        {#if target === "computer" && !skipBackup}
+          <label class="check">
+            <input type="checkbox" bind:checked={otherFolder} /> Save it in another folder
+          </label>
+          {#if otherFolder}
+            <label class="field">
+              <span>Folder on this computer</span>
+              <input type="text" autocomplete="off" spellcheck="false" placeholder={ev.computer.location} bind:value={folder} />
+            </label>
+          {/if}
+        {/if}
+        {#if left && !skipBackup}
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={scope === "database_and_config"}
+              onchange={(e) => (scope = e.currentTarget.checked ? "database_and_config" : "all")}
+            /> Only print history, settings and config
+          </label>
+          <p class="muted small indent">{left}</p>
+        {/if}
+        {#if short && !skipBackup}
+          <div class="notice warn" role="status">
+            <p>{short}</p>
+            {#if left && scope === "all" && fits(room, "database_and_config")}
+              <p>History, settings and config alone fit there.</p>
+            {/if}
+          </div>
+        {/if}
+        <label class="check skip">
+          <input type="checkbox" bind:checked={skipBackup} /> Continue without a backup
+        </label>
+        {#if skipBackup}
+          <div class="notice warn" role="status">
+            Nothing is copied. Your print history, settings and config can't be put back later.
+          </div>
+        {/if}
+        <div class="actions sticky">
+          <button class="primary" type="submit" disabled={busy || !canSend(ev, target, scope, skipBackup, otherFolder ? folder : "")}>
+            {skipBackup ? "Continue without a backup" : "Back up"}
+          </button>
+          {@render stopLink()}
+        </div>
+      </form>
+    </section>
   {:else if ev.event === "progress"}
     <section class="card body">
       <h1>{ev.title}</h1>
@@ -351,6 +449,7 @@
       run?.printer_name ?? "printer",
       run?.updated_to ?? null,
       run?.finish_notes ?? [],
+      run?.task ?? "install",
     )}
     <section class="card body done">
       <div class="badge ok" aria-hidden="true">
@@ -370,7 +469,7 @@
   {:else if ev.event === "refused"}
     <section class="card body">
       {#if ev.cancelled}
-        <h1>Install stopped</h1>
+        <h1>{stoppedHeading(run?.task)}</h1>
         {#each unchangedLines(run?.finish_notes ?? []) as line, i}<p class:lead={i === 0}>{line}</p>{/each}
       {:else}
         <h1>This printer can't be set up automatically</h1>
@@ -388,7 +487,7 @@
     </section>
   {:else if ev.event === "failed" && !ev.committed}
     <section class="card body">
-      <h1>The install stopped</h1>
+      <h1>The {runNoun(run?.task)} stopped</h1>
       {#each unchangedLines(run?.finish_notes ?? []) as line, i}<p class:lead={i === 0}>{line}</p>{/each}
       <p class="muted">What happened: {sentence(ev.reason)}</p>
       {#if ev.help && !isUrl(ev.help)}<p class="help-text">{ev.help}</p>{/if}
@@ -562,6 +661,63 @@
     stroke-width: 2.5;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .parts {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .parts li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .parts li.left {
+    opacity: 0.5;
+    text-decoration: line-through;
+  }
+  .targets {
+    border: 0;
+    padding: 0;
+    margin: 0 0 1rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 0.75rem;
+  }
+  .targets legend {
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+  }
+  .target {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .target input {
+    justify-self: start;
+  }
+  .target.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent);
+    background: var(--accent-soft);
+  }
+  .target-name {
+    font-weight: 600;
+  }
+  .indent {
+    margin: 0.25rem 0 0.75rem 1.6rem;
+  }
+  .skip {
+    margin-top: 1rem;
   }
   /* Help can hold a command on its own line. */
   .help-text {

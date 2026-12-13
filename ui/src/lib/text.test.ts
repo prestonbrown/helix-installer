@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { confirmHeading, finishScreen, setAsideText, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
+import { confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
 
 describe("a K-Touch flashed over USB", () => {
   it("names the step", () => {
@@ -119,5 +119,20 @@ describe("a run that stopped before its point of no return", () => {
     const s = finishScreen("up_to_date", "1.1.0 is installed", "Creality K1", null, [putBack]);
     expect(s.lines).toContain("Nothing else on your printer was changed.");
     expect(s.lines.join(" ")).toMatch(/put back/);
+  });
+});
+
+describe("a removal or a restore", () => {
+  it("is not called an install", () => {
+    expect(runNoun("remove")).toBe("removal");
+    expect(stoppedHeading("restore_backup")).toBe("Restore stopped");
+    expect(stoppedHeading(undefined)).toBe("Install stopped");
+  });
+  it("finishes by saying what it did, not that HelixScreen is installed", () => {
+    const kept = [{ step: 2, text: "a backup is in /b", warn: false }];
+    const s = finishScreen(null, null, "QIDI Q2", null, kept, "remove");
+    expect(s.heading).toBe("HelixScreen is removed");
+    expect(s.lines).toEqual(["Your QIDI Q2 may restart on its own.", "A backup is in /b."]);
+    expect(finishScreen(null, null, "QIDI Q2", null, [], "restore_backup").heading).toBe("Your backup is restored");
   });
 });

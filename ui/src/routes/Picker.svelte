@@ -4,12 +4,12 @@
   import { onMount } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
-  import { cardSubtitle, cardTitle, manualModels, readyLine, startLabel, unsupportedLines, whereLine } from "../lib/candidates";
+  import { cardSubtitle, cardTitle, manualModels, readyLine, removeLine, startLabel, unsupportedLines, whereLine } from "../lib/candidates";
   import Copyable from "../lib/Copyable.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
   import { session } from "../lib/session.svelte";
-  import type { CandidateView, PrinterView } from "../lib/types";
+  import type { CandidateView, PrinterView, Task } from "../lib/types";
 
   let { onstart }: { onstart: (runId: string) => void } = $props();
 
@@ -42,6 +42,18 @@
     error = null;
     try {
       onstart(await api.startRun(key, printerId));
+    } catch (e) {
+      error = e as ApiError;
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function startTask(key: string, task: Task) {
+    busy = key;
+    error = null;
+    try {
+      onstart(await api.startTask(key, task));
     } catch (e) {
       error = e as ApiError;
     } finally {
@@ -135,6 +147,7 @@
             <p class="muted address">{whereLine(c)}</p>
             {#if c.status === "ready"}
               <p class="status ok">{readyLine(c)}</p>
+              {#if c.remove}<p class="muted small">{removeLine(c.remove.restores_to)}</p>{/if}
             {:else if c.status === "choose"}
               <p class="status">Which model is this?</p>
               <div class="choices">
@@ -158,6 +171,14 @@
               <button class="primary" disabled={busy !== null} onclick={() => start(c.key)}>
                 {startLabel(c)}
               </button>
+              {#if c.remove}
+                <button disabled={busy !== null} onclick={() => startTask(c.key, "remove")}>Remove HelixScreen</button>
+              {/if}
+              {#if c.restore_backup}
+                <button class="link" disabled={busy !== null} onclick={() => startTask(c.key, "restore_backup")}>
+                  Restore from a backup
+                </button>
+              {/if}
             {:else if c.status === "unsupported" && c.doc}
               <button onclick={() => openGuide(c.doc!)}>Read the install guide</button>
             {/if}
@@ -305,6 +326,9 @@
   }
   .go {
     flex: none;
+    display: grid;
+    gap: 0.5rem;
+    justify-items: stretch;
   }
   .recording {
     margin-top: 1rem;

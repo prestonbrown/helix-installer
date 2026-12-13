@@ -31,6 +31,13 @@ const install = async (page) => {
   await page.getByRole("button", { name: "Install HelixScreen" }).first().click();
 };
 
+const task = (button) => async (page) => {
+  await page.waitForSelector(".candidate");
+  await page.getByRole("button", { name: button }).first().click();
+};
+const remove = task("Remove HelixScreen");
+const restore = task("Restore from a backup");
+
 const shots = [
   ["picker", "picker", async (p) => p.waitForSelector(".candidate >> nth=2")],
   [
@@ -70,6 +77,30 @@ const shots = [
   ["failed-not-committed", "failed", async (p) => (await install(p), p.getByText("The install stopped").waitFor())],
   ["recovery-kept", "recovery_kept", async (p) => (await install(p), p.getByText("safe on the printer").waitFor())],
   ["recovery", "recovery", async (p) => (await install(p), p.getByText("Get help").waitFor())],
+  ["backup", "backup", async (p) => (await remove(p), p.getByText("Back up your printer first").waitFor())],
+  [
+    "backup-db-only",
+    "backup",
+    async (p) => {
+      await remove(p);
+      await p.getByText("Only print history, settings and config").click();
+    },
+  ],
+  ["backup-short", "backup_short", async (p) => (await remove(p), p.getByText("This backup needs 1.6 GB").waitFor())],
+  ["backup-printer-refused", "backup_wipe", async (p) => (await remove(p), p.getByText("Not on the printer").waitFor())],
+  [
+    "backup-skip",
+    "backup",
+    async (p) => {
+      await remove(p);
+      await p.getByText("Continue without a backup").first().click();
+      await p.getByText("Nothing is copied").waitFor();
+    },
+  ],
+  ["restore-choose", "restore_choose", async (p) => (await restore(p), p.waitForSelector(".answer"))],
+  ["restore-conflict", "restore_conflict", async (p) => (await restore(p), p.waitForSelector(".answer"))],
+  ["restore-progress", "restore_progress", async (p) => (await restore(p), p.waitForSelector(".bar"))],
+  ["removed", "removed", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
   ["resume-banner", "resume", async (p) => (await p.waitForSelector(".banner"), p.waitForSelector(".candidate"))],
   ["no-printer-list", "no_list", async (p) => p.getByText("Can't load the printer list").waitFor()],
 ];

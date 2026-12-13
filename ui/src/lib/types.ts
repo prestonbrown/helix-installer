@@ -36,6 +36,46 @@ export interface CandidateView {
   choices: PrinterView[];
   doc: string | null;
   reason: string | null;
+  /** "Remove HelixScreen" is offered, and what it puts back when the printer list says. */
+  remove: { restores_to: string | null } | null;
+  /** "Restore from a backup" is offered. */
+  restore_backup: boolean;
+}
+
+/** A run that is not an install or update. */
+export type Task = "remove" | "restore_backup";
+
+/** What a run does. */
+export type RunTask = "install" | Task;
+
+export type Part = "database" | "config" | "gcodes";
+export type BackupTarget = "computer" | "printer";
+export type BackupScope = "all" | "database_and_config";
+
+export interface BackupPart {
+  part: Part;
+  files: number;
+  bytes: number;
+}
+
+/** Room for a backup in one place; the engine decides what fits. */
+export interface BackupRoom {
+  location: string;
+  free_bytes: number | null;
+  need_all: number;
+  need_small: number;
+  fits_all: boolean;
+  fits_small: boolean;
+}
+
+export interface BackupPrompt {
+  parts: BackupPart[];
+  computer: BackupRoom;
+  /** Null when a backup cannot go on the printer; `printer_note` says why when it can tell. */
+  printer: BackupRoom | null;
+  printer_note: string | null;
+  /** Why the last choice was refused, with its numbers. */
+  short: string | null;
 }
 
 export interface AppInfo {
@@ -77,7 +117,8 @@ export type Prompt =
     }
   | { prompt: "sudo_password"; user: string; refused: boolean }
   | { prompt: "choose_drive"; drives: Drive[]; needed_bytes: number; message: string | null }
-  | { prompt: "ambiguous"; candidates: string[] };
+  | { prompt: "ambiguous"; candidates: string[] }
+  | ({ prompt: "backup" } & BackupPrompt);
 
 export type RunEvent =
   | ({ event: "need_input" } & Prompt)
@@ -116,6 +157,7 @@ export interface RunInfo {
   finish_notes: FinishNote[];
   /** Print files this run set aside on the printer and has not put back yet. */
   set_aside: { count: number; path: string } | null;
+  task: RunTask;
 }
 
 export interface FinishNote {
@@ -146,4 +188,8 @@ export type Input =
   | { input: "login"; value: { user: string; password: string; passphrase?: string } }
   | { input: "sudo_password"; value: string }
   | { input: "drive"; value: string }
+  | {
+      input: "backup";
+      value: { target: BackupTarget; folder: string | null; scope: BackupScope; skip: boolean };
+    }
   | { input: "cancel" };

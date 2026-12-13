@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { cardSubtitle, cardTitle, manualModels, nameLines, readyLine, startLabel, unsupportedLines, whereLine } from "./candidates";
+import { cardSubtitle, cardTitle, manualModels, nameLines, readyLine, startLabel, unsupportedLines, whereLine, removeLine } from "./candidates";
 import type { CandidateView, PrinterView } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -17,6 +17,8 @@ const candidate = (over: Partial<CandidateView>): CandidateView => ({
   choices: [],
   doc: null,
   reason: null,
+  remove: null,
+  restore_backup: false,
   ...over,
 });
 
@@ -147,5 +149,12 @@ describe("the models to type an address for", () => {
     const m = manualModels([p("k1", "Creality K1"), p("forgex", "AD5X with Forge-X"), p("ktouch", "BTT K-Touch", true)]);
     expect(m.models.map((x) => x.id)).toEqual(["k1", "forgex"]);
     expect(m.usbLines).toEqual(["BTT K-Touch? Plug it in by USB instead."]);
+  });
+});
+
+describe("the removal line on a card", () => {
+  it("says what the printer goes back to when the printer list says", () => {
+    expect(removeLine("QIDI's own screen")).toBe("Removing it backs up the printer, then puts back QIDI's own screen.");
+    expect(removeLine(null)).toBe("Removing it backs up the printer first.");
   });
 });

@@ -23,6 +23,13 @@ export function startLabel(c: CandidateView): string {
   return c.helix_version !== null ? "Update HelixScreen" : "Install HelixScreen";
 }
 
+/** What "Remove HelixScreen" puts back, under the card's status. */
+export function removeLine(restoresTo: string | null): string {
+  return restoresTo
+    ? `Removing it backs up the printer, then puts back ${restoresTo}.`
+    : "Removing it backs up the printer first.";
+}
+
 /** A MAC address, or its last three bytes, glued to the end of a host name by an image that
  * makes names unique (`voron-b827eb1a2b3c`, `k1-dc:a6:32:01:02:03`, `mainsailos-1a2b3c`). Hex
  * that is all digits or all letters reads as part of the name and stays. */
