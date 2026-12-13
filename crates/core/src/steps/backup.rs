@@ -566,6 +566,22 @@ pub fn copy_script(from: &str, to: &str) -> String {
     )
 }
 
+/// Appended to a file's name while it is sent to the printer.
+const SENDING_SUFFIX: &str = ".helix-sending";
+
+/// Puts the file sent as `sending` at `path`. A file already at `path` lends its mode and
+/// owner: the new bytes go into a `cp -p` copy of it, which is then renamed over it, so the
+/// file is never seen half-written.
+pub fn place_script(sending: &str, path: &str) -> String {
+    format!(
+        "t={}; p={}; k=\"$t.keep\"; if [ -f \"$p\" ]; then cp -p \"$p\" \"$k\" && cat \"$t\" > \"$k\" \\
+         && mv \"$k\" \"$p\" && rm -f \"$t\"; else mv \"$t\" \"$p\"; fi \\
+         || {{ rm -f \"$t\" \"$k\"; exit 1; }}",
+        sh_quote(sending),
+        sh_quote(path)
+    )
+}
+
 /// Makes the folder for `path` and refuses a `path` that is a symbolic link.
 pub fn prepare_write_script(path: &str) -> String {
     format!(
@@ -722,17 +738,22 @@ impl PrinterFs for SshFs<'_, '_> {
     }
 
     async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
+        let sending = format!("{path}{SENDING_SUFFIX}");
         self.sh(&prepare_write_script(path), SHORT)
             .await
             .map_err(|e| format!("could not write {path}: {e}"))?;
         let sent = match self.ctx.ssh().await {
-            Ok(s) => s.upload(local, path).await,
+            Ok(s) => s.upload(local, &sending).await,
             Err(e) => Err(e),
         };
         sent.map_err(|e| {
             self.ctx.drop_ssh();
             format!("could not write {path}: {e}")
-        })
+        })?;
+        self.sh(&place_script(&sending, path), LONG)
+            .await
+            .map(drop)
+            .map_err(|e| format!("could not write {path}: {e}"))
     }
 
     async fn copy(&mut self, from: &str, to: &str) -> Result<(), String> {

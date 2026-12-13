@@ -1346,6 +1346,28 @@ mod local_shell {
     }
 
     #[tokio::test]
+    async fn a_restored_file_keeps_the_mode_of_the_file_it_replaces() {
+        use std::os::unix::fs::PermissionsExt;
+        let lab = Lab::new();
+        let cfg = lab.printer.join("config/printer.cfg");
+        let mut r = restore_started_after(&lab, lab.service(), || {
+            // Changed since the backup, but older, so it is written back without a question.
+            std::fs::write(&cfg, "[printer]\nchanged\n").unwrap();
+            let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+            let f = std::fs::File::options().write(true).open(&cfg).unwrap();
+            f.set_modified(old).unwrap();
+            f.set_permissions(std::fs::Permissions::from_mode(0o640))
+                .unwrap();
+        })
+        .await;
+        let ev = settle(&mut r, None).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "[printer]\n");
+        let mode = std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640, "{mode:o}");
+    }
+
+    #[tokio::test]
     async fn a_backup_taken_earlier_in_the_run_says_so() {
         let lab = Lab::new();
         let mut steps = lab.backup_recipe(json!(["computer"]));
