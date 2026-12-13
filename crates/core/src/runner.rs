@@ -353,7 +353,9 @@ impl Runner {
         // Moonraker left stopped by a backup or restore that is no longer under way (the app
         // closed, or the step failed) is started again before any step runs.
         if self.state.moonraker_stopped.is_some() && !self.session.backup_holds_moonraker() {
-            if let Some(ev) = self.restart_held_moonraker(&manifest, steps.len(), input.take()).await
+            if let Some(ev) = self
+                .restart_held_moonraker(&manifest, steps.len(), input.take())
+                .await
             {
                 return ev;
             }

@@ -177,7 +177,10 @@ impl Moonraker for FakeMoonraker {
     }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
         let mut st = lock(&self.state);
-        if let Some(q) = st.json_script.get_mut(&(host.addr.clone(), path.to_string())) {
+        if let Some(q) = st
+            .json_script
+            .get_mut(&(host.addr.clone(), path.to_string()))
+        {
             let answer = if q.len() > 1 {
                 q.pop_front().flatten()
             } else {

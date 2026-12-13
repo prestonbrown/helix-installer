@@ -754,10 +754,7 @@ impl BackupJob {
             .iter()
             .position(|i| i.part != Part::Database)
             .map_or(self.items.len(), |n| self.next + n);
-        let old: u64 = self.items[self.next..end]
-            .iter()
-            .map(|i| i.size)
-            .sum();
+        let old: u64 = self.items[self.next..end].iter().map(|i| i.size).sum();
         let fresh: Vec<Item> = now
             .iter()
             .map(|f| Item {
@@ -1254,9 +1251,9 @@ impl RestoreJob {
                 .get(self.next)
                 .is_none_or(|n| n.part != Part::Database);
             if self.moonraker == Hold::Stopped && db_done {
-                fs.moonraker(true)
-                    .await
-                    .map_err(|e| format!("Moonraker did not start again after the database was written: {e}"))?;
+                fs.moonraker(true).await.map_err(|e| {
+                    format!("Moonraker did not start again after the database was written: {e}")
+                })?;
                 self.moonraker = Hold::Running;
             }
         }

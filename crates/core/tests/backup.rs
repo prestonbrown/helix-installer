@@ -1184,7 +1184,9 @@ async fn an_idle_printer_backs_up_in_every_state_that_is_not_a_print() {
 /// Advances past the backup prompt until the step has said it is about to stop Moonraker.
 async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
     backup_prompt(&settle(r, None).await);
-    let mut ev = r.advance(Some(answer("computer", "all", None, false))).await;
+    let mut ev = r
+        .advance(Some(answer("computer", "all", None, false)))
+        .await;
     for _ in 0..10 {
         if r.state().moonraker_stopped.is_some() {
             return;
@@ -1192,7 +1194,10 @@ async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
         assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
         ev = r.advance(None).await;
     }
-    panic!("the backup never held Moonraker; service log: {:?}", lab.service_log());
+    panic!(
+        "the backup never held Moonraker; service log: {:?}",
+        lab.service_log()
+    );
 }
 
 impl Lab {
@@ -1211,7 +1216,11 @@ async fn cancel_is_ignored_while_a_backup_holds_moonraker() {
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert_eq!(lab.service_log(), "stop\nstart\n");
     assert!(r.state().moonraker_stopped.is_none());
-    assert!(r.state().log.iter().any(|e| e.text.starts_with("cancel ignored")));
+    assert!(r
+        .state()
+        .log
+        .iter()
+        .any(|e| e.text.starts_with("cancel ignored")));
 }
 
 #[tokio::test]
@@ -1237,11 +1246,21 @@ async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
         matches!(&ev, Event::Progress { title, .. } if title.contains("running again")),
         "{ev:?}"
     );
-    assert!(lab.service_log().ends_with("start\n"), "{}", lab.service_log());
+    assert!(
+        lab.service_log().ends_with("start\n"),
+        "{}",
+        lab.service_log()
+    );
     assert!(r.state().moonraker_stopped.is_none());
     let ev = r.advance(Some(Input::Cancel)).await;
     assert!(
-        matches!(ev, Event::Refused { cancelled: true, .. }),
+        matches!(
+            ev,
+            Event::Refused {
+                cancelled: true,
+                ..
+            }
+        ),
         "with Moonraker running the run may stop: {ev:?}"
     );
 }
@@ -1317,7 +1336,10 @@ async fn a_restore_lists_backups_saved_to_another_folder_titled_by_where_they_ca
         panic!("{ev:?}")
     };
     let warn = backups[0].other_printer.as_deref().unwrap_or_default();
-    assert!(warn.contains(ADDR) && warn.contains("192.168.1.77"), "{backups:?}");
+    assert!(
+        warn.contains(ADDR) && warn.contains("192.168.1.77"),
+        "{backups:?}"
+    );
 }
 
 #[tokio::test]
@@ -1359,7 +1381,10 @@ async fn the_next_backup_sweeps_unfinished_folders_off_the_printer() {
     );
     backup_prompt(&settle(&mut r, None).await);
     assert!(!kept.join("k1-20261201T000000Z.partial").exists());
-    assert!(kept.join("k1-20261130T000000Z").is_dir(), "a finished backup stays");
+    assert!(
+        kept.join("k1-20261130T000000Z").is_dir(),
+        "a finished backup stays"
+    );
 }
 
 #[tokio::test]
@@ -1421,7 +1446,9 @@ async fn planning_a_restore_of_many_files_takes_a_few_round_trips_not_one_per_fi
         panic!("{ev:?}")
     };
     let before = lock(&lab.ssh.commands).len();
-    let ev = r.advance(Some(Input::Choice(backups[0].value.clone()))).await;
+    let ev = r
+        .advance(Some(Input::Choice(backups[0].value.clone())))
+        .await;
     assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
     let planned = lock(&lab.ssh.commands).len() - before;
     assert!(planned < 20, "{planned} commands to plan 153 files");

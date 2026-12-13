@@ -1062,7 +1062,12 @@ async fn a_printer_with_only_a_restore_recipe_offers_no_removal_and_refuses_one(
         ..config(
             &f,
             data.path(),
-            Some(src.path().join("manifest.json").to_string_lossy().into_owned()),
+            Some(
+                src.path()
+                    .join("manifest.json")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
         )
     });
     let views = c.discover().await.unwrap();

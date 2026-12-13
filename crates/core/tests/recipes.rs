@@ -3809,10 +3809,26 @@ fn showing_answers(p: &Prompt, _: usize) -> Input {
 fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
     let m = staging();
     for (recipe, chroot, script) in [
-        ("ad5x_remove", "/usr/data/.mod/.zmod", "/opt/config/mod/.shell/root/S65moonraker"),
-        ("creator5_remove", "/usr/data/.mod/.zmod", "/opt/config/mod/.shell/root/S65moonraker"),
-        ("ad5m_zmod_remove", "/data/.mod/.zmod", "/opt/config/mod/.shell/root/S65moonraker"),
-        ("ad5m_remove", "/data/.mod/.forge-x", "/opt/config/mod/.root/S65moonraker"),
+        (
+            "ad5x_remove",
+            "/usr/data/.mod/.zmod",
+            "/opt/config/mod/.shell/root/S65moonraker",
+        ),
+        (
+            "creator5_remove",
+            "/usr/data/.mod/.zmod",
+            "/opt/config/mod/.shell/root/S65moonraker",
+        ),
+        (
+            "ad5m_zmod_remove",
+            "/data/.mod/.zmod",
+            "/opt/config/mod/.shell/root/S65moonraker",
+        ),
+        (
+            "ad5m_remove",
+            "/data/.mod/.forge-x",
+            "/opt/config/mod/.root/S65moonraker",
+        ),
     ] {
         let service = m.recipes[recipe]
             .iter()
@@ -3821,7 +3837,15 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("{recipe} names a Moonraker service"));
-        assert_eq!(service.stop, format!("chroot {chroot} {script} stop"), "{recipe}");
-        assert_eq!(service.start, format!("chroot {chroot} {script} start"), "{recipe}");
+        assert_eq!(
+            service.stop,
+            format!("chroot {chroot} {script} stop"),
+            "{recipe}"
+        );
+        assert_eq!(
+            service.start,
+            format!("chroot {chroot} {script} start"),
+            "{recipe}"
+        );
     }
 }

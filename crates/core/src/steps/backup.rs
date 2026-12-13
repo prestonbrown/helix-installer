@@ -6,10 +6,10 @@
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
-    self, host_backups, BackupRecord, host_free, host_need, human_bytes, plan_restore, printer_backups,
-    printer_need, short_text, utc_stamp, BackupJob, FileEntry, Found, FreeSpace, HostDisk, Origin,
-    Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, Scope, Service, Survey, Target,
-    Tick,
+    self, host_backups, host_free, host_need, human_bytes, plan_restore, printer_backups,
+    printer_need, short_text, utc_stamp, BackupJob, BackupRecord, FileEntry, Found, FreeSpace,
+    HostDisk, Origin, Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, Scope, Service,
+    Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -414,7 +414,10 @@ pub const INSPECT_SCRIPT: &str = "while IFS= read -r p; do \
     printf '%s\\t%s%s\\n' \"$st\" \"${r%/}\" \"$s\"; done";
 
 /// `INSPECT_SCRIPT`'s answer for `paths`, in order.
-pub fn parse_inspect(out: &str, paths: &[String]) -> Result<Vec<(String, Option<FileEntry>)>, String> {
+pub fn parse_inspect(
+    out: &str,
+    paths: &[String],
+) -> Result<Vec<(String, Option<FileEntry>)>, String> {
     let lines: Vec<&str> = out.lines().collect();
     if lines.len() != paths.len() {
         return Err(format!(
@@ -502,7 +505,11 @@ pub fn copy_script(from: &str, to: &str) -> String {
 
 /// Makes the folder for `path` and refuses a `path` that is a symbolic link.
 pub fn prepare_write_script(path: &str) -> String {
-    format!("{}; mkdir -p {}", refuse_link(path), sh_quote(&parent(path)))
+    format!(
+        "{}; mkdir -p {}",
+        refuse_link(path),
+        sh_quote(&parent(path))
+    )
 }
 
 /// Removes `path` only when it is an absolute folder named `*.partial`, not a link and with no
@@ -773,7 +780,13 @@ pub(crate) async fn restart_held_moonraker(
         .first()
         .map(|k| format!(" The printer's database from before the restore is kept as {k}."))
         .unwrap_or_default();
-    if ctx.env.moonraker.get_json(ctx.host, "/server/info").await.is_ok() {
+    if ctx
+        .env
+        .moonraker
+        .get_json(ctx.host, "/server/info")
+        .await
+        .is_ok()
+    {
         *ctx.moonraker_stopped = None;
         ctx.log("Moonraker, held by an earlier backup or restore, already answers");
         return Some(StepOutcome::Progress {
@@ -903,7 +916,8 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
             let at = format!("{g}/{pdir}");
             let swept = backup::sweep_partials(&mut fs, &at).await;
             if swept > 0 {
-                fs.ctx.log(format!("removed {swept} unfinished backups left in {at}"));
+                fs.ctx
+                    .log(format!("removed {swept} unfinished backups left in {at}"));
             }
         }
     }
@@ -1111,7 +1125,10 @@ async fn copy(
             if let (Place::Host(dest), Some(host)) = (&job.dest, ctx.backups) {
                 if let Some(folder) = dest.parent() {
                     if let Err(e) = host.remember_folder(folder) {
-                        ctx.log(format!("could not remember the backup folder {}: {e}", folder.display()));
+                        ctx.log(format!(
+                            "could not remember the backup folder {}: {e}",
+                            folder.display()
+                        ));
                     }
                 }
             }
@@ -1581,9 +1598,15 @@ mod tests {
         };
         let here = "10.0.0.5";
         // Same name, new address (DHCP): the same printer.
-        assert_eq!(other_printer(&record(Some("k1-a"), "10.0.0.9"), here, Some("k1-a")), None);
+        assert_eq!(
+            other_printer(&record(Some("k1-a"), "10.0.0.9"), here, Some("k1-a")),
+            None
+        );
         let w = other_printer(&record(Some("k1-b"), here), here, Some("k1-a")).unwrap();
-        assert!(w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"), "{w}");
+        assert!(
+            w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"),
+            "{w}"
+        );
         assert_eq!(other_printer(&record(None, here), here, Some("k1-a")), None);
         assert!(other_printer(&record(None, "10.0.0.9"), here, None).is_some());
     }
@@ -1667,7 +1690,10 @@ mod tests {
                 "{out:?}"
             );
         }
-        assert!(!outside.exists(), "nothing was written through the dangling link");
+        assert!(
+            !outside.exists(),
+            "nothing was written through the dangling link"
+        );
     }
 
     #[test]
