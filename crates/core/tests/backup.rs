@@ -254,6 +254,12 @@ impl PrinterFs for MemPrinter {
         out.dedup();
         Ok(out)
     }
+    async fn remove_partial(&mut self, path: &str) -> Result<(), String> {
+        assert!(path.ends_with(".partial"), "{path}");
+        let prefix = format!("{path}/");
+        self.m().files.retain(|p, _| !p.starts_with(&prefix));
+        Ok(())
+    }
     async fn moonraker(&mut self, run: bool) -> Result<(), String> {
         let mut m = self.m();
         m.running = run;
@@ -1305,4 +1311,46 @@ async fn a_restore_lists_backups_saved_to_another_folder_titled_by_where_they_ca
     };
     let warn = backups[0].other_printer.as_deref().unwrap_or_default();
     assert!(warn.contains(ADDR) && warn.contains("192.168.1.77"), "{backups:?}");
+}
+
+#[tokio::test]
+async fn a_backup_on_the_printer_that_fails_leaves_no_unfinished_folder() {
+    let mut p = MemPrinter::new();
+    let into = format!("{GC}/.helix-backups");
+    let s = survey_of(&mut p).await;
+    p.m().files.remove(&format!("{GC}/benchy.gcode"));
+    let mut job = BackupJob::new(&s, Scope::All, Place::Printer(into.clone()), &origin(), 1);
+    let err = loop {
+        match job.tick(&mut p).await {
+            Ok(Tick::Working { .. }) => {}
+            Ok(Tick::Done(_)) => panic!("a missing file finished the backup"),
+            Err(e) => break e,
+        }
+    };
+    assert!(err.contains("benchy"), "{err}");
+    let left: Vec<String> = p
+        .m()
+        .files
+        .keys()
+        .filter(|k| k.starts_with(&into))
+        .cloned()
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn the_next_backup_sweeps_unfinished_folders_off_the_printer() {
+    let lab = Lab::new();
+    lab.printer_free_kb(50_000_000);
+    let kept = lab.printer.join("gcodes/.helix-backups");
+    std::fs::create_dir_all(kept.join("k1-20261201T000000Z.partial/database")).unwrap();
+    std::fs::write(kept.join("k1-20261201T000000Z.partial/database/x"), "half").unwrap();
+    std::fs::create_dir_all(kept.join("k1-20261130T000000Z/database")).unwrap();
+    let mut r = lab.runner(
+        lab.backup_recipe(json!(["computer", "printer"])),
+        Disk(vec![]),
+    );
+    backup_prompt(&settle(&mut r, None).await);
+    assert!(!kept.join("k1-20261201T000000Z.partial").exists());
+    assert!(kept.join("k1-20261130T000000Z").is_dir(), "a finished backup stays");
 }

@@ -456,6 +456,19 @@ pub fn prepare_write_script(path: &str) -> String {
     format!("{}; mkdir -p {}", refuse_link(path), sh_quote(&parent(path)))
 }
 
+/// Removes `path` only when it is an absolute folder named `*.partial`, not a link and with no
+/// `..` in it.
+pub fn remove_partial_script(path: &str) -> String {
+    format!(
+        "p={}; case \"$p\" in /*{suffix}) ;; *) echo \"$p is not an unfinished backup\" >&2; exit 1;; esac; \
+         case \"$p\" in */../*|*/./*) echo \"$p is not a plain path\" >&2; exit 1;; esac; \
+         [ -L \"$p\" ] && {{ echo \"$p is a symbolic link\" >&2; exit 1; }}; \
+         [ -d \"$p\" ] || exit 0; rm -rf -- \"$p\"",
+        sh_quote(path),
+        suffix = backup::PARTIAL_SUFFIX,
+    )
+}
+
 pub fn list_dirs_script(dir: &str) -> String {
     format!(
         "cd {} 2>/dev/null || exit 0; for d in */; do [ -d \"$d\" ] && echo \"${{d%/}}\"; done; true",
@@ -608,6 +621,10 @@ impl PrinterFs for SshFs<'_, '_> {
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String> {
         let out = self.sh(&list_dirs_script(dir), SHORT).await?;
         Ok(out.lines().map(str::to_string).collect())
+    }
+
+    async fn remove_partial(&mut self, path: &str) -> Result<(), String> {
+        self.sh(&remove_partial_script(path), LONG).await.map(drop)
     }
 
     async fn moonraker(&mut self, run: bool) -> Result<(), String> {
@@ -808,6 +825,15 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
         _ => {}
     }
     let mut fs = SshFs::new(ctx, spec, sudo_password.clone());
+    if let Some(pdir) = spec.printer_dir {
+        if let Ok(g) = fs.part_dir(Part::Gcodes).await {
+            let at = format!("{g}/{pdir}");
+            let swept = backup::sweep_partials(&mut fs, &at).await;
+            if swept > 0 {
+                fs.ctx.log(format!("removed {swept} unfinished backups left in {at}"));
+            }
+        }
+    }
     let survey = match backup::survey(&mut fs, spec.parts, spec.printer_dir).await {
         Ok(s) => s,
         Err(e) => {
@@ -1487,6 +1513,30 @@ mod tests {
         assert!(w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"), "{w}");
         assert_eq!(other_printer(&record(None, here), here, Some("k1-a")), None);
         assert!(other_printer(&record(None, "10.0.0.9"), here, None).is_some());
+    }
+
+    #[test]
+    fn only_an_unfinished_backup_folder_is_ever_removed() {
+        let t = tempfile::tempdir().unwrap();
+        let keep = t.path().join("k1-1");
+        let partial = t.path().join("k1-2.partial");
+        fs::create_dir_all(&keep).unwrap();
+        fs::create_dir_all(partial.join("database")).unwrap();
+        for bad in [
+            keep.display().to_string(),
+            format!("{}/../k1-1", partial.display()),
+            "k1-2.partial".to_string(),
+        ] {
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(remove_partial_script(&bad))
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{bad}");
+        }
+        assert!(keep.is_dir());
+        sh(&remove_partial_script(partial.to_str().unwrap()));
+        assert!(!partial.exists());
     }
 
     #[test]

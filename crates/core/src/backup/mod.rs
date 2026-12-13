@@ -156,6 +156,8 @@ pub trait PrinterFs: Send {
     async fn rename(&mut self, from: &str, to: &str) -> Result<(), String>;
     /// The folders directly inside `dir`; none when `dir` is missing.
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String>;
+    /// Removes the backup folder `path`, which must be one still under its `.partial` name.
+    async fn remove_partial(&mut self, path: &str) -> Result<(), String>;
     /// Stops Moonraker (`run` false) or starts it and waits until it answers (`run` true),
     /// by the recipe's own commands.
     async fn moonraker(&mut self, run: bool) -> Result<(), String>;
@@ -662,7 +664,15 @@ impl BackupJob {
     pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Tick, String> {
         match self.tick_inner(fs).await {
             Ok(t) => Ok(t),
-            Err(e) => Err(release_after_error(fs, &mut self.moonraker, e).await),
+            Err(e) => {
+                let mut e = release_after_error(fs, &mut self.moonraker, e).await;
+                if let Place::Printer(p) = &self.partial {
+                    if let Err(left) = fs.remove_partial(p).await {
+                        e = format!("{e}; the unfinished copy {p} is left on the printer: {left}");
+                    }
+                }
+                Err(e)
+            }
         }
     }
 
@@ -801,8 +811,8 @@ impl BackupJob {
         }
     }
 
-    /// Removes the unfinished folder on this computer; one on the printer stays, named
-    /// `.partial`, which no listing shows.
+    /// Removes the unfinished folder on this computer. One on the printer is removed by a
+    /// failing `tick`, or by `sweep_partials` at the next backup.
     pub fn discard(&self) {
         if let Place::Host(p) = &self.partial {
             let _ = std::fs::remove_dir_all(p);
@@ -818,6 +828,21 @@ fn tempfile_path() -> PathBuf {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+/// Removes the unfinished backup folders (`.partial`) a backup that stopped part-way left in
+/// `dir` on the printer; returns how many went. A folder that cannot be listed or removed stays.
+pub async fn sweep_partials(fs: &mut dyn PrinterFs, dir: &str) -> usize {
+    let Ok(names) = fs.list_dirs(dir).await else {
+        return 0;
+    };
+    let mut removed = 0;
+    for name in names.iter().filter(|n| n.ends_with(PARTIAL_SUFFIX)) {
+        if fs.remove_partial(&join(dir, name)).await.is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// A finished backup and where it is.
