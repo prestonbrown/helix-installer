@@ -69,6 +69,8 @@ pub struct ServerCfg {
     pub offer_publickey: bool,
     /// Refused attempts before the server hangs up, as OpenSSH's MaxAuthTries does.
     pub max_auth_attempts: Option<usize>,
+    /// A `cat -- <file>` read never answers, as a printer whose disk hangs.
+    pub stall_downloads: bool,
 }
 
 impl Default for ServerCfg {
@@ -89,6 +91,7 @@ impl Default for ServerCfg {
             authorized_keys: Vec::new(),
             offer_publickey: false,
             max_auth_attempts: None,
+            stall_downloads: false,
         }
     }
 }
@@ -414,6 +417,9 @@ async fn run_channel(mut channel: Channel<Msg>, state: Arc<ServerState>) {
         if pty {
             r.pty_commands.push(cmd.clone());
         }
+    }
+    if cmd.starts_with("cat -- ") && lock(&state.cfg).stall_downloads {
+        std::future::pending::<()>().await;
     }
     let (mut out, err, code) = run_command(&state, &cmd, &stdin, pty, false);
     // A PTY merges stderr into stdout and turns newlines into CRLF, as a real one does.

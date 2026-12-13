@@ -884,3 +884,28 @@ async fn real_host_exec_upload_and_detached_job() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_download_that_stops_sending_times_out() {
+    let srv = TestServer::start(ServerCfg {
+        stall_downloads: true,
+        ..Default::default()
+    })
+    .await;
+    std::fs::write(srv.path("/tmp/db"), b"abc").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = SshRussh::new(dir.path().join("known_hosts.json"))
+        .with_download_idle_timeout(Duration::from_millis(300));
+    let cfg = ServerCfg::default();
+    let mut s = ssh
+        .connect(&host(srv.port), &login(&cfg.user, &cfg.password))
+        .await
+        .unwrap();
+    let res = tokio::time::timeout(
+        Duration::from_secs(5),
+        s.download("/tmp/db", &dir.path().join("db")),
+    )
+    .await
+    .expect("download must give up on its own");
+    assert!(matches!(res, Err(TransportError::Timeout)), "{res:?}");
+}

@@ -45,6 +45,8 @@ const EXIT_MARKER: &str = "HELIX-EXIT ";
 const STARTED_MARKER: &str = "HELIX-STARTED ";
 /// How long a launched job has to write its `HELIX-STARTED` line, and how often to look.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// A download that sends nothing for this long has stalled.
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const START_POLL: Duration = Duration::from_millis(100);
 
 /// Modern algorithms first, then the older ones a 2015-2019 dropbear or OpenSSH on a
@@ -384,6 +386,7 @@ pub struct SshRussh {
     config: Arc<client::Config>,
     connect_timeout: Duration,
     start_timeout: Duration,
+    download_idle: Duration,
     keys: KeySources,
 }
 
@@ -418,8 +421,15 @@ impl SshRussh {
             config: Arc::new(config),
             connect_timeout: CONNECT_TIMEOUT,
             start_timeout: START_TIMEOUT,
+            download_idle: DOWNLOAD_IDLE_TIMEOUT,
             keys: KeySources::from_env(),
         }
+    }
+
+    /// How long `download` waits for the next bytes before it gives up.
+    pub fn with_download_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.download_idle = timeout;
+        self
     }
 
     /// How long `spawn_detached` waits for a job to confirm it started.
@@ -611,6 +621,7 @@ impl SshRussh {
         Box::new(RusshSession {
             handle,
             start_timeout: self.start_timeout,
+            download_idle: self.download_idle,
         })
     }
 }
@@ -838,6 +849,7 @@ fn parse_job_log(bytes: &[u8], at_start: bool) -> (String, u64, Option<i32>) {
 struct RusshSession {
     handle: client::Handle<HostKeyCheck>,
     start_timeout: Duration,
+    download_idle: Duration,
 }
 
 impl RusshSession {
@@ -1086,7 +1098,13 @@ impl SshSession for RusshSession {
         let mut written = 0u64;
         let mut stderr = Vec::new();
         let mut exit = None;
-        while let Some(msg) = read.wait().await {
+        loop {
+            let Some(msg) = tokio::time::timeout(self.download_idle, read.wait())
+                .await
+                .map_err(|_| TransportError::Timeout)?
+            else {
+                break;
+            };
             match msg {
                 ChannelMsg::Data { data } => {
                     file.write_all(&data).await.map_err(io_err)?;
