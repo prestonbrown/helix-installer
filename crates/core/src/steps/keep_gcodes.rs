@@ -317,7 +317,12 @@ async fn put_back(ctx: &mut StepCtx<'_>, dir: &str, into: &str) -> StepOutcome {
     let step = ctx.step;
     ctx.finish_notes.retain(|n| n.step != step);
     if let Some((text, warn)) = restore_note(expected, found, dir, into) {
-        ctx.finish_notes.push(FinishNote { step, text, warn });
+        ctx.finish_notes.push(FinishNote {
+            step,
+            text,
+            warn,
+            path: None,
+        });
     }
     StepOutcome::Done
 }

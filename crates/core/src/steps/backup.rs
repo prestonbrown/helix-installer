@@ -717,6 +717,7 @@ async fn answered(
             step,
             text: "No backup was made: you chose to continue without one".into(),
             warn: true,
+            path: None,
         });
         return StepOutcome::Done;
     }
@@ -813,7 +814,10 @@ async fn copy(
             ctx.facts.remove(SKIPPED_FACT);
             let step = ctx.step;
             ctx.finish_notes.retain(|n| n.step != step);
-            let mut text = format!("A backup of the {} is in {at}", parts_text(&record.parts));
+            let mut text = format!(
+                "A backup of the {} is in this folder",
+                parts_text(&record.parts)
+            );
             if !record.left_out.is_empty() {
                 text.push_str(&format!(". Left out: {}", left_out_text(&record.left_out)));
             }
@@ -821,6 +825,7 @@ async fn copy(
                 step,
                 text,
                 warn: !record.left_out.is_empty(),
+                path: Some(at),
             });
             StepOutcome::Done
         }
@@ -1096,6 +1101,7 @@ async fn write_back(
                 step,
                 text,
                 warn: false,
+                path: None,
             });
             StepOutcome::Done
         }

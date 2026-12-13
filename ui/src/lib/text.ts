@@ -110,14 +110,18 @@ export function finishScreen(
   updatedTo: string | null = null,
   kept: FinishNote[] = [],
   task: RunTask = "install",
-): { heading: string; lines: string[]; warnings: string[] } {
+  restoresTo: string | null = null,
+): { heading: string; lines: string[]; folder: string | null; warnings: string[] } {
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
+  const folder = kept.find((n) => n.path)?.path ?? null;
   if (task === "remove" || task === "restore_backup") {
     const restart = `Your ${printerName} may restart on its own.`;
+    const back = task === "remove" && restoresTo ? `Your ${printerName} is back on ${restoresTo}. It may restart on its own.` : restart;
     return {
       heading: task === "remove" ? "HelixScreen is removed" : "Your backup is restored",
-      lines: [note ? sentence(note) : restart, ...keptLines],
+      lines: [note ? sentence(note) : back, ...keptLines],
+      folder,
       warnings,
     };
   }
@@ -125,6 +129,7 @@ export function finishScreen(
     return {
       heading: "HelixScreen is up to date",
       lines: [sentence(note ?? ""), ...unchangedLines(kept.filter((n) => !n.warn))].filter((l) => l),
+      folder,
       warnings,
     };
   }
@@ -136,6 +141,7 @@ export function finishScreen(
         : `Your ${printerName} may restart on its own. When it has, its screen shows HelixScreen.`,
       ...keptLines,
     ],
+    folder,
     warnings,
   };
 }

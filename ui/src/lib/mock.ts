@@ -230,6 +230,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   finish_notes: [],
   set_aside: null,
   task: "install",
+  restores_to: null,
   ...over,
 });
 
@@ -359,8 +360,14 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       step_kind: null,
       committed: true,
       task: "remove",
+      restores_to: "QIDI's own screen",
       finish_notes: [
-        { step: 2, text: "A backup of the print history and settings, printer config and print files is in /home/sam/.local/share/helixscreen-installer/backups/q2-20261212T190200Z", warn: false },
+        {
+          step: 2,
+          text: "A backup of the print history and settings, printer config and print files is in this folder",
+          warn: false,
+          path: "/home/sam/.local/share/helixscreen-installer/backups/q2-20261212T190200Z",
+        },
       ],
     }),
   },

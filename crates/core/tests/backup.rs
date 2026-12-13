@@ -995,6 +995,13 @@ async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
     backup_prompt(&settle(&mut r, None).await);
     let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
+    let note = &r.state().finish_notes[0];
+    let folder = note.path.as_deref().expect("the backup folder");
+    assert!(std::path::Path::new(folder).is_dir(), "{note:?}");
+    assert!(
+        !note.text.contains(folder),
+        "the folder is shown on its own: {note:?}"
+    );
 
     // A reset: fresh database, config gone.
     std::fs::write(lab.printer.join("database/moonraker-sql.db"), "fresh").unwrap();

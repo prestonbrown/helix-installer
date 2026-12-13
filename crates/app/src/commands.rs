@@ -236,6 +236,9 @@ pub struct RunInfo {
     pub set_aside: Option<SetAside>,
     /// What the run does.
     pub task: RunKind,
+    /// What a removal or restore recipe puts back in HelixScreen's place, from the printer
+    /// list's `restores_to`.
+    pub restores_to: Option<String>,
 }
 
 /// What a run does, from the recipe it runs.
@@ -452,6 +455,11 @@ fn run_info(r: &Runner) -> RunInfo {
         set_aside: keep_gcodes::set_aside_pending(&state.facts)
             .map(|(count, path)| SetAside { count, path }),
         task: run_kind(m, &state.printer_id, &state.recipe_id),
+        restores_to: m
+            .printers
+            .iter()
+            .find(|p| p.id == state.printer_id)
+            .and_then(|p| p.restores_to.get(&state.recipe_id).cloned()),
     }
 }
 

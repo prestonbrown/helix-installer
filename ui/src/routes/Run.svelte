@@ -508,6 +508,7 @@
       run?.updated_to ?? null,
       run?.finish_notes ?? [],
       run?.task ?? "install",
+      run?.restores_to ?? null,
     )}
     <section class="card body done">
       <div class="badge ok" aria-hidden="true">
@@ -517,6 +518,7 @@
       {#each finish.lines as line, i}
         <p class:lead={i === 0}>{line}</p>
       {/each}
+      {#if finish.folder}<code class="folder">{@render path(finish.folder)}</code>{/if}
       {#each finish.warnings as warning}
         <div class="notice warn" role="status">{warning}</div>
       {/each}
@@ -641,6 +643,16 @@
     gap: 0.2rem;
     text-align: left;
     font-weight: normal;
+  }
+  .folder {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    user-select: all;
+    overflow-wrap: anywhere;
   }
   .answer-title {
     font-weight: 600;

@@ -152,6 +152,18 @@ describe("a removal or a restore", () => {
     expect(s.lines).toEqual(["Your QIDI Q2 may restart on its own.", "A backup is in /b."]);
     expect(finishScreen(null, null, "QIDI Q2", null, [], "restore_backup").heading).toBe("Your backup is restored");
   });
+  it("says what a removal put back, and shows the backup folder on its own", () => {
+    const kept = [{ step: 2, text: "A backup of the printer config is in this folder", warn: false, path: "/b/q2-1" }];
+    const s = finishScreen(null, null, "QIDI Q2", null, kept, "remove", "QIDI's own screen");
+    expect(s.lines).toEqual([
+      "Your QIDI Q2 is back on QIDI's own screen. It may restart on its own.",
+      "A backup of the printer config is in this folder.",
+    ]);
+    expect(s.folder).toBe("/b/q2-1");
+    expect(finishScreen(null, null, "QIDI Q2", null, kept, "restore_backup", "QIDI's own screen").lines[0]).toBe(
+      "Your QIDI Q2 may restart on its own.",
+    );
+  });
 });
 
 describe("the answers to a question", () => {

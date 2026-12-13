@@ -109,6 +109,9 @@ pub struct FinishNote {
     pub text: String,
     /// Something did not go as planned and the user should look.
     pub warn: bool,
+    /// A folder the line is about, shown on its own so it can be selected and copied whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Why a run ended before its last step.

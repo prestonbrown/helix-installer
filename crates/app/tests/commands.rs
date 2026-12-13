@@ -1028,6 +1028,10 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
     let view = c.advance(&run, None).await.unwrap();
     assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
     assert_eq!(serde_json::to_value(view.run.task).unwrap(), "remove");
+    assert_eq!(
+        view.run.restores_to.as_deref(),
+        Some("the screen it had before")
+    );
 }
 
 #[tokio::test]
@@ -1070,6 +1074,10 @@ async fn restore_from_a_backup_starts_the_printers_own_recipe_and_finds_none_yet
     assert_eq!(
         serde_json::to_value(view.run.task).unwrap(),
         "restore_backup"
+    );
+    assert_eq!(
+        view.run.restores_to, None,
+        "a restore names nothing it puts back"
     );
     let ev = view.event;
     let Event::NeedInput(Prompt::Login { .. }) = ev else {

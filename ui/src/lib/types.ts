@@ -174,6 +174,8 @@ export interface RunInfo {
   /** Print files this run set aside on the printer and has not put back yet. */
   set_aside: { count: number; path: string } | null;
   task: RunTask;
+  /** What a removal puts back in HelixScreen's place, from the printer list. */
+  restores_to: string | null;
 }
 
 export interface FinishNote {
@@ -181,6 +183,8 @@ export interface FinishNote {
   text: string;
   /** Something did not go as planned and the user should look. */
   warn: boolean;
+  /** A folder the line is about, shown on its own so it can be selected whole. */
+  path?: string;
 }
 
 export interface AdvanceView {
