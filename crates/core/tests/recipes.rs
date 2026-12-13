@@ -4048,3 +4048,25 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
         );
     }
 }
+
+/// The backup's database folder for each removal: a Moonraker whose data path leads to a stale
+/// LMDB (the chroot printers) names its live folder; every other one finds it from Moonraker.
+#[test]
+fn each_removal_backs_up_the_database_folder_its_printer_uses() {
+    let m = staging();
+    for (id, want) in [
+        ("generic_remove", None),
+        ("k1_remove", None),
+        ("ad5m_remove", Some("/opt/config/mod_data/database")),
+        (
+            "creator5_remove",
+            Some("/usr/data/config/mod_data/database"),
+        ),
+    ] {
+        let db_dir = m.recipes[id].iter().find_map(|s| match s {
+            Step::Backup { db_dir, .. } => Some(db_dir.clone()),
+            _ => None,
+        });
+        assert_eq!(db_dir, Some(want.map(String::from)), "{id}");
+    }
+}
