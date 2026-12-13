@@ -1020,7 +1020,8 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
     if let Some(pdir) = spec.printer_dir {
         if let Ok(g) = fs.part_dir(Part::Gcodes).await {
             let at = format!("{g}/{pdir}");
-            let swept = backup::sweep_partials(&mut fs, &at).await;
+            let (run, now) = (fs.ctx.run_id, unix_secs(fs.ctx.env));
+            let swept = backup::sweep_partials(&mut fs, &at, run, now).await;
             if swept > 0 {
                 fs.ctx
                     .log(format!("removed {swept} unfinished backups left in {at}"));
@@ -1185,7 +1186,7 @@ async fn answered(
         ));
     }
     let now = unix_secs(ctx.env);
-    let job = BackupJob::new(&survey, answer.scope, place, &origin(ctx), now);
+    let job = BackupJob::new(&survey, answer.scope, place, &origin(ctx), ctx.run_id, now);
     ctx.log(format!(
         "backing up {} ({}) to {}",
         parts_text(

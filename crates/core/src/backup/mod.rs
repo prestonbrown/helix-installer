@@ -435,10 +435,34 @@ pub fn utc_stamp(unix: u64) -> String {
     )
 }
 
-/// A backup folder's name: the printer id, made safe for any filesystem, and the time.
-pub fn backup_name(printer_id: &str, unix: u64) -> String {
-    let id: String = printer_id
-        .chars()
+/// The Unix time of a `YYYYMMDDTHHMMSSZ` stamp (`utc_stamp`).
+fn unix_of_stamp(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() != 16 || b[8] != b'T' || b[15] != b'Z' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let t = s.get(r)?;
+        t.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| t.parse().ok())?
+    };
+    let (y, m, d) = (num(0..4)?, num(4..6)?, num(6..8)?);
+    let secs = num(9..11)? * 3600 + num(11..13)? * 60 + num(13..15)?;
+    // A civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + secs).ok()
+}
+
+/// `s` with every character but letters, digits, `-` and `_` made `_`, safe in a file name on
+/// any filesystem.
+fn name_safe(s: &str) -> String {
+    s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
                 c
@@ -446,9 +470,23 @@ pub fn backup_name(printer_id: &str, unix: u64) -> String {
                 '_'
             }
         })
-        .collect();
-    format!("{id}-{}", utc_stamp(unix))
+        .collect()
 }
+
+/// A backup folder's name: the printer id, made safe for any filesystem, and the time.
+pub fn backup_name(printer_id: &str, unix: u64) -> String {
+    format!("{}-{}", name_safe(printer_id), utc_stamp(unix))
+}
+
+/// The name a backup is built under: its own name and the run building it, so a sweep can
+/// tell a run's own unfinished backup from one an earlier run left.
+fn partial_name(name: &str, run_id: &str) -> String {
+    format!("{name}-{}{PARTIAL_SUFFIX}", name_safe(run_id))
+}
+
+/// An unfinished backup older than this, and not the sweeping run's own, was left by a backup
+/// that stopped.
+pub const PARTIAL_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 
 /// A relative path from a backup that stays inside its part's folder: no `..`, no `.`, not
 /// absolute, no empty component.
@@ -609,17 +647,16 @@ impl BackupJob {
         scope: Scope,
         into: Place,
         origin: &Origin,
+        run_id: &str,
         now_unix: u64,
     ) -> BackupJob {
         let name = backup_name(&origin.printer_id, now_unix);
+        let building = partial_name(&name, run_id);
         let (dest, partial) = match &into {
-            Place::Host(d) => (
-                Place::Host(d.join(&name)),
-                Place::Host(d.join(format!("{name}{PARTIAL_SUFFIX}"))),
-            ),
+            Place::Host(d) => (Place::Host(d.join(&name)), Place::Host(d.join(&building))),
             Place::Printer(d) => (
                 Place::Printer(join(d, &name)),
-                Place::Printer(join(d, &format!("{name}{PARTIAL_SUFFIX}"))),
+                Place::Printer(join(d, &building)),
             ),
         };
         let kept: Vec<&PartSurvey> = survey
@@ -890,14 +927,30 @@ fn tempfile_path() -> PathBuf {
     ))
 }
 
-/// Removes the unfinished backup folders (`.partial`) a backup that stopped part-way left in
-/// `dir` on the printer; returns how many went. A folder that cannot be listed or removed stays.
-pub async fn sweep_partials(fs: &mut dyn PrinterFs, dir: &str) -> usize {
+/// Removes the unfinished backup folders (`.partial`) backups that stopped part-way left in
+/// `dir` on the printer; returns how many went. Only folders started over a day before
+/// `now_unix` go, never one of the run `run_id`; a folder that cannot be listed, dated or
+/// removed stays.
+pub async fn sweep_partials(
+    fs: &mut dyn PrinterFs,
+    dir: &str,
+    run_id: &str,
+    now_unix: u64,
+) -> usize {
     let Ok(names) = fs.list_dirs(dir).await else {
         return 0;
     };
+    let own = format!("-{}{PARTIAL_SUFFIX}", name_safe(run_id));
+    let stale = |name: &str| {
+        let Some(stem) = name.strip_suffix(PARTIAL_SUFFIX) else {
+            return false;
+        };
+        let started = stem.split('-').find_map(unix_of_stamp);
+        !name.ends_with(&own)
+            && started.is_some_and(|t| now_unix.saturating_sub(t) > PARTIAL_MAX_AGE_SECS)
+    };
     let mut removed = 0;
-    for name in names.iter().filter(|n| n.ends_with(PARTIAL_SUFFIX)) {
+    for name in names.iter().filter(|n| stale(n)) {
         if fs.remove_partial(&join(dir, name)).await.is_ok() {
             removed += 1;
         }

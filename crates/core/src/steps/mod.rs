@@ -204,6 +204,7 @@ pub struct StepCtx<'a> {
     /// The run's step index, for log entries.
     pub step: usize,
     pub printer_id: &'a str,
+    pub run_id: &'a str,
     /// The steps of the run's recipe.
     pub recipe: &'a [Step],
     pub(crate) identity: Option<&'a Facts>,

@@ -308,7 +308,7 @@ async fn survey_of(p: &mut MemPrinter) -> Survey {
 /// Runs a backup to its end, or its first error.
 async fn back_up(p: &mut MemPrinter, into: Place, scope: Scope) -> Result<Found, String> {
     let s = survey_of(p).await;
-    let mut job = BackupJob::new(&s, scope, into, &origin(), 1_765_584_000);
+    let mut job = BackupJob::new(&s, scope, into, &origin(), "run-1", 1_765_584_000);
     loop {
         match job.tick(p).await {
             Ok(Tick::Working { .. }) => {}
@@ -1574,7 +1574,14 @@ async fn a_backup_on_the_printer_that_fails_leaves_no_unfinished_folder() {
     let into = format!("{GC}/.helix-backups");
     let s = survey_of(&mut p).await;
     p.m().files.remove(&format!("{GC}/benchy.gcode"));
-    let mut job = BackupJob::new(&s, Scope::All, Place::Printer(into.clone()), &origin(), 1);
+    let mut job = BackupJob::new(
+        &s,
+        Scope::All,
+        Place::Printer(into.clone()),
+        &origin(),
+        "run-1",
+        1,
+    );
     let err = loop {
         match job.tick(&mut p).await {
             Ok(Tick::Working { .. }) => {}
@@ -1594,23 +1601,55 @@ async fn a_backup_on_the_printer_that_fails_leaves_no_unfinished_folder() {
 }
 
 #[tokio::test]
-async fn the_next_backup_sweeps_unfinished_folders_off_the_printer() {
+async fn the_next_backup_sweeps_only_old_unfinished_folders_of_other_runs_off_the_printer() {
     let lab = Lab::new();
     lab.printer_free_kb(50_000_000);
     let kept = lab.printer.join("gcodes/.helix-backups");
-    std::fs::create_dir_all(kept.join("k1-20261201T000000Z.partial/database")).unwrap();
-    std::fs::write(kept.join("k1-20261201T000000Z.partial/database/x"), "half").unwrap();
-    std::fs::create_dir_all(kept.join("k1-20261130T000000Z/database")).unwrap();
+    // The lab's clock reads 2023-11-14T22:13:20Z, and the runner's run is run-1.
+    let old = "k1-20231112T000000Z.partial";
+    let old_run = "k1-20231113T120000Z-run-7.partial";
+    let recent = "k1-20231114T120000Z-run-9.partial";
+    let own = "k1-20231101T000000Z-run-1.partial";
+    for name in [old, old_run, recent, own] {
+        std::fs::create_dir_all(kept.join(name).join("database")).unwrap();
+        std::fs::write(kept.join(name).join("database/x"), "half").unwrap();
+    }
+    std::fs::create_dir_all(kept.join("k1-20231001T000000Z/database")).unwrap();
     let mut r = lab.runner(
         lab.backup_recipe(json!(["computer", "printer"])),
         Disk(vec![]),
     );
     backup_prompt(&settle(&mut r, None).await);
-    assert!(!kept.join("k1-20261201T000000Z.partial").exists());
+    assert!(!kept.join(old).exists());
+    assert!(!kept.join(old_run).exists());
     assert!(
-        kept.join("k1-20261130T000000Z").is_dir(),
+        kept.join(recent).is_dir(),
+        "under a day old, it may still be written"
+    );
+    assert!(kept.join(own).is_dir(), "this run's own");
+    assert!(
+        kept.join("k1-20231001T000000Z").is_dir(),
         "a finished backup stays"
     );
+}
+
+#[tokio::test]
+async fn a_backup_is_built_under_a_name_that_carries_its_run() {
+    let mut p = MemPrinter::new();
+    let into = format!("{GC}/.helix-backups");
+    let s = survey_of(&mut p).await;
+    let mut job = BackupJob::new(
+        &s,
+        Scope::All,
+        Place::Printer(into.clone()),
+        &origin(),
+        "run-1765584000-3",
+        1_765_584_000,
+    );
+    while let Ok(Tick::Working { .. }) = job.tick(&mut p).await {}
+    let name = format!("{into}/k1-20251213T000000Z");
+    let renamed = format!("rename {name}-run-1765584000-3.partial {name}");
+    assert!(p.m().log.contains(&renamed), "{:?}", p.m().log);
 }
 
 #[tokio::test]

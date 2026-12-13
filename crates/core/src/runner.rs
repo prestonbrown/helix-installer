@@ -686,6 +686,7 @@ impl Runner {
             finish_notes: &mut self.state.finish_notes,
             step: self.state.step_index,
             printer_id: &self.state.printer_id,
+            run_id: &self.state.run_id,
             recipe: manifest
                 .recipes
                 .get(&self.state.recipe_id)
