@@ -1373,6 +1373,35 @@ mod local_shell {
     }
 
     #[tokio::test]
+    async fn klipper_that_is_not_ready_answers_with_no_print_state_and_still_backs_up() {
+        // A host with no printer attached: Klipper is in `error`, and Moonraker answers the
+        // print_stats query with an empty object on the printer and from this computer.
+        for (klippy, backs_up) in [("error", true), ("ready", false)] {
+            let lab = Lab::new();
+            let empty = lab.bin.join("curl");
+            std::fs::write(
+                &empty,
+                "#!/bin/sh\necho '{\"result\": {\"status\": {\"print_stats\": {}}}}'\n",
+            )
+            .unwrap();
+            lab.moonraker.set_json(
+                ADDR,
+                "/printer/objects/query?print_stats",
+                json!({"status": {"print_stats": {}}}),
+            );
+            lab.moonraker
+                .set_json(ADDR, "/server/info", json!({"klippy_state": klippy}));
+            let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            if backs_up {
+                backup_prompt(&ev);
+            } else {
+                assert!(matches!(&ev, Event::Failed { .. }), "{klippy}: {ev:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn the_print_state_is_read_on_the_printer_first_with_curl_or_wget() {
         // This computer is told the printer is idle; the printer itself says otherwise.
         for (curl, wget) in [(Some("printing"), None), (None, Some("paused"))] {

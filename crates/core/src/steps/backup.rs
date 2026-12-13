@@ -155,14 +155,20 @@ async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
             .await
             .ok(),
     };
-    let info = match stats {
-        Some(_) => None,
-        None => ctx
-            .env
+    // Klipper that is not ready answers the query with an empty `print_stats`; its
+    // `klippy_state` then says whether anything can be printing.
+    let has_state = stats
+        .as_ref()
+        .and_then(|v| v.pointer("/status/print_stats/state"))
+        .is_some();
+    let info = if has_state {
+        None
+    } else {
+        ctx.env
             .moonraker
             .get_json(ctx.host, "/server/info")
             .await
-            .ok(),
+            .ok()
     };
     match print_blocks_stop(stats.as_ref(), info.as_ref()) {
         Some(reason) => Err(reason),
