@@ -227,10 +227,6 @@ impl<'c, 'a> SshFs<'c, 'a> {
             .cloned()
             .ok_or_else(|| format!("Moonraker names no {name} folder"))
     }
-
-    async fn home(&mut self) -> Result<String, String> {
-        Ok(self.sh("cd && pwd", SHORT).await?.trim().to_string())
-    }
 }
 
 /// Moonraker's `/server/files/roots` answer as name to path.
@@ -247,19 +243,33 @@ pub fn parse_roots(v: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The database folder Moonraker's `/server/config` names (`database.database_path`), as
-/// older releases and some vendors set it; `~` is the login's home.
-pub fn configured_db_dir(config: &Value, home: Option<&str>) -> Option<String> {
-    let p = config
-        .pointer("/config/database/database_path")?
-        .as_str()?
-        .trim_end_matches('/');
-    match (p.strip_prefix('~'), home) {
-        (Some(rest), Some(h)) => Some(format!("{}{rest}", h.trim_end_matches('/'))),
-        (Some(_), None) => None,
-        (None, _) if p.starts_with('/') => Some(p.to_string()),
-        _ => None,
-    }
+/// The deprecated `database.database_path` Moonraker's `/server/config` shows, as written.
+pub fn configured_db_path(config: &Value) -> Option<String> {
+    let p = config.pointer("/config/database/database_path")?.as_str()?;
+    let p = p.trim_end_matches('/');
+    (!p.is_empty()).then(|| p.to_string())
+}
+
+/// Prints the folder Moonraker 0.9+ keeps its database in, by its own rule
+/// (`moonraker/components/database.py#_get_database_folder`): `<data>/database`, unless
+/// Moonraker runs with its default data path (no `-d`/`--datapath`), that folder holds no
+/// `moonraker-sql.db`, and the legacy folder (`database_path`, else `~/.moonraker_database`)
+/// is another folder holding `data.mdb`. `proc` is where the running processes are listed.
+pub fn db_dir_script(data: &str, legacy: Option<&str>, proc: &str) -> String {
+    format!(
+        "d={data}/database; l={legacy}; \
+         case \"$l\" in '~'|'~/'*) l=\"$HOME${{l#\\~}}\";; esac; \
+         if [ ! -e \"$d/moonraker-sql.db\" ] && [ -f \"$l/data.mdb\" ] && \
+         [ \"$(readlink -f \"$l\")\" != \"$(readlink -f \"$d\" 2>/dev/null)\" ]; then \
+         custom=0; for f in {proc}/[0-9]*/cmdline; do \
+         tr '\\000' '\\n' < \"$f\" 2>/dev/null | awk '/moonraker[.]py$/ || /^moonraker$/ {{ m = 1 }} \
+         /^(-d|--datapath)/ {{ d = 1 }} END {{ exit !(m && d) }}' && {{ custom=1; break; }}; done; \
+         [ $custom = 0 ] && d=$l; fi; \
+         printf '%s\\n' \"$d\"",
+        data = sh_quote(data.trim_end_matches('/')),
+        legacy = sh_quote(legacy.unwrap_or("~/.moonraker_database")),
+        proc = sh_quote(proc),
+    )
 }
 
 /// Lists files below `dir` as `size mtime ./path` lines: the top level only for `top_only`,
@@ -413,22 +423,21 @@ impl PrinterFs for SshFs<'_, '_> {
                 if let Some(d) = &self.db_dir {
                     return Ok(d.clone());
                 }
-                let config = self
+                let legacy = self
                     .ctx
                     .env
                     .moonraker
                     .get_json(self.ctx.host, "/server/config")
                     .await
-                    .ok();
-                if let Some(config) = config {
-                    let home = self.home().await.ok();
-                    if let Some(d) = configured_db_dir(&config, home.as_deref()) {
-                        return Ok(d);
-                    }
-                }
-                // Moonraker 0.8 and later keep it beside the config root: `<data>/database`.
-                let cfg = self.root("config").await?;
-                Ok(format!("{}/database", parent(&cfg)))
+                    .ok()
+                    .and_then(|c| configured_db_path(&c));
+                // The config root is `<data>/config`.
+                let data = parent(&self.root("config").await?);
+                let out = self
+                    .sh(&db_dir_script(&data, legacy.as_deref(), "/proc"), SHORT)
+                    .await
+                    .map_err(|e| format!("could not find Moonraker's database folder: {e}"))?;
+                Ok(out.trim_end_matches('\n').to_string())
             }
         }
     }
@@ -1381,16 +1390,58 @@ mod tests {
     }
 
     #[test]
-    fn the_database_folder_comes_from_moonrakers_config_with_home_expanded() {
-        let c = json!({"config": {"database": {"database_path": "~/.moonraker_database"}}});
+    fn the_deprecated_database_path_is_read_as_written() {
+        let c = json!({"config": {"database": {"database_path": "~/.moonraker_database/"}}});
         assert_eq!(
-            configured_db_dir(&c, Some("/root")).as_deref(),
-            Some("/root/.moonraker_database")
+            configured_db_path(&c).as_deref(),
+            Some("~/.moonraker_database")
         );
-        assert_eq!(configured_db_dir(&c, None), None);
-        let c = json!({"config": {"database": {"database_path": "/usr/data/db/"}}});
-        assert_eq!(configured_db_dir(&c, None).as_deref(), Some("/usr/data/db"));
-        assert_eq!(configured_db_dir(&json!({"config": {}}), None), None);
+        assert_eq!(configured_db_path(&json!({"config": {}})), None);
+    }
+
+    /// A data folder, a legacy folder holding `data.mdb`, and an empty process list.
+    fn db_layout(sqlite: bool) -> (tempfile::TempDir, String, String, String) {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("printer_data");
+        fs::create_dir_all(data.join("database")).unwrap();
+        if sqlite {
+            fs::write(data.join("database/moonraker-sql.db"), "sql").unwrap();
+        }
+        let legacy = t.path().join("legacy db");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("data.mdb"), "lmdb").unwrap();
+        let proc = t.path().join("proc");
+        fs::create_dir_all(&proc).unwrap();
+        let s = |p: &Path| p.display().to_string();
+        (t, s(&data), s(&legacy), s(&proc))
+    }
+
+    #[test]
+    fn the_database_folder_follows_moonrakers_own_rule() {
+        // A sqlite database in <data>/database wins over a configured legacy folder.
+        let (_t, data, legacy, proc) = db_layout(true);
+        let got = sh(&db_dir_script(&data, Some(&legacy), &proc));
+        assert_eq!(got.trim_end(), format!("{data}/database"));
+
+        // Without one, a legacy folder holding data.mdb is used.
+        let (_t, data, legacy, proc) = db_layout(false);
+        let got = sh(&db_dir_script(&data, Some(&legacy), &proc));
+        assert_eq!(got.trim_end(), legacy);
+
+        // Unless Moonraker runs with its data path given: then it is always <data>/database.
+        fs::create_dir_all(format!("{proc}/4242")).unwrap();
+        fs::write(
+            format!("{proc}/4242/cmdline"),
+            "/home/pi/moonraker-env/bin/python\0/home/pi/moonraker/moonraker/moonraker.py\0-d\0/home/pi/printer_data\0",
+        )
+        .unwrap();
+        let got = sh(&db_dir_script(&data, Some(&legacy), &proc));
+        assert_eq!(got.trim_end(), format!("{data}/database"));
+
+        // No legacy folder: <data>/database.
+        let (_t, data, _, proc) = db_layout(false);
+        let got = sh(&db_dir_script(&data, Some("/nonexistent/db"), &proc));
+        assert_eq!(got.trim_end(), format!("{data}/database"));
     }
 
     #[test]

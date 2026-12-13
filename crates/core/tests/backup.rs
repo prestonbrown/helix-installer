@@ -1231,3 +1231,16 @@ async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
         "with Moonraker running the run may stop: {ev:?}"
     );
 }
+
+#[tokio::test]
+async fn an_empty_database_folder_is_refused_and_no_backup_is_made() {
+    let mut p = MemPrinter::new();
+    p.m().files.retain(|path, _| !path.starts_with(DB));
+    let err = helix_installer_core::backup::survey(&mut p, &ALL, None)
+        .await
+        .unwrap_err();
+    assert!(err.contains("holds no files"), "{err}");
+    // Without the database part, the rest is still backed up.
+    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None).await;
+    assert!(s.is_ok(), "{s:?}");
+}

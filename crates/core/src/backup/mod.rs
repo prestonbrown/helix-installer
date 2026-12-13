@@ -277,6 +277,14 @@ impl PartSize {
     }
 }
 
+/// Why a backup of an empty database folder is refused: it would hold none of the history.
+fn empty_db(dir: &str) -> String {
+    format!(
+        "Moonraker's database folder {dir} holds no files, so the print history and settings \
+         cannot be backed up"
+    )
+}
+
 /// Lists every part the recipe names. The gcodes listing leaves out `printer_dir`, where
 /// backups kept on the printer live.
 pub async fn survey(
@@ -294,6 +302,9 @@ pub async fn survey(
         let mut files = fs.list(part, &dir, skip).await?;
         // A database kept aside by an earlier restore is not part of the printer's state.
         files.retain(|f| part != Part::Database || !f.path.contains(BEFORE_RESTORE));
+        if part == Part::Database && files.is_empty() {
+            return Err(empty_db(&dir));
+        }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         out.push(PartSurvey { part, dir, files });
     }
