@@ -250,7 +250,9 @@ async function backup(text) {
   if (!text.includes("Where to keep it")) fail(`a backup screen without targets:\n${text}`);
   const radio = await find(`//input[@name='target'][@value='${BACKUP}']`);
   if (radio.length !== 1) fail(`the backup screen offers no ${BACKUP} target:\n${text}`);
-  await click(radio[0]);
+  // A WebDriver click lands on whatever covers the radio's centre at that moment.
+  await exec("arguments[0].scrollIntoView({ block: 'center' }); arguments[0].click();", { [ELEMENT]: radio[0] });
+  await sleep(300);
   const only = await find("//label[contains(.,'Only print history, settings and config')]/input");
   if (only.length) {
     const checked = await exec("return arguments[0].checked;", { [ELEMENT]: only[0] });
@@ -262,12 +264,31 @@ async function backup(text) {
   if (skip) fail("the backup screen has Continue without a backup ticked");
   await shot("backup");
   const go = await find("//form//button[@type='submit'][normalize-space(.)='Back up']");
-  if (go.length !== 1) fail(`the Back up button is missing:\n${text}`);
-  if (!(await exec("return !arguments[0].disabled;", { [ELEMENT]: go[0] }))) {
-    fail(`the Back up button is disabled:\n${await mainText()}`);
+  if (go.length !== 1) {
+    const state = await exec(
+      "return [...document.querySelectorAll('form input')].map((r) => r.name + ':' + r.value + '=' + r.checked).join(' ') + ' | ' + document.querySelector('form button[type=submit]')?.outerHTML;",
+    );
+    fail(`the Back up button is missing (${state}):\n${await mainText()}`);
+  }
+  let enabled = false;
+  for (let i = 0; !enabled && i < 20; i++) {
+    enabled = await exec("return !arguments[0].disabled;", { [ELEMENT]: go[0] });
+    if (!enabled) await sleep(250);
+  }
+  if (!enabled) {
+    const state = await exec(
+      "return [...document.querySelectorAll('input[name=target]')].map((r) => r.value + '=' + r.checked).join(' ') + ' | ' + document.querySelector('form button[type=submit]').outerHTML;",
+    );
+    fail(`the Back up button is disabled (${state}):\n${await mainText()}`);
   }
   log(`backing up to the ${BACKUP}, ${SCOPE}`);
   await click(go[0]);
+  // The form stays up, its button disabled, until the engine answers the choice.
+  for (let i = 0; i < 1200; i++) {
+    if ((await find("//form//button[@type='submit'][normalize-space(.)='Back up']")).length === 0) return;
+    await sleep(500);
+  }
+  fail("the backup screen did not move on in 10 minutes");
 }
 
 async function chooseBackup(text) {
