@@ -1984,6 +1984,18 @@
         "fact": "helix_installed"
       },
       {
+        "type": "probe",
+        "ssh": "v=/opt/config/mod_data/variables.cfg ; p=/opt/config/printer.cfg ; if [ ! -s /opt/config/mod_data/helixscreen_prev_display ] && grep -Eq \"^[[:space:]]*display[[:space:]]*=[[:space:]]*'(STOCK|FEATHER|GUPPY)'\" \"$v\" 2>/dev/null && grep -Eq '^[[:space:]]*\\[include[[:space:]][^]]*/headless\\.cfg\\]' \"$p\" 2>/dev/null ; then echo yes ; else echo no ; fi",
+        "fact": "forgex_reboot_pending"
+      },
+      {
+        "type": "require",
+        "fact": "forgex_reboot_pending",
+        "equals": "false",
+        "reason": "Forge-X switches the printer's screen only when it starts, and it has not restarted since its screen last changed. Reboot the printer, then try again.",
+        "doc": "https://helixscreen.org/guide/install-ad5m/"
+      },
+      {
         "type": "helix_install",
         "platform": "ad5m",
         "dir": "/data",
@@ -3029,7 +3041,7 @@
     "k1_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen and puts back the screen the printer had before it (GrumpyScreen on Simple AF, or the one your Helper Script setup used). Creality's own screen and software come back only with a factory reset or Creality's recovery firmware; the K1 guide explains both: https://helixscreen.org/guide/install-k1/"
+        "text": "This removes HelixScreen and puts back the screen the printer had before it (GrumpyScreen on Simple AF, or the one your Helper Script setup used), then restarts the printer to start it. Creality's own screen and software come back only with a factory reset or Creality's recovery firmware; the K1 guide explains both: https://helixscreen.org/guide/install-k1/"
       },
       {
         "type": "ssh_login",
@@ -3061,12 +3073,29 @@
         "uninstall": true,
         "dir": "/usr/data",
         "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 600,
+        "message": "The printer is restarting so its screen starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-k1/",
+        "expected_s": 120
       }
     ],
     "ad5m_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
       },
       {
         "type": "ssh_login",
@@ -3103,6 +3132,23 @@
         "uninstall": true,
         "commits": true,
         "dir": "/data"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 900,
+        "message": "The printer is restarting so Forge-X's screen starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       }
     ],
     "ad5m_zmod_remove": [
@@ -3320,7 +3366,7 @@
     "cc1_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from the printer. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
+        "text": "This removes HelixScreen from the printer, then restarts it so COSMOS starts its screen. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
       },
       {
         "type": "ssh_login",
@@ -3343,6 +3389,23 @@
         "uninstall": true,
         "commits": true,
         "dir": "/user-resource"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 600,
+        "message": "The printer is restarting so the screen COSMOS chooses starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-cc1/",
+        "expected_s": 120
       }
     ],
     "u1_remove": [

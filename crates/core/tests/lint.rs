@@ -337,6 +337,20 @@ fn an_install_or_update_must_end_by_seeing_helixscreen_run() {
 }
 
 #[test]
+fn a_restore_may_end_waiting_for_the_printer_to_restart_and_an_install_may_not() {
+    let restart = json!([
+        {"type": "ssh_run", "command": "reboot", "timeout_s": 5, "commits": true},
+        {"type": "wait_for", "target": "klipper_restart", "timeout_s": 600, "message": "m"}
+    ]);
+    let mut v = base();
+    v["recipes"]["restore"] = restart.clone();
+    assert_eq!(run(v, false), vec![]);
+    let mut v = base();
+    v["recipes"]["install"] = restart;
+    only(v, "helix_service");
+}
+
+#[test]
 fn a_restore_may_end_with_the_uninstall_itself() {
     let mut v = base();
     v["recipes"]["restore"] = json!([

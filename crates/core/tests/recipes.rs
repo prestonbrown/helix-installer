@@ -1778,6 +1778,7 @@ fn forgex_rig() -> Rig {
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "root", "root");
     rig.ssh.on_command(INIT_SCRIPTS_PROBE, out("no\n", 0));
+    rig.ssh.on_command(&forgex_reboot_probe(), out("no\n", 0));
     rig.installer_succeeds("ad5m");
     rig.ssh.script_job(vec![("", Some(0))]);
     moonraker_answers_on(&rig, forgex_objects(), "armv7l");
@@ -1805,6 +1806,132 @@ async fn a_forgex_printer_that_does_not_restart_fails_at_the_restart() {
     }
 }
 
+/// The AD5M install's check that Forge-X is not waiting on a reboot to switch its screen.
+fn forgex_reboot_probe() -> String {
+    staging().recipes["ad5m_forgex_install"]
+        .iter()
+        .find_map(|s| match s {
+            Step::Probe {
+                ssh: Some(cmd),
+                fact: Some(f),
+                ..
+            } if f == "forgex_reboot_pending" => Some(cmd.clone()),
+            _ => None,
+        })
+        .expect("ad5m_forgex_install checks for a pending reboot")
+}
+
+/// Runs the pending-reboot check against a Forge-X config folder made of `variables`,
+/// `printer_cfg` and, when given, the display record an earlier install left.
+fn forgex_reboot_pending_on(variables: &str, printer_cfg: &str, record: Option<&str>) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config");
+    std::fs::create_dir_all(root.join("mod_data")).unwrap();
+    std::fs::write(root.join("mod_data/variables.cfg"), variables).unwrap();
+    std::fs::write(root.join("printer.cfg"), printer_cfg).unwrap();
+    if let Some(r) = record {
+        std::fs::write(root.join("mod_data/helixscreen_prev_display"), r).unwrap();
+    }
+    let cmd = forgex_reboot_probe().replace("/opt/config", root.to_str().unwrap());
+    let o = std::process::Command::new("sh")
+        .args(["-c", &cmd])
+        .output()
+        .unwrap();
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn a_forgex_display_change_waiting_on_a_reboot_is_seen_from_its_two_files() {
+    let headless = "[include mod/display/headless.cfg]\n";
+    let stock = "[include mod/display/stock.cfg]\n";
+    let vars = |mode: &str| format!("[Variables]\ndisplay = '{mode}'\n");
+    assert_eq!(
+        forgex_reboot_pending_on(&vars("STOCK"), headless, None),
+        "yes"
+    );
+    assert_eq!(
+        forgex_reboot_pending_on(&vars("FEATHER"), headless, None),
+        "yes"
+    );
+    assert_eq!(
+        forgex_reboot_pending_on(&vars("HEADLESS"), headless, None),
+        "no"
+    );
+    assert_eq!(forgex_reboot_pending_on(&vars("STOCK"), stock, None), "no");
+    assert_eq!(
+        forgex_reboot_pending_on(&vars("STOCK"), &format!("#{headless}"), None),
+        "no"
+    );
+    assert_eq!(
+        forgex_reboot_pending_on(&vars("STOCK"), headless, Some("STOCK\n")),
+        "no"
+    );
+}
+
+/// The lab's AD5M right after a removal: variables.cfg is back on STOCK, printer.cfg still runs
+/// HEADLESS until Forge-X's boot reconciles them, and install.sh would fail past its commit.
+#[tokio::test]
+async fn an_ad5m_install_waiting_on_a_reboot_is_refused_before_it_changes_anything() {
+    let rig = forgex_rig();
+    rig.ssh.on_command(&forgex_reboot_probe(), out("yes\n", 0));
+    let m = staging();
+    let picked = identify_as(&m, "ad5m", &fleet("ad5m_forgex"));
+    let mut r = rig.runner(&m, &picked, fleet("ad5m_forgex"));
+    let trace = drive(&mut r, next_only).await;
+    match &trace.end {
+        Event::Refused { reason, .. } => {
+            assert!(
+                reason.contains("Reboot the printer, then try again"),
+                "{reason}"
+            )
+        }
+        e => panic!("expected a refusal, got {e:?}"),
+    }
+    assert!(!r.state().committed);
+    assert!(
+        rig.installer_runs().is_empty(),
+        "{:?}",
+        rig.installer_runs()
+    );
+}
+
+/// Removals whose printer starts its own screen only at boot restart the printer after the
+/// uninstall and wait until it is back.
+#[test]
+fn removals_whose_screen_starts_only_at_boot_end_by_restarting_the_printer() {
+    let m = staging();
+    for id in ["k1_remove", "ad5m_remove", "cc1_remove"] {
+        let steps = &m.recipes[id];
+        let uninstall = steps
+            .iter()
+            .position(|s| {
+                matches!(
+                    s,
+                    Step::HelixInstall {
+                        uninstall: true,
+                        ..
+                    }
+                )
+            })
+            .unwrap_or_else(|| panic!("{id} uninstalls"));
+        let reboot = steps
+            .iter()
+            .position(|s| matches!(s, Step::SshRun { command, .. } if command.contains("reboot")))
+            .unwrap_or_else(|| panic!("{id} restarts the printer"));
+        assert!(uninstall < reboot, "{id}");
+        assert!(
+            matches!(
+                steps.last(),
+                Some(Step::WaitFor {
+                    target: WaitTarget::KlipperRestart,
+                    ..
+                })
+            ),
+            "{id} waits for the printer to come back"
+        );
+    }
+}
+
 #[test]
 fn the_forgex_reboot_names_its_binary_and_fails_when_it_is_missing() {
     let m = staging();
@@ -1813,6 +1940,9 @@ fn the_forgex_reboot_names_its_binary_and_fails_when_it_is_missing() {
         "ad5m_pro_forgex",
         "ad5m_forgex_install",
         "ad5m_forgex_update",
+        "k1_remove",
+        "ad5m_remove",
+        "cc1_remove",
     ] {
         let cmd = m.recipes[id]
             .iter()

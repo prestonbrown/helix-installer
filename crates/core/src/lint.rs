@@ -544,7 +544,11 @@ fn ends_done(steps: &[Step], is_restore: bool) -> bool {
 
 fn is_terminal(s: &Step, is_restore: bool) -> bool {
     match s {
-        Step::WaitFor { target, .. } => *target == WaitTarget::HelixService,
+        // A restore ends once the printer is back after the restart that starts its own screen.
+        Step::WaitFor { target, .. } => {
+            *target == WaitTarget::HelixService
+                || (is_restore && *target == WaitTarget::KlipperRestart)
+        }
         Step::SerialFlash { .. } => true,
         Step::HelixInstall { .. }
         | Step::MoonrakerUpdate { .. }
