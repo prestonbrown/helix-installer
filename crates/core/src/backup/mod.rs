@@ -158,6 +158,19 @@ pub trait PrinterFs: Send {
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String>;
     /// Removes the backup folder `path`, which must be one still under its `.partial` name.
     async fn remove_partial(&mut self, path: &str) -> Result<(), String>;
+    /// For each of `paths`: the path with its symlinks resolved (as `resolve`) and the file
+    /// there (as `stat`), in order. A printer reached over a network answers in one round trip.
+    async fn inspect(
+        &mut self,
+        paths: &[String],
+    ) -> Result<Vec<(String, Option<FileEntry>)>, String> {
+        let mut out = Vec::with_capacity(paths.len());
+        for p in paths {
+            let real = self.resolve(p).await?;
+            out.push((real, self.stat(p).await?));
+        }
+        Ok(out)
+    }
     /// Stops Moonraker (`run` false) or starts it and waits until it answers (`run` true),
     /// by the recipe's own commands.
     async fn moonraker(&mut self, run: bool) -> Result<(), String>;
@@ -984,35 +997,27 @@ pub struct RestorePlan {
     pub db_moves: Vec<(String, String)>,
 }
 
-/// Every reason a restore of this file is refused, checked against the printer as it is now.
-async fn check_target(
-    fs: &mut dyn PrinterFs,
+/// Every reason a restore of the file `to` (resolved to `real`) is refused, checked against the
+/// printer as it is now.
+fn check_target(
     part: Part,
-    root: &str,
+    to: &str,
+    real: &str,
     real_root: &str,
     mounts: &[String],
-    rel: &str,
-) -> Result<String, String> {
-    if !safe_relative(rel) {
-        return Err(format!(
-            "the backup names a file outside its {} folder: {rel:?}",
-            part.label()
-        ));
-    }
-    let to = join(root, rel);
-    let real = fs.resolve(&to).await?;
-    if !within(real_root, &real) || real == real_root.trim_end_matches('/') {
+) -> Result<(), String> {
+    if !within(real_root, real) || real == real_root.trim_end_matches('/') {
         return Err(format!(
             "{to} leads outside the printer's {} folder ({real_root}), so it is not written",
             part.label()
         ));
     }
-    if mounts.iter().any(|m| *m == to || *m == real) {
+    if mounts.iter().any(|m| m == to || m == real) {
         return Err(format!(
             "{to} is where a drive is mounted on the printer, so it is not written"
         ));
     }
-    Ok(to)
+    Ok(())
 }
 
 /// Checks a restore of `found` against the printer as it is now: every file lands inside the
@@ -1037,19 +1042,37 @@ pub async fn plan_restore(
         let real = fs.resolve(&dir).await?;
         roots.insert(*part, (dir, real));
     }
-    let mut writes = Vec::new();
-    let mut conflicts = Vec::new();
+    let mut targets = Vec::with_capacity(found.record.files.len());
     for f in &found.record.files {
-        let (root, real_root) = roots
+        let (root, _) = roots
             .get(&f.part)
             .ok_or_else(|| format!("the backup holds {} it does not list", f.part.label()))?;
-        let to = check_target(fs, f.part, root, real_root, &mounts, &f.path).await?;
+        if !safe_relative(&f.path) || f.path.contains('\n') {
+            return Err(format!(
+                "the backup names a file outside its {} folder: {:?}",
+                f.part.label(),
+                f.path
+            ));
+        }
+        targets.push(join(root, &f.path));
+    }
+    let inspected = fs.inspect(&targets).await?;
+    if inspected.len() != targets.len() {
+        return Err("the printer did not answer for every file of the backup".into());
+    }
+    let mut writes = Vec::new();
+    let mut conflicts = Vec::new();
+    for ((f, to), (real, there)) in found.record.files.iter().zip(targets).zip(inspected) {
+        let (_, real_root) = &roots[&f.part];
+        check_target(f.part, &to, &real, real_root, &mounts)?;
         if f.part != Part::Database {
-            if let Some(now) = fs.stat(&to).await? {
+            if let Some(now) = there {
+                // Only a newer file is hashed: an older one is replaced whatever it holds.
                 let newer = now.modified > f.modified;
-                let differs =
-                    now.size != f.size || fs.sha256(&to).await?.is_none_or(|sha| sha != f.sha256);
-                if newer && differs {
+                if newer
+                    && (now.size != f.size
+                        || fs.sha256(&to).await?.is_none_or(|sha| sha != f.sha256))
+                {
                     conflicts.push(Conflict { path: to.clone() });
                 }
             }
@@ -1101,9 +1124,14 @@ pub async fn plan_restore(
 
     // Each filesystem needs room for what is written to it.
     let mut by_fs: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut by_dir: BTreeMap<&str, FreeSpace> = BTreeMap::new();
     for w in &writes {
-        let space = fs.free(parent(&w.to)).await?;
-        let e = by_fs.entry(space.mount).or_insert((0, space.free));
+        let dir = parent(&w.to);
+        if !by_dir.contains_key(dir) {
+            by_dir.insert(dir, fs.free(dir).await?);
+        }
+        let space = &by_dir[dir];
+        let e = by_fs.entry(space.mount.clone()).or_insert((0, space.free));
         e.0 += w.size;
     }
     for (mount, (bytes, free)) in by_fs {

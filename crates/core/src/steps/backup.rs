@@ -404,6 +404,55 @@ pub fn resolve_script(path: &str) -> String {
     )
 }
 
+/// Reads one path a line on stdin and prints, for each in order, `<size> <mtime>` of the file
+/// there (or `none`), a tab, and the path with the symlinks of its existing leading part
+/// resolved (`resolve_script`).
+pub const INSPECT_SCRIPT: &str = "while IFS= read -r p; do \
+    q=$p; s=; while [ ! -e \"$q\" ] && [ \"$q\" != / ]; do s=\"/${q##*/}$s\"; q=\"${q%/*}\"; \
+    [ -z \"$q\" ] && q=/; done; r=$(readlink -f \"$q\") || exit 1; \
+    if [ -f \"$p\" ]; then st=$(stat -c '%s %Y' \"$p\") || exit 1; else st=none; fi; \
+    printf '%s\\t%s%s\\n' \"$st\" \"${r%/}\" \"$s\"; done";
+
+/// `INSPECT_SCRIPT`'s answer for `paths`, in order.
+pub fn parse_inspect(out: &str, paths: &[String]) -> Result<Vec<(String, Option<FileEntry>)>, String> {
+    let lines: Vec<&str> = out.lines().collect();
+    if lines.len() != paths.len() {
+        return Err(format!(
+            "the printer answered for {} of {} files",
+            lines.len(),
+            paths.len()
+        ));
+    }
+    lines
+        .iter()
+        .zip(paths)
+        .map(|(l, p)| {
+            let (st, real) = l
+                .split_once('\t')
+                .ok_or_else(|| format!("could not read {p}: {l}"))?;
+            let entry = if st == "none" {
+                None
+            } else {
+                let mut it = st.split(' ');
+                let size = it.next().and_then(|v| v.parse().ok());
+                let modified = it.next().and_then(|v| v.parse().ok());
+                match (size, modified) {
+                    (Some(size), Some(modified)) => Some(FileEntry {
+                        path: p.clone(),
+                        size,
+                        modified,
+                    }),
+                    _ => return Err(format!("could not read {p}: {st}")),
+                }
+            };
+            Ok((real.to_string(), entry))
+        })
+        .collect()
+}
+
+/// Paths `inspect` sends the printer in one call.
+const INSPECT_BATCH: usize = 500;
+
 pub fn stat_script(path: &str) -> String {
     format!(
         "[ -f {p} ] || {{ echo none; exit 0; }}; stat -c '%s %Y' {p}",
@@ -621,6 +670,30 @@ impl PrinterFs for SshFs<'_, '_> {
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String> {
         let out = self.sh(&list_dirs_script(dir), SHORT).await?;
         Ok(out.lines().map(str::to_string).collect())
+    }
+
+    async fn inspect(
+        &mut self,
+        paths: &[String],
+    ) -> Result<Vec<(String, Option<FileEntry>)>, String> {
+        let mut out = Vec::with_capacity(paths.len());
+        for chunk in paths.chunks(INSPECT_BATCH) {
+            let list: String = chunk.iter().map(|p| format!("{p}\n")).collect();
+            let ran = match self.ctx.ssh().await {
+                Ok(s) => s.exec(INSPECT_SCRIPT, Some(list.as_bytes()), LONG).await,
+                Err(e) => Err(e),
+            };
+            let text = match ran {
+                Ok(o) if o.exit == 0 => o.stdout,
+                Ok(o) => return Err(format!("exit {}: {}", o.exit, o.stderr.trim())),
+                Err(e) => {
+                    self.ctx.drop_ssh();
+                    return Err(e.to_string());
+                }
+            };
+            out.extend(parse_inspect(&text, chunk)?);
+        }
+        Ok(out)
     }
 
     async fn remove_partial(&mut self, path: &str) -> Result<(), String> {
@@ -1537,6 +1610,41 @@ mod tests {
         assert!(keep.is_dir());
         sh(&remove_partial_script(partial.to_str().unwrap()));
         assert!(!partial.exists());
+    }
+
+    #[test]
+    fn inspect_reads_files_and_resolves_links_in_one_pass() {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("real");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("a.cfg"), "abc").unwrap();
+        let link = t.path().join("config");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let paths = vec![
+            link.join("a.cfg").display().to_string(),
+            link.join("new/b.cfg").display().to_string(),
+        ];
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(INSPECT_SCRIPT)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin
+                    .take()
+                    .unwrap()
+                    .write_all(format!("{}\n{}\n", paths[0], paths[1]).as_bytes())?;
+                c.wait_with_output()
+            })
+            .unwrap();
+        let got = parse_inspect(&String::from_utf8(out.stdout).unwrap(), &paths).unwrap();
+        let real = fs::canonicalize(&real).unwrap().display().to_string();
+        assert_eq!(got[0].0, format!("{real}/a.cfg"));
+        assert_eq!(got[0].1.as_ref().map(|f| f.size), Some(3));
+        assert_eq!(got[1].0, format!("{real}/new/b.cfg"));
+        assert!(got[1].1.is_none());
     }
 
     #[test]

@@ -1399,3 +1399,32 @@ async fn a_database_in_another_format_than_the_printers_is_refused_before_anythi
     assert!(p.m().log.is_empty(), "{:?}", p.m().log);
     assert!(p.read(&format!("{DB}/data.mdb")).is_some());
 }
+
+#[tokio::test]
+async fn planning_a_restore_of_many_files_takes_a_few_round_trips_not_one_per_file() {
+    let lab = Lab::new();
+    for i in 0..150 {
+        std::fs::write(lab.printer.join(format!("gcodes/part{i}.gcode")), "G28\n").unwrap();
+    }
+    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
+    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+
+    let restore = json!([
+        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+    ]);
+    let mut r = lab.runner(restore, Disk(vec![]));
+    let ev = settle(&mut r, None).await;
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+        panic!("{ev:?}")
+    };
+    let before = lock(&lab.ssh.commands).len();
+    let ev = r.advance(Some(Input::Choice(backups[0].value.clone()))).await;
+    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+    let planned = lock(&lab.ssh.commands).len() - before;
+    assert!(planned < 20, "{planned} commands to plan 153 files");
+    let ev = settle(&mut r, None).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+}
