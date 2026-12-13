@@ -234,6 +234,7 @@ impl Trace {
                 Prompt::Ambiguous { .. } => "ambiguous".into(),
                 Prompt::SudoPassword { user, .. } => format!("sudo password {user}"),
                 Prompt::Backup(_) => "backup".into(),
+                Prompt::ChooseBackup { .. } => "choose backup".into(),
             })
             .collect()
     }

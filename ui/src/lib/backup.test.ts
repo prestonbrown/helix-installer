@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { canSend, leftOutLine, refusalLine, roomLine, shortLine, startChoice } from "./backup";
+import { backupTitle, canSend, leftOutLine, refusalLine, roomLine, shortLine, startChoice } from "./backup";
 import type { BackupPrompt, BackupRoom } from "./types";
 
 const MB = 1_000_000;
@@ -89,5 +89,12 @@ describe("the installer's refusal of the last choice", () => {
   });
   it("is absent when nothing was refused", () => {
     expect(refusalLine(prompt(), "computer", "/mnt/small")).toBeNull();
+  });
+});
+
+describe("a backup on the restore screen", () => {
+  it("is titled with the printer and the local date and time it was taken", () => {
+    expect(backupTitle("QIDI Q2", 1797102120, "America/New_York")).toBe("QIDI Q2, Dec 12, 2026, 2:02 PM");
+    expect(backupTitle("QIDI Q2", 1797102120, "Europe/Lisbon")).toBe("QIDI Q2, Dec 12, 2026, 7:02 PM");
   });
 });

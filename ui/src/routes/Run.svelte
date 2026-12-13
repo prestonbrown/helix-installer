@@ -24,7 +24,7 @@
     unchangedLines,
     usuallyText,
   } from "../lib/text";
-  import { canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
+  import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
   import { nameLines } from "../lib/candidates";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
@@ -231,6 +231,19 @@
           <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: c.value })}>
             <Picture src={c.image} class="answer-shot" />
             <span>{c.label}</span>
+          </button>
+        {/each}
+      </div>
+      <div class="actions sticky">{@render stopLink()}</div>
+    </section>
+  {:else if ev.event === "need_input" && ev.prompt === "choose_backup"}
+    <section class="card body">
+      <h1>Which backup should go back on the printer?</h1>
+      <div class="answers list">
+        {#each ev.backups as b (b.value)}
+          <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: b.value })}>
+            <span class="answer-title">{backupTitle(b.printer_name, b.created_unix)}</span>
+            <span class="muted small">{b.detail}</span>
           </button>
         {/each}
       </div>
@@ -625,8 +638,12 @@
   }
   .answers.list .answer {
     align-items: flex-start;
+    gap: 0.2rem;
     text-align: left;
     font-weight: normal;
+  }
+  .answer-title {
+    font-weight: 600;
   }
   .answer :global(.answer-shot) {
     max-width: 100%;

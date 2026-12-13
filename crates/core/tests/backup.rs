@@ -1006,12 +1006,23 @@ async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
     ]);
     let mut r = lab.runner(restore, Disk(vec![]));
     let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::Ask { choices, .. }) = &ev else {
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
         panic!("{ev:?}")
     };
-    assert_eq!(choices.len(), 1);
+    assert_eq!(backups.len(), 1);
+    assert!(
+        backups[0]
+            .detail
+            .contains(" on this computer: print history and settings"),
+        "{:?}",
+        backups[0]
+    );
+    assert!(
+        !backups[0].detail.contains("this run"),
+        "made by an earlier run"
+    );
     assert!(!r.state().committed, "choosing a backup changes nothing");
-    let ev = settle(&mut r, Some(Input::Choice(choices[0].value.clone()))).await;
+    let ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert!(r.state().committed);
     let db = lab.printer.join("database");
@@ -1027,6 +1038,28 @@ async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
         std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
         "[printer]\n"
     );
+}
+
+#[tokio::test]
+async fn a_backup_taken_earlier_in_the_run_says_so() {
+    let lab = Lab::new();
+    let mut steps = lab.backup_recipe(json!(["computer"]));
+    steps
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "restore_backup", "moonraker": lab.service(), "commits": true}));
+    let mut r = lab.runner(steps, Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
+    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+        panic!("{ev:?}")
+    };
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert!(
+        backups[0].detail.ends_with(". Taken earlier in this run"),
+        "{backups:?}"
+    );
+    assert_eq!(backups[0].printer_name, "Creality K1");
 }
 
 #[tokio::test]

@@ -308,11 +308,20 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
   restore_choose: {
     event: {
       event: "need_input",
-      prompt: "ask",
-      question: "Which backup should be written back to the printer?",
-      choices: [
-        { value: "backup-0", label: "2026-12-12 19:02 UTC, 1.4 GB on this computer: print history and settings, printer config and print files, made by this run" },
-        { value: "backup-1", label: "2026-12-03 14:40 UTC, 50 MB on the printer: print history and settings and printer config" },
+      prompt: "choose_backup",
+      backups: [
+        {
+          value: "backup-0",
+          printer_name: "QIDI Q2",
+          created_unix: 1797102120,
+          detail: "1.4 GB on this computer: print history and settings, printer config and print files",
+        },
+        {
+          value: "backup-1",
+          printer_name: "QIDI Q2",
+          created_unix: 1796309600,
+          detail: "50 MB on the printer: print history and settings and printer config",
+        },
       ],
     },
     run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),

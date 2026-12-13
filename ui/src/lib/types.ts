@@ -70,6 +70,14 @@ export interface BackupRoom {
   fits_small: boolean;
 }
 
+export interface BackupOption {
+  value: string;
+  printer_name: string;
+  created_unix: number;
+  /** Size, place and contents, said under the title. */
+  detail: string;
+}
+
 export interface BackupPrompt {
   parts: BackupPart[];
   computer: BackupRoom;
@@ -122,7 +130,9 @@ export type Prompt =
   | { prompt: "sudo_password"; user: string; refused: boolean }
   | { prompt: "choose_drive"; drives: Drive[]; needed_bytes: number; message: string | null }
   | { prompt: "ambiguous"; candidates: string[] }
-  | ({ prompt: "backup" } & BackupPrompt);
+  | ({ prompt: "backup" } & BackupPrompt)
+  /** Which backup a restore writes back, newest first; answered with a choice of `value`. */
+  | { prompt: "choose_backup"; backups: BackupOption[] };
 
 export type RunEvent =
   | ({ event: "need_input" } & Prompt)

@@ -835,35 +835,31 @@ async fn copy(
     }
 }
 
-fn found_label(f: &Found, this_run: Option<&str>) -> String {
+/// One backup a restore can write back. The screen titles it with `printer_name` and
+/// `created_unix` in the user's own time zone; `detail` says its size, place and contents.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupOption {
+    pub value: String,
+    pub printer_name: String,
+    pub created_unix: u64,
+    pub detail: String,
+}
+
+fn found_detail(f: &Found, this_run: Option<&str>) -> String {
     let r = &f.record;
     let place = match &f.place {
         Place::Host(_) => "on this computer",
         Place::Printer(_) => "on the printer",
     };
     let made = if this_run == Some(f.place.describe().as_str()) {
-        ", made by this run"
+        ". Taken earlier in this run"
     } else {
         ""
     };
     format!(
-        "{} UTC, {} {place}: {}{made}",
-        pretty_stamp(r.created_unix),
+        "{} {place}: {}{made}",
         human_bytes(r.bytes()),
         parts_text(&r.parts)
-    )
-}
-
-/// `2026-12-12 18:40` for a Unix time.
-fn pretty_stamp(unix: u64) -> String {
-    let s = utc_stamp(unix);
-    format!(
-        "{}-{}-{} {}:{}",
-        &s[0..4],
-        &s[4..6],
-        &s[6..8],
-        &s[9..11],
-        &s[11..13]
     )
 }
 
@@ -951,15 +947,15 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
 
 fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
     let this_run = ctx.facts.get(BACKUP_FACT).and_then(Value::as_str);
-    Prompt::Ask {
-        question: "Which backup should be written back to the printer?".into(),
-        choices: list
+    Prompt::ChooseBackup {
+        backups: list
             .iter()
             .enumerate()
-            .map(|(i, f)| Choice {
+            .map(|(i, f)| BackupOption {
                 value: format!("backup-{i}"),
-                label: found_label(f, this_run),
-                image: None,
+                printer_name: f.record.printer_name.clone(),
+                created_unix: f.record.created_unix,
+                detail: found_detail(f, this_run),
             })
             .collect(),
     }

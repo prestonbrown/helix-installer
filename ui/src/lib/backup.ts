@@ -91,3 +91,12 @@ export function refusalLine(prompt: BackupPrompt, target: BackupTarget, folder: 
   if (unmeasuredFolder(prompt, target, folder) || !room(prompt, target)) return prompt.short;
   return null;
 }
+
+/** A backup's title on the restore screen: the printer and when it was taken, in the user's
+ * own time zone (`timeZone` only for tests). */
+export function backupTitle(printerName: string, createdUnix: number, timeZone?: string): string {
+  const when = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(
+    new Date(createdUnix * 1000),
+  );
+  return `${printerName}, ${when}`;
+}

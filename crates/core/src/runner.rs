@@ -72,6 +72,11 @@ pub enum Prompt {
     /// printer and it has room (else `printer_note` says why not, when it was allowed).
     /// `short` says why the last answer was refused, with the numbers.
     Backup(Box<steps::backup::BackupPrompt>),
+    /// Which backup a restore writes back, newest first; answered with `Input::Choice` and the
+    /// option's `value`.
+    ChooseBackup {
+        backups: Vec<steps::backup::BackupOption>,
+    },
 }
 
 /// What the user answered. Deserialize-only: a `Login` carries a password, so an input is never
