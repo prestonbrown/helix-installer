@@ -73,9 +73,15 @@ export interface BackupRoom {
 export interface BackupOption {
   value: string;
   printer_name: string;
+  /** The name the printer's own system went by when the backup was taken. */
+  host_name: string | null;
+  /** The address the backup was taken from. */
+  address: string;
   created_unix: number;
   /** Size, place and contents, said under the title. */
   detail: string;
+  /** Set when the backup looks like it is of another printer: says why. */
+  other_printer: string | null;
 }
 
 export interface BackupPrompt {

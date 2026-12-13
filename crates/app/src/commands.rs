@@ -556,6 +556,7 @@ impl AppCore {
         BackupHost {
             dir: self.cfg.data_dir.join("backups"),
             disk: Arc::new(SystemDisk),
+            folders_file: Some(self.cfg.data_dir.join("backup-folders.json")),
         }
     }
 

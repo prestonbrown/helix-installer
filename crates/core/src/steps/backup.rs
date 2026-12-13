@@ -6,7 +6,7 @@
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
-    self, host_backups, host_free, host_need, human_bytes, plan_restore, printer_backups,
+    self, host_backups, BackupRecord, host_free, host_need, human_bytes, plan_restore, printer_backups,
     printer_need, short_text, utc_stamp, BackupJob, FileEntry, Found, FreeSpace, HostDisk, Origin,
     Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, Scope, Service, Survey, Target,
     Tick,
@@ -29,6 +29,48 @@ use std::time::Duration;
 pub struct BackupHost {
     pub dir: PathBuf,
     pub disk: Arc<dyn HostDisk>,
+    /// The file that remembers the other folders backups were saved to, so a restore lists
+    /// them too; `None` remembers none.
+    pub folders_file: Option<PathBuf>,
+}
+
+impl BackupHost {
+    /// The other folders backups were saved to, as remembered.
+    pub fn other_folders(&self) -> Vec<PathBuf> {
+        self.folders_file
+            .as_ref()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice::<Vec<PathBuf>>(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// Remembers `folder` for later restores; the app's own folder needs no remembering.
+    pub fn remember_folder(&self, folder: &Path) -> std::io::Result<()> {
+        let Some(file) = &self.folders_file else {
+            return Ok(());
+        };
+        let mut folders = self.other_folders();
+        if folder == self.dir || folders.iter().any(|f| f == folder) {
+            return Ok(());
+        }
+        folders.push(folder.to_path_buf());
+        let json = serde_json::to_vec_pretty(&folders).map_err(std::io::Error::other)?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        crate::fs_atomic::write_atomic(file, &json)
+    }
+
+    /// Every finished backup of `printer_id` on this computer: the app's folder, then the
+    /// remembered ones.
+    pub fn backups(&self, printer_id: &str) -> Vec<Found> {
+        let mut dirs = vec![self.dir.clone()];
+        dirs.extend(self.other_folders());
+        dirs.dedup();
+        dirs.iter()
+            .flat_map(|d| host_backups(d, printer_id))
+            .collect()
+    }
 }
 
 /// Set when the user went on without a backup.
@@ -967,6 +1009,13 @@ async fn copy(
         Ok(Tick::Done(record)) => {
             let record = *record;
             let at = job.dest.describe();
+            if let (Place::Host(dest), Some(host)) = (&job.dest, ctx.backups) {
+                if let Some(folder) = dest.parent() {
+                    if let Err(e) = host.remember_folder(folder) {
+                        ctx.log(format!("could not remember the backup folder {}: {e}", folder.display()));
+                    }
+                }
+            }
             ctx.log(format!(
                 "backup complete: {} files, {}, in {at}",
                 record.files.len(),
@@ -1008,8 +1057,39 @@ async fn copy(
 pub struct BackupOption {
     pub value: String,
     pub printer_name: String,
+    /// The name the printer's own system went by when the backup was taken.
+    pub host_name: Option<String>,
+    /// The address it was taken from.
+    pub address: String,
     pub created_unix: u64,
     pub detail: String,
+    /// Set when the backup looks like it is of another printer than this one: says why.
+    pub other_printer: Option<String>,
+}
+
+/// Why a backup taken at `address` from `host_name` may be of another printer than the one at
+/// `here_addr` going by `here_name`: a different name when both are known, else a different
+/// address.
+pub fn other_printer(
+    record: &BackupRecord,
+    here_addr: &str,
+    here_name: Option<&str>,
+) -> Option<String> {
+    let taken = match &record.host_name {
+        Some(n) => format!("{n} at {}", record.address),
+        None => record.address.clone(),
+    };
+    let differs = match (record.host_name.as_deref(), here_name) {
+        (Some(a), Some(b)) => a != b,
+        _ => record.address != here_addr,
+    };
+    differs.then(|| {
+        let here = match here_name {
+            Some(n) => format!("{n} at {here_addr}"),
+            None => here_addr.to_string(),
+        };
+        format!("Taken from {taken}, not this printer ({here}). Check it is the right one.")
+    })
 }
 
 fn found_detail(f: &Found, this_run: Option<&str>) -> String {
@@ -1086,7 +1166,7 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
         }
         _ => {}
     }
-    let mut list = host_backups(&host.dir, ctx.printer_id);
+    let mut list = host.backups(ctx.printer_id);
     if let Some(pdir) = spec.printer_dir {
         let mut fs = SshFs::new(ctx, spec, sudo_password);
         if let Ok(g) = fs.part_dir(Part::Gcodes).await {
@@ -1123,6 +1203,7 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
 
 fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
     let this_run = ctx.facts.get(BACKUP_FACT).and_then(Value::as_str);
+    let here_name = ctx.facts.get("klipper_hostname").and_then(Value::as_str);
     Prompt::ChooseBackup {
         backups: list
             .iter()
@@ -1130,8 +1211,11 @@ fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
             .map(|(i, f)| BackupOption {
                 value: format!("backup-{i}"),
                 printer_name: f.record.printer_name.clone(),
+                host_name: f.record.host_name.clone(),
+                address: f.record.address.clone(),
                 created_unix: f.record.created_unix,
                 detail: found_detail(f, this_run),
+                other_printer: other_printer(&f.record, &ctx.host.addr, here_name),
             })
             .collect(),
     }
@@ -1377,6 +1461,32 @@ mod tests {
             fs::canonicalize(&real).unwrap().display()
         );
         assert_eq!(got.trim_end(), want);
+    }
+
+    #[test]
+    fn a_backup_is_of_another_printer_by_name_when_both_are_known_else_by_address() {
+        let record = |host: Option<&str>, addr: &str| BackupRecord {
+            format: 1,
+            printer_id: "k1".into(),
+            printer_name: "Creality K1".into(),
+            address: addr.into(),
+            host_name: host.map(str::to_string),
+            moonraker_version: None,
+            created_unix: 0,
+            parts: vec![],
+            left_out: vec![],
+            roots: BTreeMap::new(),
+            db_format: None,
+            files: vec![],
+            complete: true,
+        };
+        let here = "10.0.0.5";
+        // Same name, new address (DHCP): the same printer.
+        assert_eq!(other_printer(&record(Some("k1-a"), "10.0.0.9"), here, Some("k1-a")), None);
+        let w = other_printer(&record(Some("k1-b"), here), here, Some("k1-a")).unwrap();
+        assert!(w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"), "{w}");
+        assert_eq!(other_printer(&record(None, here), here, Some("k1-a")), None);
+        assert!(other_printer(&record(None, "10.0.0.9"), here, None).is_some());
     }
 
     #[test]

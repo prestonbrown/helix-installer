@@ -93,8 +93,12 @@ describe("the installer's refusal of the last choice", () => {
 });
 
 describe("a backup on the restore screen", () => {
-  it("is titled with the printer and the local date and time it was taken", () => {
-    expect(backupTitle("QIDI Q2", 1797102120, "America/New_York")).toBe("QIDI Q2, Dec 12, 2026, 2:02 PM");
-    expect(backupTitle("QIDI Q2", 1797102120, "Europe/Lisbon")).toBe("QIDI Q2, Dec 12, 2026, 7:02 PM");
+  const b = { printer_name: "QIDI Q2", host_name: "q2-box", address: "192.168.1.50", created_unix: 1797102120 };
+  it("is titled with the printer, where it came from and the local date and time it was taken", () => {
+    expect(backupTitle(b, "America/New_York")).toBe("QIDI Q2 (q2-box at 192.168.1.50), Dec 12, 2026, 2:02 PM");
+    expect(backupTitle(b, "Europe/Lisbon")).toBe("QIDI Q2 (q2-box at 192.168.1.50), Dec 12, 2026, 7:02 PM");
+  });
+  it("names the address alone when the printer gave no name", () => {
+    expect(backupTitle({ ...b, host_name: null }, "Europe/Lisbon")).toBe("QIDI Q2 (192.168.1.50), Dec 12, 2026, 7:02 PM");
   });
 });

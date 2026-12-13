@@ -855,6 +855,7 @@ impl Lab {
         Runner::new(self.env(), Arc::new(m), state).with_backups(BackupHost {
             dir: self.backups.clone(),
             disk: Arc::new(disk),
+            folders_file: Some(self.backups.with_file_name("backup-folders.json")),
         })
     }
 
@@ -1262,4 +1263,46 @@ async fn a_damaged_file_in_a_backup_on_the_printer_never_replaces_the_printers_c
     let err = restore_all(&mut p, &found, false).await.unwrap_err();
     assert!(err.contains("damaged"), "{err}");
     assert_eq!(p.read(&format!("{CFG}/printer.cfg")).unwrap(), b"current");
+}
+
+#[tokio::test]
+async fn a_restore_lists_backups_saved_to_another_folder_titled_by_where_they_came_from() {
+    let lab = Lab::new();
+    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
+    let ev = settle(
+        &mut r,
+        Some(answer("computer", "all", Some(&lab.other), false)),
+    )
+    .await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert!(host_backups(&lab.backups, "k1").is_empty());
+
+    let restore = json!([
+        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+    ]);
+    let mut r = lab.runner(restore.clone(), Disk(vec![]));
+    let ev = settle(&mut r, None).await;
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+        panic!("{ev:?}")
+    };
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(backups[0].address, ADDR);
+    assert_eq!(backups[0].other_printer, None, "same address: {backups:?}");
+
+    // The same backup offered to a printer at another address carries a warning.
+    let state = RunState::new("run-2", "k1", "r", Host::new("192.168.1.77"), Facts::new());
+    lab.moonraker.set_json(
+        "192.168.1.77",
+        "/printer/objects/query?print_stats",
+        json!({"status": {"print_stats": {"state": "standby"}}}),
+    );
+    let mut r = lab.runner_from(restore, Disk(vec![]), state);
+    let ev = settle(&mut r, None).await;
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+        panic!("{ev:?}")
+    };
+    let warn = backups[0].other_printer.as_deref().unwrap_or_default();
+    assert!(warn.contains(ADDR) && warn.contains("192.168.1.77"), "{backups:?}");
 }

@@ -243,8 +243,9 @@
       <div class="answers list">
         {#each ev.backups as b (b.value)}
           <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: b.value })}>
-            <span class="answer-title">{backupTitle(b.printer_name, b.created_unix)}</span>
+            <span class="answer-title">{backupTitle(b)}</span>
             <span class="muted small">{b.detail}</span>
+            {#if b.other_printer}<span class="notice warn small" role="note">{b.other_printer}</span>{/if}
           </button>
         {/each}
       </div>

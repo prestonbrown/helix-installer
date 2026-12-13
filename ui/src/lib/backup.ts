@@ -2,7 +2,7 @@
 // What the backup step offers: where a backup can go, how much of the printer fits there, and
 // the lines the screen says about it. The engine decides what fits; this only reads its answer.
 import { formatBytes } from "./text";
-import type { BackupPart, BackupPrompt, BackupRoom, BackupScope, BackupTarget, Part } from "./types";
+import type { BackupOption, BackupPart, BackupPrompt, BackupRoom, BackupScope, BackupTarget, Part } from "./types";
 
 const PART_NAMES: Record<Part, string> = {
   database: "Print history and settings",
@@ -92,11 +92,15 @@ export function refusalLine(prompt: BackupPrompt, target: BackupTarget, folder: 
   return null;
 }
 
-/** A backup's title on the restore screen: the printer and when it was taken, in the user's
- * own time zone (`timeZone` only for tests). */
-export function backupTitle(printerName: string, createdUnix: number, timeZone?: string): string {
+/** A backup's title on the restore screen: the printer, the name and address it was taken
+ * from, and when, in the user's own time zone (`timeZone` only for tests). */
+export function backupTitle(
+  b: Pick<BackupOption, "printer_name" | "host_name" | "address" | "created_unix">,
+  timeZone?: string,
+): string {
   const when = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(
-    new Date(createdUnix * 1000),
+    new Date(b.created_unix * 1000),
   );
-  return `${printerName}, ${when}`;
+  const from = b.host_name ? `${b.host_name} at ${b.address}` : b.address;
+  return `${b.printer_name} (${from}), ${when}`;
 }
