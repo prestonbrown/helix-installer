@@ -63,6 +63,11 @@ fn moonraker_app(seen: Seen) -> Router {
                         "dirs": [],
                         "files": [{"filename": "release_info.json", "size": 120}],
                     }})))
+                } else if q["path"] == "config/mod_data" {
+                    Ok(Json(json!({"result": {
+                        "dirs": [],
+                        "files": [{"filename": "variables.cfg", "size": 30}],
+                    }})))
                 } else {
                     Err(StatusCode::NOT_FOUND)
                 }
@@ -71,6 +76,10 @@ fn moonraker_app(seen: Seen) -> Router {
         .route(
             "/server/files/config/mod_data/helixscreen/release_info.json",
             get(|| async { Json(json!({"project_name": "helixscreen", "version": "v1.2.0"})) }),
+        )
+        .route(
+            "/server/files/config/mod_data/variables.cfg",
+            get(|| async { "[Variables]\nhelix = 1\n" }),
         )
         .route("/printer/gcode/script", post(script))
         .route("/machine/update/upgrade", post(upgrade))
@@ -233,6 +242,22 @@ async fn json_file_fails_when_the_listing_lacks_it_or_the_directory_is_missing()
         .is_err());
     assert!(mr
         .json_file(&host, "config/mod_data/nothing", "release_info.json")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn text_file_reads_a_listed_file_as_it_is_and_refuses_an_unlisted_one() {
+    let host = serve(moonraker_app(Seen::default())).await;
+    let mr = HttpMoonraker::new();
+    assert_eq!(
+        mr.text_file(&host, "config/mod_data", "variables.cfg")
+            .await
+            .unwrap(),
+        "[Variables]\nhelix = 1\n"
+    );
+    assert!(mr
+        .text_file(&host, "config/mod_data", "printer.cfg")
         .await
         .is_err());
 }

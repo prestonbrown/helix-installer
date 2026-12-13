@@ -798,15 +798,23 @@
         {
           "when": {
             "state": "helix",
-            "helix_version": "=0.0.1"
+            "helix_version": "=0.0.1",
+            "helix_update_entry": "true"
           },
           "recipe": "creator5_switch_screen"
         },
         {
           "when": {
-            "state": "helix"
+            "state": "helix",
+            "helix_update_entry": "true"
           },
           "recipe": "creator5_zmod_update"
+        },
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "creator5_beta_update"
         }
       ],
       "fallback": {
@@ -2731,6 +2739,22 @@
         "timeout_s": 300,
         "message": "Waiting for HelixScreen to restart with the update.",
         "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_beta_update": [
+      {
+        "type": "require",
+        "fact": "helix_update_entry",
+        "equals": "true",
+        "reason": "HelixScreen on this printer follows the beta channel, and Moonraker has no update entry for it, so the installer cannot update it. The guide shows how to update it by hand.",
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 60,
+        "message": "Waiting for HelixScreen on the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     ],
     "creator5_restore": [

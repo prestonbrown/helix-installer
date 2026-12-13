@@ -83,6 +83,27 @@ impl HttpMoonraker {
         self.call(Method::GET, host, path, &[], self.request_timeout)
             .await
     }
+
+    /// Fails unless the directory listing names `name`: a missing file is then told apart
+    /// from a Moonraker that does not answer.
+    async fn listed(&self, host: &Host, dir: &str, name: &str) -> Result<()> {
+        let listing = self
+            .call(
+                Method::GET,
+                host,
+                "/server/files/directory",
+                &[("path", dir)],
+                self.request_timeout,
+            )
+            .await?;
+        if directory_lists(&listing, name) {
+            Ok(())
+        } else {
+            Err(TransportError::Protocol(format!(
+                "{dir}/{name} is not there"
+            )))
+        }
+    }
 }
 
 /// Whether a `/server/files/directory` answer lists a file called `name`.
@@ -117,21 +138,27 @@ impl Moonraker for HttpMoonraker {
         self.get(host, "/machine/proc_stats").await
     }
     async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
-        let listing = self
-            .call(
-                Method::GET,
-                host,
-                "/server/files/directory",
-                &[("path", dir)],
-                self.request_timeout,
-            )
-            .await?;
-        if !directory_lists(&listing, name) {
-            return Err(TransportError::Protocol(format!(
-                "{dir}/{name} is not there"
-            )));
-        }
+        self.listed(host, dir, name).await?;
         self.get(host, &format!("/server/files/{dir}/{name}")).await
+    }
+    async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String> {
+        self.listed(host, dir, name).await?;
+        let url = format!(
+            "http://{}:{}/server/files/{dir}/{name}",
+            host.addr, host.moonraker_port
+        );
+        let resp = self
+            .client
+            .get(url)
+            .timeout(self.request_timeout)
+            .send()
+            .await
+            .map_err(map_err)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(TransportError::Http(status.as_u16()));
+        }
+        resp.text().await.map_err(map_err)
     }
     async fn gcode(&self, host: &Host, script: &str) -> Result<()> {
         self.call(

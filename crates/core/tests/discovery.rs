@@ -446,22 +446,74 @@ async fn another_projects_release_info_is_not_helixscreen() {
     assert!(!f.contains_key("helix_installed"));
 }
 
+/// The AD5X in the lab: Moonraker's `[update_manager helixscreen]` still points at an old
+/// install's folder (v1.0.0), while the payload Forge-X runs is v1.1.0-rc.3.
 #[tokio::test]
-async fn the_update_managers_version_wins_over_release_info() {
+async fn the_installs_release_info_wins_over_a_stale_update_manager_entry() {
     let mr = FakeMoonraker::new();
-    mr.set_printer_info("10.0.0.9", json!({"hostname": "pi"}));
+    mr.set_printer_info("10.0.0.9", json!({"hostname": "ad5x"}));
     mr.set_update_status(
         "10.0.0.9",
-        json!({"version_info": {"helixscreen": {"version": "1.0.3"}}}),
+        json!({"version_info": {"helixscreen": {"version": "v1.0.0", "remote_version": "v1.0.8"}}}),
     );
     mr.set_json_file(
         "10.0.0.9",
         RELEASE_INFO_DIR,
         "release_info.json",
-        forgex_release_info(),
+        json!({"project_name": "helixscreen", "version": "v1.1.0-rc.3"}),
     );
     let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
-    assert_eq!(f["helix_version"], json!("1.0.3"));
+    assert_eq!(f["helix_version"], json!("1.1.0-rc.3"));
+    assert_eq!(f["helix_update_entry"], json!(true));
+}
+
+#[tokio::test]
+async fn a_release_info_without_a_version_keeps_the_update_managers() {
+    let mr = FakeMoonraker::new();
+    mr.set_printer_info("10.0.0.9", json!({"hostname": "ad5x"}));
+    mr.set_update_status(
+        "10.0.0.9",
+        json!({"version_info": {"helixscreen": {"version": "v1.0.3"}}}),
+    );
+    mr.set_json_file(
+        "10.0.0.9",
+        RELEASE_INFO_DIR,
+        "release_info.json",
+        json!({"project_name": "helixscreen"}),
+    );
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert_eq!(f["helix_version"], json!("v1.0.3"));
+}
+
+/// Z-Mod on the Creator 5 Pro with a beta-channel HelixScreen: install.sh wrote the update
+/// manager entry commented out, and Z-Mod lists no services, so only variables.cfg says so.
+fn zmod_beta_install(mr: &FakeMoonraker, helix: &str) {
+    mr.set_printer_info("10.0.0.7", json!({"hostname": "creator5"}));
+    mr.set_update_status("10.0.0.7", json!({"version_info": {"klipper": {}}}));
+    mr.set_text_file(
+        "10.0.0.7",
+        "config/mod_data",
+        "variables.cfg",
+        &format!("[Variables]\ndisplay_off = 1\nhelix = {helix}\n"),
+    );
+}
+
+#[tokio::test]
+async fn zmods_helix_setting_shows_a_beta_install_with_its_version_unknown() {
+    let mr = FakeMoonraker::new();
+    zmod_beta_install(&mr, "1");
+    let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
+    assert_eq!(f["helix_installed"], json!(true));
+    assert!(!f.contains_key("helix_version"), "{f:?}");
+    assert!(!f.contains_key("helix_update_entry"), "{f:?}");
+}
+
+#[tokio::test]
+async fn zmod_with_helix_off_is_not_an_install() {
+    let mr = FakeMoonraker::new();
+    zmod_beta_install(&mr, "0");
+    let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
+    assert!(!f.contains_key("helix_installed"), "{f:?}");
 }
 
 mod typed_target {

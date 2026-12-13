@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Login, Manifest, Step};
-use helix_installer_core::run_state::{recipe_sha256, RunState, RunStatus};
+use helix_installer_core::run_state::{recipe_sha256, DoneKind, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
 use helix_installer_core::steps::{StepCtx, StepHandler, StepOutcome};
 use helix_installer_core::transport::fake::FakeSerial;
@@ -1155,6 +1155,34 @@ async fn moonraker_steps_send_gcode_and_upgrades_to_the_pinned_host() {
         vec![(ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())]
     );
     assert_eq!(f.moonraker.upgrades(), vec!["helixscreen".to_string()]);
+}
+
+/// The AD5X's stale entry: Moonraker would install v1.0.8 over the v1.1.0-rc.3 that runs.
+#[tokio::test]
+async fn a_moonraker_update_to_an_older_or_equal_version_ends_up_to_date_and_upgrades_nothing() {
+    for (offered, upgrades) in [("v1.0.8", false), ("v1.1.0-rc.3", false), ("v1.1.0", true)] {
+        let f = Fakes::new();
+        f.moonraker.set_update_status(
+            ADDR,
+            json!({"version_info": {"helixscreen": {"version": "v1.0.0", "remote_version": offered}}}),
+        );
+        let m = manifest(json!([{ "type": "moonraker_update", "name": "helixscreen" }]));
+        let mut r = Runner::new(
+            f.env(),
+            m,
+            state(
+                "run1",
+                json!({"helix_installed": true, "helix_version": "1.1.0-rc.3"}),
+            ),
+        );
+        assert!(matches!(r.advance(None).await, Event::Done));
+        assert_eq!(!f.moonraker.upgrades().is_empty(), upgrades, "{offered}");
+        assert_eq!(
+            r.state().done_kind == Some(DoneKind::UpToDate),
+            !upgrades,
+            "{offered}"
+        );
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {

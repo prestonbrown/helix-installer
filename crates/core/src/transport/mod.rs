@@ -114,6 +114,8 @@ pub trait Moonraker: Send + Sync {
     /// A JSON file in Moonraker's file API: `dir` is root-relative (`config/mod_data/helixscreen`),
     /// `name` the file in it. Fails unless the directory listing names the file and it parses.
     async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value>;
+    /// A text file in Moonraker's file API, as `json_file` finds it.
+    async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String>;
     async fn gcode(&self, host: &Host, script: &str) -> Result<()>;
     async fn update_upgrade(&self, host: &Host, name: &str) -> Result<()>;
     /// Any read-only Moonraker endpoint (`/server/files/roots`, `/server/config`,

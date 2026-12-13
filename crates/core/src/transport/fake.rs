@@ -20,6 +20,8 @@ struct MoonrakerState {
     proc_stats: HashMap<String, Value>,
     /// (address, "dir/name") to the file's parsed content.
     json_files: HashMap<(String, String), Value>,
+    /// (address, "dir/name") to the file's text.
+    text_files: HashMap<(String, String), String>,
     gcodes: Vec<(String, String)>,
     upgrades: Vec<String>,
     /// `get_json` answers by (addr, path).
@@ -97,6 +99,11 @@ impl FakeMoonraker {
         lock(&self.state)
             .json_files
             .insert((addr.into(), format!("{dir}/{name}")), v);
+    }
+    pub fn set_text_file(&self, addr: &str, dir: &str, name: &str, text: &str) {
+        lock(&self.state)
+            .text_files
+            .insert((addr.into(), format!("{dir}/{name}")), text.into());
     }
     pub fn set_objects_list(&self, addr: &str, v: Value) {
         lock(&self.state).objects_list.insert(addr.into(), v);
@@ -186,6 +193,13 @@ impl Moonraker for FakeMoonraker {
     async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
         lock(&self.state)
             .json_files
+            .get(&(host.addr.clone(), format!("{dir}/{name}")))
+            .cloned()
+            .ok_or(TransportError::Unreachable)
+    }
+    async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String> {
+        lock(&self.state)
+            .text_files
             .get(&(host.addr.clone(), format!("{dir}/{name}")))
             .cloned()
             .ok_or(TransportError::Unreachable)

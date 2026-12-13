@@ -3630,8 +3630,47 @@ fn creator5_facts(version: Option<&str>) -> Facts {
     if let Some(v) = version {
         f.insert("helix_installed".into(), json!(true));
         f.insert("helix_version".into(), json!(v));
+        f.insert("helix_update_entry".into(), json!(true));
     }
     f
+}
+
+/// The lab's Creator 5 Pro: a beta-channel HelixScreen that only Z-Mod's `helix = 1` shows,
+/// with no update manager entry to update it through.
+fn creator5_beta_facts() -> Facts {
+    let mut f = creator5_facts(None);
+    f.insert("helix_installed".into(), json!(true));
+    f
+}
+
+#[tokio::test]
+async fn a_creator5_beta_install_without_an_update_entry_is_refused_before_anything_changes() {
+    let m = staging();
+    let picked = identify(&m, &creator5_beta_facts());
+    assert_eq!(
+        picked,
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix(String::new()),
+            "creator5_beta_update"
+        )
+    );
+    let rig = Rig::new();
+    let f = creator5_beta_facts();
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": f["klipper_objects"].clone() }),
+        "mips",
+    );
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, showing_answers).await;
+    assert!(
+        matches!(&trace.end, Event::Refused { reason, .. } if reason.contains("no update entry")),
+        "{:?}",
+        trace.end
+    );
+    assert!(rig.moonraker.upgrades().is_empty());
+    assert!(rig.moonraker.gcodes().is_empty());
 }
 
 #[test]
