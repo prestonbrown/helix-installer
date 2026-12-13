@@ -334,7 +334,11 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
-      "restore": "ad5x_forgex_restore"
+      "restore": "ad5x_forgex_restore",
+      "remove": "ad5x_forgex_remove",
+      "restores_to": {
+        "ad5x_forgex_remove": "Forge-X's own screen"
+      }
     },
     {
       "id": "ad5x_forgex_no_ifs",
@@ -649,7 +653,11 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#snapmaker-u1"
       },
-      "restore": "u1_restore"
+      "restore": "u1_restore",
+      "remove": "u1_remove",
+      "restores_to": {
+        "u1_remove": "Snapmaker's own screen"
+      }
     },
     {
       "id": "qidi_tjc",
@@ -737,7 +745,11 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#elegoo-centauri-carbon"
       },
-      "restore": "cc1_restore"
+      "restore": "cc1_restore",
+      "remove": "cc1_remove",
+      "restores_to": {
+        "cc1_remove": "the screen COSMOS chooses"
+      }
     },
     {
       "id": "flashforge_creator5_reforge",
@@ -792,7 +804,11 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       },
-      "restore": "creator5_restore"
+      "restore": "creator5_restore",
+      "remove": "creator5_remove",
+      "restores_to": {
+        "creator5_remove": "Z-Mod's own screen, with HelixScreen kept installed"
+      }
     },
     {
       "id": "anycubic_kobra",
@@ -3224,6 +3240,157 @@
           "stop": "/etc/init.d/S56moonraker_service stop",
           "start": "/etc/init.d/S56moonraker_service start"
         },
+        "commits": true
+      }
+    ],
+    "ad5x_forgex_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/usr/data"
+      }
+    ],
+    "cc1_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from the printer. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/user-resource"
+      }
+    ],
+    "u1_remove": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root access, and switch it on. Then press I've done this. If the printer runs PAXX Extended Firmware, SSH is already on: just press I've done this.",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "snapmaker"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ]
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "( sleep 5 ; reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      }
+    ],
+    "creator5_remove": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to Z-Mod's own screen. HelixScreen stays installed."
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S99moon stop",
+          "start": "/etc/init.d/S99moon start"
+        }
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
         "commits": true
       }
     ]

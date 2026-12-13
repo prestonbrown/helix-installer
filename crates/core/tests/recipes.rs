@@ -2683,6 +2683,34 @@ fn an_ad5m_is_removed_by_the_mod_it_runs_and_every_removal_backs_up_first() {
     }
 }
 
+#[test]
+fn the_printers_the_recipes_lane_added_offer_a_removal_that_backs_up_to_this_computer() {
+    let m = staging();
+    for (printer, removal) in [
+        ("ad5x_forgex", "ad5x_forgex_remove"),
+        ("elegoo_cc1", "cc1_remove"),
+        ("flashforge_creator5", "creator5_remove"),
+        ("snapmaker_u1", "u1_remove"),
+    ] {
+        assert_eq!(
+            remove_for(&m, printer, &Facts::new()).as_deref(),
+            Some(removal)
+        );
+        let targets: Vec<_> = m.recipes[removal]
+            .iter()
+            .filter_map(|s| match s {
+                Step::Backup { targets, .. } => Some(targets.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(targets.len(), 1, "{removal} backs up once");
+        assert_eq!(
+            serde_json::to_value(&targets[0]).unwrap(),
+            json!(["computer"])
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_zmod_ad5m_restore_switches_the_screen_back() {
     let rig = Rig::new();
