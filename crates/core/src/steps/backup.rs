@@ -364,13 +364,24 @@ pub fn db_dir_script(data: &str, legacy: Option<&str>, proc: &str) -> String {
 
 /// Lists files below `dir` as `size mtime ./path` lines: the top level only for `top_only`,
 /// never under the relative folder `skip`. A missing `dir` lists nothing.
+/// Defines `st FILE`, which prints `<size> <mtime>`: through `stat -c` where the printer has
+/// it, else `wc -c` and `date -r` (the BusyBox on a FlashForge AD5M/AD5X or a Creator 5 has
+/// no `stat`). Exits non-zero when neither reads the file.
+const ST_FN: &str = "st() { stat -c '%s %Y' \"$1\" 2>/dev/null && return; \
+    s=$(wc -c < \"$1\") && m=$(date -r \"$1\" +%s) && echo $s $m; }";
+
 pub fn list_script(dir: &str, top_only: bool, skip: Option<&str>) -> String {
     let depth = if top_only { " -maxdepth 1" } else { "" };
     let skip = skip
         .map(|s| format!(" ! -path {}", sh_quote(&format!("./{s}/*"))))
         .unwrap_or_default();
+    // One `stat` for many files where it exists; one file at a time otherwise.
     format!(
-        "cd {} 2>/dev/null || exit 0; find .{depth} -type f{skip} -exec stat -c '%s %Y %n' {{}} +",
+        "cd {} 2>/dev/null || exit 0; \
+         if stat -c %s . >/dev/null 2>&1; then \
+         find .{depth} -type f{skip} -exec stat -c '%s %Y %n' {{}} +; \
+         else {ST_FN}; find .{depth} -type f{skip} | while IFS= read -r f; do \
+         x=$(st \"$f\") || exit 1; echo \"$x $f\"; done; fi",
         sh_quote(dir)
     )
 }
@@ -455,13 +466,17 @@ pub fn resolve_script(path: &str) -> String {
 /// Reads one path a line on stdin and prints, for each in order, `<size> <mtime>` of the file
 /// there (or `none`), a tab, and the path with the symlinks of its existing leading part
 /// resolved (`resolve_script`).
-pub const INSPECT_SCRIPT: &str = "while IFS= read -r p; do \
-    q=$p; s=; while [ ! -e \"$q\" ] && [ \"$q\" != / ]; do s=\"/${q##*/}$s\"; q=\"${q%/*}\"; \
+pub fn inspect_script() -> String {
+    format!(
+        "{ST_FN}; while IFS= read -r p; do \
+    q=$p; s=; while [ ! -e \"$q\" ] && [ \"$q\" != / ]; do s=\"/${{q##*/}}$s\"; q=\"${{q%/*}}\"; \
     [ -z \"$q\" ] && q=/; done; r=$(readlink -f \"$q\") || exit 1; \
-    if [ -f \"$p\" ]; then st=$(stat -c '%s %Y' \"$p\") || exit 1; else st=none; fi; \
-    printf '%s\\t%s%s\\n' \"$st\" \"${r%/}\" \"$s\"; done";
+    if [ -f \"$p\" ]; then st=$(st \"$p\") || exit 1; else st=none; fi; \
+    printf '%s\\t%s%s\\n' \"$st\" \"${{r%/}}\" \"$s\"; done"
+    )
+}
 
-/// `INSPECT_SCRIPT`'s answer for `paths`, in order.
+/// `inspect_script`'s answer for `paths`, in order.
 pub fn parse_inspect(
     out: &str,
     paths: &[String],
@@ -506,7 +521,7 @@ const INSPECT_BATCH: usize = 500;
 
 pub fn stat_script(path: &str) -> String {
     format!(
-        "[ -f {p} ] || {{ echo none; exit 0; }}; stat -c '%s %Y' {p}",
+        "[ -f {p} ] || {{ echo none; exit 0; }}; {ST_FN}; st {p}",
         p = sh_quote(path)
     )
 }
@@ -744,7 +759,7 @@ impl PrinterFs for SshFs<'_, '_> {
         for chunk in paths.chunks(INSPECT_BATCH) {
             let list: String = chunk.iter().map(|p| format!("{p}\n")).collect();
             let ran = match self.ctx.ssh().await {
-                Ok(s) => s.exec(INSPECT_SCRIPT, Some(list.as_bytes()), LONG).await,
+                Ok(s) => s.exec(&inspect_script(), Some(list.as_bytes()), LONG).await,
                 Err(e) => Err(e),
             };
             let text = match ran {
@@ -1800,6 +1815,71 @@ mod printer_shell {
         assert!(got[0].modified > 0);
     }
 
+    /// Runs `script` with a PATH that has no `stat`, like the BusyBox on a FlashForge
+    /// AD5M/AD5X or a Creator 5, feeding `input` on stdin.
+    fn sh_without_stat(script: &str, input: &str) -> String {
+        use std::io::Write;
+        let bin = tempfile::tempdir().unwrap();
+        for tool in ["find", "wc", "date", "readlink", "cat", "dirname", "tr"] {
+            let which = Command::new("sh")
+                .arg("-c")
+                .arg(format!("command -v {tool}"))
+                .output()
+                .unwrap();
+            let at = String::from_utf8(which.stdout).unwrap();
+            std::os::unix::fs::symlink(at.trim(), bin.path().join(tool)).unwrap();
+        }
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .env("PATH", bin.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn sizes_and_times_are_read_where_the_printer_has_no_stat() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir(t.path().join("sub")).unwrap();
+        fs::write(t.path().join("sub/a b.cfg"), "12345").unwrap();
+        let dir = t.path().to_str().unwrap();
+        let file = t.path().join("sub/a b.cfg");
+        let file = file.to_str().unwrap();
+
+        let with = parse_list(&sh(&list_script(dir, false, None)));
+        let without = parse_list(&sh_without_stat(&list_script(dir, false, None), ""));
+        assert_eq!(without, with);
+        assert_eq!(without[0].size, 5);
+
+        let paths = [file.to_string()];
+        let inspected = parse_inspect(
+            &sh_without_stat(&inspect_script(), &format!("{file}\n")),
+            &paths,
+        )
+        .unwrap();
+        assert_eq!(
+            inspected[0].1.as_ref().map(|e| (e.size, e.modified)),
+            Some((5, with[0].modified))
+        );
+
+        assert_eq!(
+            sh_without_stat(&stat_script(file), "").trim(),
+            format!("5 {}", with[0].modified)
+        );
+    }
+
     #[test]
     fn the_database_listing_stays_at_the_top_and_a_missing_folder_lists_nothing() {
         let t = tempfile::tempdir().unwrap();
@@ -1875,7 +1955,7 @@ mod printer_shell {
         ];
         let out = Command::new("sh")
             .arg("-c")
-            .arg(INSPECT_SCRIPT)
+            .arg(inspect_script())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
