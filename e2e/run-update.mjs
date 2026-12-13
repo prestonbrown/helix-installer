@@ -23,6 +23,7 @@
 //   E2E_CONFIRM  JSON [text, ...]: a confirm screen whose text holds one of these is accepted
 //   E2E_ACTIONS  JSON [text, ...]: an "On your printer" screen whose text holds one of these is
 //                answered "I've done this"
+//   E2E_NETWORK  a network to search when discovery does not list E2E_HOST (192.168.30.0/24)
 //   E2E_RESUME   1: continue the unfinished run the banner lists first instead of starting from
 //                a card, and answer its "part-way" screen with Try this step again, once
 //   E2E_SHOTS    the directory screenshots go to, as NN-<screen>.png
@@ -46,6 +47,7 @@ const ANSWERS = JSON.parse(process.env.E2E_ANSWERS ?? "[]");
 const CONFIRM = JSON.parse(process.env.E2E_CONFIRM ?? "[]");
 const ACTIONS = JSON.parse(process.env.E2E_ACTIONS ?? "[]");
 const RESUME = process.env.E2E_RESUME === "1";
+const NETWORK = process.env.E2E_NETWORK ?? "";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 if (!USE_KEY && !PASSWORD) fail("no password: set E2E_PW_VAR, or E2E_KEY=1");
@@ -99,7 +101,13 @@ async function find(xpath) {
 }
 
 async function click(id) {
-  await wd("POST", s(`/element/${id}/click`), {});
+  try {
+    await wd("POST", s(`/element/${id}/click`), {});
+  } catch (e) {
+    // A sticky action bar can cover a control lower on a long screen.
+    if (!String(e).includes("click intercepted")) throw e;
+    await exec("arguments[0].scrollIntoView({ block: 'center' }); arguments[0].click();", { [ELEMENT]: id });
+  }
 }
 
 async function type(id, text) {
@@ -143,12 +151,33 @@ function slug(text) {
   return first.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "blank";
 }
 
+/** Searches E2E_NETWORK from the manual screen; the picker lists what answered. */
+async function searchNetwork() {
+  log(`searching ${NETWORK}`);
+  await click((await find("//button[contains(.,\"My printer isn't listed\")]"))[0]);
+  await waitFor("the manual screen", (t) => t.includes("Find your printer"), 5_000);
+  await type((await find("//label[span='Network to search']/input"))[0], NETWORK);
+  await click((await find("//button[normalize-space(.)='Search this network']"))[0]);
+}
+
 async function pickPrinter() {
-  const text = await waitFor(
+  let text = await waitFor(
     "the printer search to finish",
     (t) => t.includes("Choose your printer") && !t.includes("Looking for printers"),
     90_000,
   );
+  if (!text.includes(HOST) && NETWORK) {
+    await searchNetwork();
+    text = await waitFor(
+      "the network search",
+      (t) => t.includes("Choose your printer") && !t.includes("Looking for printers"),
+      180_000,
+    );
+  }
+  return startFrom(text);
+}
+
+async function startFrom(text) {
   if (text.includes(HOST)) {
     await shot("picker-found");
     // The cards below the fold, so every printer found is on a screenshot.
