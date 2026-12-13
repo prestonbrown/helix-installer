@@ -1028,6 +1028,15 @@ pub async fn plan_restore(
     found: &Found,
     stamp: &str,
 ) -> Result<RestorePlan, String> {
+    if found.record.parts.contains(&Part::Database)
+        && !found.record.files.iter().any(|f| f.part == Part::Database)
+    {
+        return Err(
+            "the backup lists the database but holds none of its files, so writing it back \
+             would leave Moonraker with an empty database"
+                .into(),
+        );
+    }
     let mounts = fs.mounts().await?;
     let mut roots = BTreeMap::new();
     for part in &found.record.parts {

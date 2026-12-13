@@ -1478,6 +1478,20 @@ async fn a_retried_restore_points_at_the_database_from_before_the_first_attempt(
 }
 
 #[tokio::test]
+async fn a_backup_whose_database_part_holds_no_files_is_not_restored() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let mut found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    found.record.files.retain(|f| f.part != Part::Database);
+    p.m().log.clear();
+    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    assert!(err.contains("holds none of its files"), "{err}");
+    assert!(p.m().log.is_empty());
+}
+
+#[tokio::test]
 async fn an_empty_database_folder_is_refused_and_no_backup_is_made() {
     let mut p = MemPrinter::new();
     p.m().files.retain(|path, _| !path.starts_with(DB));
