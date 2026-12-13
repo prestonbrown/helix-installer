@@ -62,6 +62,8 @@ struct Mem {
     reads: usize,
     /// A path whose read arrives altered.
     corrupt: Option<String>,
+    /// A file Moonraker removes as it stops (a journal it closes).
+    gone_on_stop: Option<String>,
 }
 
 #[derive(Clone)]
@@ -262,6 +264,11 @@ impl PrinterFs for MemPrinter {
     }
     async fn moonraker(&mut self, run: bool) -> Result<(), String> {
         let mut m = self.m();
+        if !run {
+            if let Some(gone) = m.gone_on_stop.take() {
+                m.files.remove(&gone);
+            }
+        }
         m.running = run;
         m.log.push(if run { "start" } else { "stop" }.into());
         Ok(())
@@ -1353,4 +1360,24 @@ async fn the_next_backup_sweeps_unfinished_folders_off_the_printer() {
     backup_prompt(&settle(&mut r, None).await);
     assert!(!kept.join("k1-20261201T000000Z.partial").exists());
     assert!(kept.join("k1-20261130T000000Z").is_dir(), "a finished backup stays");
+}
+
+#[tokio::test]
+async fn a_journal_moonraker_removes_as_it_stops_does_not_fail_the_backup() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let journal = format!("{DB}/moonraker-sql.db-journal");
+    p.put(&journal, b"pending", 100);
+    p.m().gone_on_stop = Some(journal);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    let db: Vec<&str> = found
+        .record
+        .files
+        .iter()
+        .filter(|f| f.part == Part::Database)
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(db, ["moonraker-sql.db"]);
 }

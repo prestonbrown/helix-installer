@@ -502,6 +502,7 @@ struct Item {
     src: String,
     rel: String,
     modified: u64,
+    size: u64,
 }
 
 /// A backup being written, one batch of files per `tick`.
@@ -611,6 +612,7 @@ impl BackupJob {
                     src: join(&p.dir, &f.path),
                     rel: f.path.clone(),
                     modified: f.modified,
+                    size: f.size,
                 })
             })
             .collect();
@@ -688,6 +690,7 @@ impl BackupJob {
                 if !stop_moonraker(fs, &mut self.moonraker).await? {
                     return Ok(self.working());
                 }
+                self.relist_db(fs).await?;
             }
             let rec = self.copy_one(fs).await?;
             moved += rec.size;
@@ -711,6 +714,43 @@ impl BackupJob {
         }
         self.finish(fs).await?;
         Ok(Tick::Done(Box::new(self.record.clone())))
+    }
+
+    /// Lists the database folder again once Moonraker has stopped: a journal it removed on
+    /// the way down is no longer copied, and one it left is. The database files still to copy
+    /// are replaced by what the folder holds now.
+    async fn relist_db(&mut self, fs: &mut dyn PrinterFs) -> Result<(), String> {
+        let Some(dir) = self.record.roots.get(&Part::Database).cloned() else {
+            return Ok(());
+        };
+        let mut now = fs.list(Part::Database, &dir, None).await?;
+        now.retain(|f| !f.path.contains(BEFORE_RESTORE));
+        if now.is_empty() {
+            return Err(empty_db(&dir));
+        }
+        now.sort_by(|a, b| a.path.cmp(&b.path));
+        let end = self.items[self.next..]
+            .iter()
+            .position(|i| i.part != Part::Database)
+            .map_or(self.items.len(), |n| self.next + n);
+        let old: u64 = self.items[self.next..end]
+            .iter()
+            .map(|i| i.size)
+            .sum();
+        let fresh: Vec<Item> = now
+            .iter()
+            .map(|f| Item {
+                part: Part::Database,
+                src: join(&dir, &f.path),
+                rel: f.path.clone(),
+                modified: f.modified,
+                size: f.size,
+            })
+            .collect();
+        self.bytes_total = self.bytes_total - old + fresh.iter().map(|i| i.size).sum::<u64>();
+        self.record.db_format = DbFormat::of(&now);
+        self.items.splice(self.next..end, fresh);
+        Ok(())
     }
 
     fn working(&self) -> Tick {
