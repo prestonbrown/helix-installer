@@ -21,6 +21,7 @@ from urllib.parse import quote
 PLATFORMS = {
     "windows-x86_64": ("-setup.exe", None),
     "linux-x86_64": (".AppImage", "x86_64|amd64"),
+    "linux-aarch64": (".AppImage", "aarch64|arm64"),
     "darwin-x86_64": (".app.tar.gz", None),
     "darwin-aarch64": (".app.tar.gz", None),
 }

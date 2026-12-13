@@ -224,7 +224,10 @@
       "photo": "printers/flashforge-adventurer-5x.png",
       "identify": [
         {
-          "flashforge_udp.model": "AD5X"
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "lacks": "gcode_macro SUPPORT_FORGE_X"
+          }
         },
         {
           "klipper_objects": {
@@ -270,7 +273,6 @@
       "id": "ad5x_forgex",
       "name": "FlashForge Adventurer 5X with Forge-X",
       "photo": "printers/flashforge-adventurer-5x.png",
-      "refused": true,
       "identify": [
         {
           "cpu_arch": "mips",
@@ -286,6 +288,42 @@
               "ifs",
               "ifs_materials",
               "ifs_toolhead_sensor toolhead"
+            ]
+          }
+        }
+      ],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "ad5x_forgex_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker"
+          },
+          "recipe": "ad5x_forgex_install"
+        }
+      ],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      "restore": "ad5x_forgex_restore"
+    },
+    {
+      "id": "ad5x_forgex_no_ifs",
+      "name": "FlashForge Adventurer 5X with Forge-X and no IFS module",
+      "refused": true,
+      "identify": [
+        {
+          "cpu_arch": "mips",
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
             ]
           }
         }
@@ -307,7 +345,10 @@
         },
         {
           "klipper_objects": {
-            "contains": "gcode_macro SUPPORT_FORGE_X"
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
           }
         },
         {
@@ -410,7 +451,10 @@
         },
         {
           "klipper_objects": {
-            "contains": "gcode_macro SUPPORT_FORGE_X"
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
           }
         },
         {
@@ -507,7 +551,6 @@
       "id": "snapmaker_u1",
       "name": "Snapmaker U1",
       "photo": "printers/snapmaker-u1.png",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -520,11 +563,25 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "u1_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker"
+          },
+          "recipe": "u1_install"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#snapmaker-u1"
-      }
+      },
+      "restore": "u1_restore"
     },
     {
       "id": "qidi_tjc",
@@ -587,7 +644,6 @@
       "id": "elegoo_cc1",
       "name": "Elegoo Centauri Carbon",
       "photo": "printers/elegoo-centauri-carbon.png",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -595,17 +651,47 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "cc1_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker"
+          },
+          "recipe": "cc1_install"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#elegoo-centauri-carbon"
+      },
+      "restore": "cc1_restore"
+    },
+    {
+      "id": "flashforge_creator5_reforge",
+      "name": "FlashForge Creator 5 / 5 Pro with Reforge",
+      "refused": true,
+      "identify": [
+        {
+          "klipper_objects": {
+            "contains": "ff_toolchange"
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     },
     {
       "id": "flashforge_creator5",
-      "name": "FlashForge Creator 5 / 5 Pro",
+      "name": "FlashForge Creator 5 / 5 Pro with Z-Mod",
       "photo": "printers/flashforge-creator-5-pro.png",
-      "refused": true,
       "identify": [
         {
           "flashforge_udp.model": "Creator5"
@@ -615,20 +701,30 @@
         },
         {
           "klipper_objects": {
-            "contains": "ff_toolchange"
-          }
-        },
-        {
-          "klipper_objects": {
             "contains": "gcode_button extruder_grab1"
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix",
+            "helix_version": "=0.0.1"
+          },
+          "recipe": "creator5_switch_screen"
+        },
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "creator5_zmod_update"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
-      }
+      },
+      "restore": "creator5_restore"
     },
     {
       "id": "anycubic_kobra",
@@ -2259,6 +2355,440 @@
           "cfg"
         ],
         "commits": true
+      }
+    ],
+    "ad5x_forgex_install": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "dir": "/usr/data",
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "commits": true,
+        "dir": "/usr/data"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 900,
+        "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the AD5X guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_forgex_update": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "require",
+        "fact": "helix_installed",
+        "equals": "true",
+        "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "update": true,
+        "dir": "/usr/data",
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "update": true,
+        "commits": true,
+        "dir": "/usr/data"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 900,
+        "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the AD5X guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_forgex_restore": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5x",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/usr/data"
+      }
+    ],
+    "cc1_install": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/init.d/helixscreen && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "dry_run": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "commits": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-cc1/"
+      }
+    ],
+    "cc1_update": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/init.d/helixscreen && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "require",
+        "fact": "helix_installed",
+        "equals": "true",
+        "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
+        "doc": "https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "update": true,
+        "dry_run": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "update": true,
+        "commits": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-cc1/"
+      }
+    ],
+    "cc1_restore": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from the printer. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/user-resource"
+      }
+    ],
+    "creator5_switch_screen": [
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "Z-Mod is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_zmod_update": [
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to restart with the update.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_restore": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to Z-Mod's own screen. HelixScreen stays installed."
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
+    "u1_install": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root access, and switch it on. Then press I've done this. If the printer runs PAXX Extended Firmware, SSH is already on: just press I've done this.",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "snapmaker"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /userdata/helixscreen/config/helixscreen.init && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "dry_run": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "commits": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-u1/"
+      }
+    ],
+    "u1_update": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root access, and switch it on. Then press I've done this. If the printer runs PAXX Extended Firmware, SSH is already on: just press I've done this.",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "snapmaker"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /userdata/helixscreen/config/helixscreen.init && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "require",
+        "fact": "helix_installed",
+        "equals": "true",
+        "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
+        "doc": "https://helixscreen.org/guide/install-u1/"
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "update": true,
+        "dry_run": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "update": true,
+        "commits": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-u1/"
+      }
+    ],
+    "u1_restore": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root access, and switch it on. Then press I've done this. If the printer runs PAXX Extended Firmware, SSH is already on: just press I've done this.",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "snapmaker"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "snapmaker-u1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/userdata"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "( sleep 5 ; reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
       }
     ]
   }

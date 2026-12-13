@@ -68,6 +68,12 @@ pub fn start_state(f: &Facts) -> StartState {
 
 /// A missing fact never matches.
 pub(crate) fn cond_matches(cond: &Cond, fact: Option<&Value>) -> bool {
+    if let Cond::Lacks { lacks } = cond {
+        return fact.is_none_or(|f| match f {
+            Value::Array(items) => !items.iter().any(|i| i.as_str() == Some(lacks)),
+            other => other.as_str() != Some(lacks),
+        });
+    }
     let Some(fact) = fact else { return false };
     match cond {
         Cond::Exact(want) => match fact {
@@ -76,9 +82,10 @@ pub(crate) fn cond_matches(cond: &Cond, fact: Option<&Value>) -> bool {
             Value::Number(n) => n.to_string() == want.as_str(),
             _ => false,
         },
-        Cond::Contains { contains } => fact
-            .as_array()
-            .is_some_and(|items| items.iter().any(|i| i.as_str() == Some(contains))),
+        Cond::Contains { contains, without } => fact.as_array().is_some_and(|items| {
+            let has = |want: &str| items.iter().any(|i| i.as_str() == Some(want));
+            has(contains) && !without.iter().any(|w| has(w))
+        }),
         Cond::ContainsAll { contains_all } => fact.as_array().is_some_and(|items| {
             contains_all
                 .iter()
@@ -91,6 +98,7 @@ pub(crate) fn cond_matches(cond: &Cond, fact: Option<&Value>) -> bool {
         Cond::Prefix { prefix } => fact
             .as_str()
             .is_some_and(|s| s.starts_with(prefix.as_str())),
+        Cond::Lacks { .. } => unreachable!("handled above"),
         Cond::Not { not } => match fact {
             Value::Array(items) => !items.iter().any(|i| i.as_str() == Some(not)),
             other => !cond_matches(&Cond::Exact(not.clone()), Some(other)),
@@ -141,8 +149,12 @@ fn uncontradicted(rule: &IdentifyRule, f: &Facts) -> bool {
 const SOFTWARE_FACT: &str = "klipper_objects";
 
 /// The printer's objects match `rule` and no other fact contradicts it.
+/// A rule's `not` on the objects names no software, so it never makes a partial match: every
+/// printer without that object would otherwise look like the one the rule describes.
 fn partly_matches(rule: &IdentifyRule, f: &Facts) -> bool {
-    rule.contains_key(SOFTWARE_FACT) && f.contains_key(SOFTWARE_FACT) && uncontradicted(rule, f)
+    matches!(rule.get(SOFTWARE_FACT), Some(c) if !matches!(c, Cond::Not { .. } | Cond::Lacks { .. }))
+        && f.contains_key(SOFTWARE_FACT)
+        && uncontradicted(rule, f)
 }
 
 /// What identification makes of the facts for the manifest's printer `printer_id`: a recipe,

@@ -320,7 +320,9 @@ fn jointly_satisfiable(a: &Cond, b: &Cond) -> bool {
             p.starts_with(q.as_str()) || q.starts_with(p.as_str())
         }
         (Cond::Not { not }, Cond::Exact(x)) | (Cond::Exact(x), Cond::Not { not }) => x != not,
-        (Cond::Not { .. }, _) | (_, Cond::Not { .. }) => true,
+        (Cond::Not { .. } | Cond::Lacks { .. }, _) | (_, Cond::Not { .. } | Cond::Lacks { .. }) => {
+            true
+        }
         (Cond::Prefix { .. }, Cond::Range(_)) | (Cond::Range(_), Cond::Prefix { .. }) => true,
         (Cond::Range(x), Cond::Range(y)) => x
             .sample_versions()

@@ -62,6 +62,10 @@ jobs:
           - os: ubuntu-22.04
             label: linux
             args: ""
+          # A free runner for this public repo; AppImage and .deb come out as aarch64/arm64.
+          - os: ubuntu-22.04-arm
+            label: linux-arm64
+            args: ""
     runs-on: ${{ matrix.os }}
     # The draft release and its assets.
     permissions:

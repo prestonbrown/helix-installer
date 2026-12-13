@@ -2491,14 +2491,6 @@ fn the_printers_the_spec_refuses_are_refused_with_their_own_guide() {
     };
     let cases = [
         (
-            "snapmaker_u1",
-            base(json!(["machine_state_manager", "extruder"]), "u1"),
-        ),
-        (
-            "snapmaker_u1",
-            base(json!(["homing_precise_corexy"]), "lava"),
-        ),
-        (
             "qidi_tjc",
             base(
                 json!([
@@ -2513,11 +2505,7 @@ fn the_printers_the_spec_refuses_are_refused_with_their_own_guide() {
             base(json!(["probe_pressure", "quad_gantry_level"]), "SV08"),
         ),
         (
-            "elegoo_cc1",
-            base(json!(["gcode_macro _COSMOS_SETTINGS"]), "cosmos"),
-        ),
-        (
-            "flashforge_creator5",
+            "flashforge_creator5_reforge",
             base(json!(["ff_toolchange", "zmod"]), "creator5"),
         ),
         (
@@ -2721,20 +2709,30 @@ fn a_picked_generic_host_cannot_be_a_qidi() {
 }
 
 /// Forge-X officially runs only on the AD5M and 5M Pro; this AD5X runs it with a port of
-/// ZMOD's IFS support, and answers with Forge-X's macros on a MIPS board.
+/// ZMOD's IFS support, and answers with Forge-X's macros on a MIPS board. It gets its own
+/// recipes and never an AD5M or ZMOD one.
 #[test]
-fn an_ad5x_running_forgex_is_refused_and_never_offered_an_ad5m_recipe() {
+fn an_ad5x_running_forgex_gets_its_own_recipe_and_never_an_ad5m_one() {
     let m = staging();
     let f = fleet("ad5x_forgex");
-    let refused = Identified::Refuse {
-        printer_id: Some("ad5x_forgex".into()),
-        doc: "https://helixscreen.org/guide/install-ad5x/".into(),
-        reason: "this installer cannot put HelixScreen on a FlashForge Adventurer 5X with Forge-X"
-            .into(),
-    };
-    assert_eq!(identify(&m, &f), refused);
-    for picked in ["ad5m", "ad5m_pro", "ad5x", "ad5x_forgex"] {
-        assert_eq!(identify_as(&m, picked, &f), refused, "{picked}");
+    let own = recipe(
+        "ad5x_forgex",
+        StartState::Helix("v1.0.0".into()),
+        "ad5x_forgex_update",
+    );
+    assert_eq!(identify(&m, &f), own);
+    let mut without_helix = f.clone();
+    without_helix.insert("helix_installed".into(), json!(false));
+    without_helix.remove("helix_version");
+    assert_eq!(
+        identify(&m, &without_helix),
+        recipe("ad5x_forgex", modded(), "ad5x_forgex_install")
+    );
+    for picked in ["ad5m", "ad5m_pro", "ad5x"] {
+        assert!(
+            matches!(identify_as(&m, picked, &f), Identified::Refuse { .. }),
+            "{picked}"
+        );
     }
 }
 
@@ -2784,9 +2782,9 @@ const AD5X_IFS_OBJECTS: [&str; 3] = ["ifs", "ifs_materials", "ifs_toolhead_senso
 
 fn not_told_apart() -> Identified {
     Identified::Refuse {
-        printer_id: Some("ad5x_forgex".into()),
+        printer_id: Some("ad5x_forgex_no_ifs".into()),
         doc: "https://helixscreen.org/guide/install-ad5x/".into(),
-        reason: "the printer did not report enough to tell it apart from a FlashForge Adventurer 5X with Forge-X, which this installer cannot put HelixScreen on".into(),
+        reason: "the printer did not report enough to tell it apart from a FlashForge Adventurer 5X with Forge-X and no IFS module, which this installer cannot put HelixScreen on".into(),
     }
 }
 
@@ -2805,14 +2803,14 @@ fn a_forgex_printer_that_does_not_report_its_cpu_is_refused_not_offered_an_ad5m_
 }
 
 #[test]
-fn forgex_with_the_ad5x_ifs_objects_is_refused_whatever_else_it_reports() {
+fn forgex_with_the_ad5x_ifs_objects_is_never_offered_an_ad5m_recipe() {
     // The FlashForge reply names an AD5M, which rules out the cpu-and-model rule.
     let m = staging();
     let mut f = fleet("ad5x_forgex");
     f.remove("cpu_arch");
     f.insert("flashforge_udp.model".into(), json!("Adventurer5M"));
     assert!(
-        matches!(identify_as(&m, "ad5m", &f), Identified::Refuse { printer_id: Some(ref p), ref reason, .. } if p == "ad5x_forgex" && reason.starts_with("this installer cannot")),
+        matches!(identify_as(&m, "ad5m", &f), Identified::Refuse { .. }),
         "{:?}",
         identify_as(&m, "ad5m", &f)
     );
@@ -2879,15 +2877,19 @@ fn facts_that_name_nothing_a_refused_rule_needs_refuse_nothing() {
 }
 
 #[test]
-fn a_forgex_ad5x_that_answers_flashforge_udp_is_still_refused() {
+fn a_forgex_ad5x_that_answers_flashforge_udp_is_not_taken_for_a_zmod_ad5x() {
     let m = staging();
     let mut f = fleet("ad5x_forgex");
     f.insert("flashforge_udp.model".into(), json!("AD5X"));
     f.insert("model".into(), json!("AD5X"));
-    assert!(matches!(
+    assert_eq!(
         identify(&m, &f),
-        Identified::Refuse { printer_id: Some(ref p), .. } if p == "ad5x_forgex"
-    ));
+        recipe(
+            "ad5x_forgex",
+            StartState::Helix("v1.0.0".into()),
+            "ad5x_forgex_update"
+        )
+    );
 }
 
 // ---------------------------------------------------------------- stock K1 texts and probes
@@ -3322,4 +3324,410 @@ async fn a_stable_install_is_refused_before_any_change_until_helixscreen_1_1() {
     assert!(rig.ssh.uploads().is_empty());
     assert!(!r.state().committed);
     assert_eq!(r.state().recipe_id, "generic_update");
+}
+
+// ---------------------------------------------------------------- AD5X Forge-X, CC1, Creator 5, U1
+
+fn ad5x_forgex_without_helix() -> Facts {
+    let mut f = fleet("ad5x_forgex");
+    f.insert("helix_installed".into(), json!(false));
+    f.remove("helix_version");
+    f
+}
+
+const AD5X_INIT_SCRIPTS_PROBE: &str = "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no";
+
+fn ad5x_forgex_rig(installed: bool) -> Rig {
+    let rig = Rig::new();
+    rig.ssh.accept(ADDR, "root", "root");
+    rig.ssh.on_command(
+        AD5X_INIT_SCRIPTS_PROBE,
+        out(if installed { "yes\n" } else { "no\n" }, 0),
+    );
+    rig.ssh
+        .on_command(INSTALLED_VERSION_PROBE, out("v1.0.4\n", 0));
+    rig.installer_succeeds("ad5x");
+    rig.ssh.script_job(vec![("", Some(0))]);
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": fleet("ad5x_forgex")["klipper_objects"].clone() }),
+        "mips",
+    );
+    let moonraker = rig.moonraker.clone();
+    rig.ssh.on_spawn(move |cmd| {
+        if cmd.contains("/sbin/reboot") {
+            moonraker.restart(ADDR, 3);
+        }
+    });
+    rig
+}
+
+#[tokio::test]
+async fn ad5x_forgex_install_and_update_install_into_usr_data_then_restart() {
+    for (recipe_id, installed, flag) in [
+        ("ad5x_forgex_install", false, "--progress"),
+        ("ad5x_forgex_update", true, "--progress --update"),
+    ] {
+        let rig = ad5x_forgex_rig(installed);
+        let m = staging();
+        let f = if installed {
+            fleet("ad5x_forgex")
+        } else {
+            ad5x_forgex_without_helix()
+        };
+        let picked = identify(&m, &f);
+        let mut r = rig.runner(&m, &picked, f);
+        let trace = drive(&mut r, next_only).await;
+        assert!(trace.done(), "{recipe_id}: {:?}", trace.end);
+        assert_eq!(r.state().recipe_id, recipe_id);
+        let install = &rig.installs()[0].0;
+        assert!(
+            install.starts_with(
+                "sh '/usr/data/install.sh' --local '/usr/data/helixscreen-ad5x-v1.1.0.tar.gz'"
+            ),
+            "{install}"
+        );
+        assert!(install.ends_with(flag), "{install}");
+        assert_eq!(other_jobs(&rig).len(), 1, "{:?}", other_jobs(&rig));
+    }
+}
+
+#[tokio::test]
+async fn ad5x_forgex_restore_runs_the_uninstaller() {
+    let rig = ad5x_forgex_rig(true);
+    let m = staging();
+    let picked = recipe(
+        "ad5x_forgex",
+        StartState::Helix(String::new()),
+        "ad5x_forgex_restore",
+    );
+    let mut r = rig.runner(&m, &picked, fleet("ad5x_forgex"));
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.installs()[0].0,
+        "sh '/usr/data/install.sh' --uninstall --progress"
+    );
+}
+
+fn cosmos_facts(helix: bool) -> Facts {
+    let mut f = facts(json!({
+        "has_moonraker": true, "cpu_arch": "armv7l", "klipper_hostname": "cosmos",
+        "os_distribution": "OpenCentauri COSMOS",
+        "klipper_objects": ["gcode_macro _COSMOS_SETTINGS", "extruder", "heater_bed"],
+    }));
+    if helix {
+        f.insert("helix_installed".into(), json!(true));
+        f.insert("helix_version".into(), json!("v1.0.0"));
+    }
+    f
+}
+
+const CC1_PROBE: &str = "test -e /etc/init.d/helixscreen && echo yes || echo no";
+
+fn cc1_rig(helix_there: bool) -> Rig {
+    let rig = with_build(Rig::new(), "cc1");
+    rig.ssh.accept(ADDR, "root", "cosmos-password");
+    rig.ssh.on_command(
+        CC1_PROBE,
+        out(if helix_there { "yes\n" } else { "no\n" }, 0),
+    );
+    rig.ssh
+        .on_command(INSTALLED_VERSION_PROBE, out("v1.0.4\n", 0));
+    rig.installer_succeeds("cc1");
+    rig
+}
+
+fn cc1_answers(p: &Prompt, _: usize) -> Input {
+    match p {
+        Prompt::Login { .. } => login("root", "cosmos-password"),
+        other => panic!("unexpected prompt {other:?}"),
+    }
+}
+
+#[test]
+fn a_cosmos_centauri_carbon_gets_the_cc1_recipes() {
+    let m = staging();
+    assert_eq!(
+        identify(&m, &cosmos_facts(false)),
+        recipe("elegoo_cc1", modded(), "cc1_install")
+    );
+    assert_eq!(
+        identify(&m, &cosmos_facts(true)),
+        recipe(
+            "elegoo_cc1",
+            StartState::Helix("v1.0.0".into()),
+            "cc1_update"
+        )
+    );
+}
+
+#[tokio::test]
+async fn cc1_install_asks_for_the_login_and_installs_into_user_resource() {
+    let rig = cc1_rig(false);
+    let m = staging();
+    let picked = identify(&m, &cosmos_facts(false));
+    let mut r = rig.runner(&m, &picked, cosmos_facts(false));
+    let trace = drive(&mut r, cc1_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.installs()[0].0,
+        "sh '/user-resource/install.sh' --local '/user-resource/helixscreen-cc1-v1.1.0.tar.gz' --progress"
+    );
+}
+
+#[tokio::test]
+async fn cc1_update_updates_and_cc1_restore_uninstalls() {
+    let rig = cc1_rig(true);
+    let m = staging();
+    let picked = identify(&m, &cosmos_facts(true));
+    let mut r = rig.runner(&m, &picked, cosmos_facts(true));
+    let trace = drive(&mut r, cc1_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert!(rig.installs()[0].0.ends_with("--progress --update"));
+
+    let rig = cc1_rig(true);
+    let picked = recipe(
+        "elegoo_cc1",
+        StartState::Helix(String::new()),
+        "cc1_restore",
+    );
+    let mut r = rig.runner(&m, &picked, cosmos_facts(true));
+    let trace = drive(&mut r, |p, n| match p {
+        Prompt::Info { .. } => Input::Next,
+        other => cc1_answers(other, n),
+    })
+    .await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.installs()[0].0,
+        "sh '/user-resource/install.sh' --uninstall --progress"
+    );
+}
+
+#[tokio::test]
+async fn a_cc1_found_without_helixscreen_is_switched_from_the_update_to_the_install() {
+    let rig = cc1_rig(false);
+    let m = staging();
+    let picked = recipe(
+        "elegoo_cc1",
+        StartState::Helix("v1.0.0".into()),
+        "cc1_update",
+    );
+    let mut r = rig.runner(&m, &picked, cosmos_facts(false));
+    let trace = drive(&mut r, cc1_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(r.state().recipe_id, "cc1_install");
+    assert!(rig.installs()[0].0.ends_with("--progress"));
+}
+
+fn creator5_facts(version: Option<&str>) -> Facts {
+    let mut f = facts(json!({
+        "has_moonraker": true, "cpu_arch": "mips", "klipper_hostname": "creator5",
+        "flashforge_udp.model": "Creator5Pro",
+        "klipper_objects": ["gcode_button extruder_grab1", "zmod_color", "extruder"],
+    }));
+    if let Some(v) = version {
+        f.insert("helix_installed".into(), json!(true));
+        f.insert("helix_version".into(), json!(v));
+    }
+    f
+}
+
+#[test]
+fn a_zmod_creator5_gets_the_zmod_recipes_and_a_reforge_one_is_refused() {
+    let m = staging();
+    assert_eq!(
+        identify(&m, &creator5_facts(Some("0.0.1"))),
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix("0.0.1".into()),
+            "creator5_switch_screen"
+        )
+    );
+    assert_eq!(
+        identify(&m, &creator5_facts(Some("v1.1.0"))),
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix("v1.1.0".into()),
+            "creator5_zmod_update"
+        )
+    );
+    let mut reforge = creator5_facts(Some("0.0.1"));
+    reforge.insert(
+        "klipper_objects".into(),
+        json!(["ff_toolchange", "toolchanger", "extruder"]),
+    );
+    assert_eq!(
+        refused_as(&reforge).map(|r| r.0).as_deref(),
+        Some("flashforge_creator5_reforge")
+    );
+}
+
+#[tokio::test]
+async fn creator5_switch_screen_updates_through_moonraker_then_turns_the_stock_display_off() {
+    let rig = Rig::new();
+    let f = creator5_facts(Some("0.0.1"));
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": f["klipper_objects"].clone() }),
+        "mips",
+    );
+    let m = staging();
+    let picked = identify(&m, &f);
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, showing_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.moonraker.gcodes(),
+        vec![(ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())]
+    );
+    assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
+}
+
+#[tokio::test]
+async fn creator5_update_only_updates_through_moonraker_and_restore_turns_the_display_on() {
+    let rig = Rig::new();
+    let f = creator5_facts(Some("v1.1.0"));
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": f["klipper_objects"].clone() }),
+        "mips",
+    );
+    let m = staging();
+    let picked = identify(&m, &f);
+    let mut r = rig.runner(&m, &picked, f.clone());
+    let trace = drive(&mut r, showing_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert!(rig.moonraker.gcodes().is_empty());
+    assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
+
+    let rig = Rig::new();
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": f["klipper_objects"].clone() }),
+        "mips",
+    );
+    let picked = recipe(
+        "flashforge_creator5",
+        StartState::Helix(String::new()),
+        "creator5_restore",
+    );
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, showing_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.moonraker.gcodes(),
+        vec![(ADDR.to_string(), "DISPLAY_ON".to_string())]
+    );
+}
+
+fn u1_facts(helix: bool) -> Facts {
+    let mut f = facts(json!({
+        "has_moonraker": true, "cpu_arch": "aarch64", "klipper_hostname": "lava",
+        "klipper_objects": ["machine_state_manager", "homing_precise_corexy", "extruder"],
+    }));
+    if helix {
+        f.insert("helix_installed".into(), json!(true));
+        f.insert("helix_version".into(), json!("v1.0.0"));
+    }
+    f
+}
+
+const U1_PROBE: &str =
+    "test -e /userdata/helixscreen/config/helixscreen.init && echo yes || echo no";
+
+fn u1_rig(helix_there: bool) -> Rig {
+    let rig = with_build(Rig::new(), "snapmaker-u1");
+    rig.ssh.accept(ADDR, "root", "snapmaker");
+    rig.net.answer(ADDR, 22, Some("SSH-2.0-dropbear"));
+    rig.ssh
+        .on_command(U1_PROBE, out(if helix_there { "yes\n" } else { "no\n" }, 0));
+    rig.ssh
+        .on_command(INSTALLED_VERSION_PROBE, out("v1.0.4\n", 0));
+    rig.installer_succeeds("snapmaker-u1");
+    moonraker_answers_on(
+        &rig,
+        json!({ "objects": u1_facts(false)["klipper_objects"].clone() }),
+        "aarch64",
+    );
+    rig
+}
+
+#[tokio::test]
+async fn u1_install_has_root_access_turned_on_then_installs_into_userdata() {
+    let rig = u1_rig(false);
+    let m = staging();
+    let picked = identify(&m, &u1_facts(false));
+    assert_eq!(picked, recipe("snapmaker_u1", modded(), "u1_install"));
+    let mut r = rig.runner(&m, &picked, u1_facts(false));
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    match &trace.prompts[..] {
+        [Prompt::UserAction { text, .. }] => assert!(text.contains("Root access"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        rig.installs()[0].0,
+        "sh '/userdata/install.sh' --local '/userdata/helixscreen-snapmaker-u1-v1.1.0.tar.gz' --progress"
+    );
+}
+
+#[tokio::test]
+async fn u1_update_updates_and_u1_restore_uninstalls_then_restarts_the_printer() {
+    let m = staging();
+    let rig = u1_rig(true);
+    let picked = identify(&m, &u1_facts(true));
+    assert_eq!(r_id(&picked), "u1_update");
+    let mut r = rig.runner(&m, &picked, u1_facts(true));
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert!(rig.installs()[0].0.ends_with("--progress --update"));
+
+    let rig = u1_rig(true);
+    let picked = recipe(
+        "snapmaker_u1",
+        StartState::Helix(String::new()),
+        "u1_restore",
+    );
+    let mut r = rig.runner(&m, &picked, u1_facts(true));
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.installs()[0].0,
+        "sh '/userdata/install.sh' --uninstall --progress"
+    );
+    assert!(
+        rig.ssh.commands().iter().any(|c| c.contains("reboot")),
+        "the stock screen comes back only after a restart: {:?}",
+        rig.ssh.commands()
+    );
+}
+
+fn r_id(i: &Identified) -> &str {
+    match i {
+        Identified::Recipe { recipe_id, .. } => recipe_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A rig whose releases also carry a build for `platform`.
+fn with_build(rig: Rig, platform: &str) -> Rig {
+    for channel in [Channel::Stable, Channel::Beta] {
+        rig.publish_with(
+            channel,
+            "1.1.0",
+            INSTALL_SH,
+            &["pi", "pi32", "k1", "k2", "ad5m", "ad5x", platform],
+        );
+    }
+    rig
+}
+
+/// Answers the "is HelixScreen showing" question a run without SSH ends on.
+fn showing_answers(p: &Prompt, _: usize) -> Input {
+    match p {
+        Prompt::Ask { .. } => Input::Choice("yes".into()),
+        other => next_only(other, 0),
+    }
 }

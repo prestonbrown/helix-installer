@@ -46,11 +46,12 @@ class UpdaterManifest(unittest.TestCase):
             [
                 "windows/HelixScreen Installer_0.1.0_x64-setup.exe",
                 "linux/HelixScreen Installer_0.1.0_amd64.AppImage",
+                "linux-arm64/HelixScreen Installer_0.1.0_aarch64.AppImage",
                 "macos/HelixScreen Installer.app.tar.gz",
             ]
         )
         urls = [p["url"] for p in manifest["platforms"].values()]
-        self.assertEqual(len(urls), 4)
+        self.assertEqual(len(urls), 5)
         for url in urls:
             self.assertNotIn(" ", url)
             self.assertTrue(url.startswith(f"{BASE}/0.1.0/"), url)
@@ -60,6 +61,26 @@ class UpdaterManifest(unittest.TestCase):
         )
         written = json.loads((out / "latest.json").read_text())
         self.assertEqual(written, manifest)
+
+    def test_each_linux_architecture_gets_its_own_appimage(self):
+        manifest, out = self.build(
+            [
+                "linux/HelixScreen Installer_0.1.0_amd64.AppImage",
+                "linux-arm64/HelixScreen Installer_0.1.0_aarch64.AppImage",
+            ]
+        )
+        self.assertEqual(
+            manifest["platforms"]["linux-x86_64"]["url"],
+            f"{BASE}/0.1.0/HelixScreen_Installer_0.1.0_amd64.AppImage",
+        )
+        self.assertEqual(
+            manifest["platforms"]["linux-aarch64"]["url"],
+            f"{BASE}/0.1.0/HelixScreen_Installer_0.1.0_aarch64.AppImage",
+        )
+
+    def test_an_arm_only_release_does_not_publish_an_x86_platform(self):
+        manifest, _ = self.build(["linux-arm64/HelixScreen Installer_0.1.0_aarch64.AppImage"])
+        self.assertEqual(list(manifest["platforms"]), ["linux-aarch64"])
 
     def test_a_bundle_named_for_another_version_is_refused(self):
         with self.assertRaises(SystemExit):

@@ -114,9 +114,10 @@ pub struct RecipeChoice {
 #[derive(Debug, Clone)]
 pub enum Cond {
     Exact(String),
-    /// Matches a list fact that has this element.
+    /// Matches a list fact that has this element and none of the `without` elements.
     Contains {
         contains: String,
+        without: Vec<String>,
     },
     /// Matches a list fact that has every one of these elements.
     ContainsAll {
@@ -132,12 +133,19 @@ pub enum Cond {
     Not {
         not: String,
     },
+    /// Matches when the fact is missing, or a list without this element. Unlike `Not`, a
+    /// printer that reports nothing for the fact still matches.
+    Lacks {
+        lacks: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContainsRepr {
     contains: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    without: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -158,6 +166,12 @@ struct NotRepr {
     not: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LacksRepr {
+    lacks: String,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum CondRepr {
@@ -166,6 +180,7 @@ enum CondRepr {
     ContainsAll(ContainsAllRepr),
     Prefix(PrefixRepr),
     Not(NotRepr),
+    Lacks(LacksRepr),
 }
 
 impl Cond {
@@ -177,12 +192,14 @@ impl Cond {
             CondRepr::Text(s) => Ok(Cond::Exact(s)),
             CondRepr::Contains(c) => Ok(Cond::Contains {
                 contains: c.contains,
+                without: c.without,
             }),
             CondRepr::ContainsAll(c) => Ok(Cond::ContainsAll {
                 contains_all: c.contains_all,
             }),
             CondRepr::Prefix(p) => Ok(Cond::Prefix { prefix: p.prefix }),
             CondRepr::Not(n) => Ok(Cond::Not { not: n.not }),
+            CondRepr::Lacks(l) => Ok(Cond::Lacks { lacks: l.lacks }),
         }
     }
 }
@@ -192,8 +209,9 @@ impl Serialize for Cond {
         match self {
             Cond::Exact(v) => s.serialize_str(v),
             Cond::Range(r) => s.serialize_str(r.as_str()),
-            Cond::Contains { contains } => ContainsRepr {
+            Cond::Contains { contains, without } => ContainsRepr {
                 contains: contains.clone(),
+                without: without.clone(),
             }
             .serialize(s),
             Cond::ContainsAll { contains_all } => ContainsAllRepr {
@@ -205,6 +223,10 @@ impl Serialize for Cond {
             }
             .serialize(s),
             Cond::Not { not } => NotRepr { not: not.clone() }.serialize(s),
+            Cond::Lacks { lacks } => LacksRepr {
+                lacks: lacks.clone(),
+            }
+            .serialize(s),
         }
     }
 }

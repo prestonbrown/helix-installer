@@ -209,6 +209,7 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k2/"
       },
+      "address_hint": "On the printer's screen, open Settings, then Network.",
       "verified": {
         "by": "helixscreen",
         "date": "2026-10-20",
@@ -231,8 +232,7 @@
             "behavior_sha256": "917ece5834eb28b0b5787c6580aabcbf8073f86200edac5a53558884e4d9b32f"
           }
         ]
-      },
-      "address_hint": "On the printer's screen, open Settings, then Network."
+      }
     },
     {
       "id": "k1",
@@ -259,6 +259,7 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k1/"
       },
+      "address_hint": "On the printer's screen, open Settings, then Network.",
       "verified": {
         "by": "helixscreen",
         "date": "2026-10-22",
@@ -289,8 +290,7 @@
             "behavior_sha256": "14be83245c4af00c44d1f610c44d70586a14defecb1bee672f14abc43aacf6a2"
           }
         ]
-      },
-      "address_hint": "On the printer's screen, open Settings, then Network."
+      }
     },
     {
       "id": "ad5x",
@@ -298,7 +298,10 @@
       "photo": "printers/flashforge-adventurer-5x.png",
       "identify": [
         {
-          "flashforge_udp.model": "AD5X"
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "lacks": "gcode_macro SUPPORT_FORGE_X"
+          }
         },
         {
           "klipper_objects": {
@@ -311,14 +314,13 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
-      "refused": true,
-      "address_hint": "On the printer's screen, open Settings, then About."
+      "address_hint": "On the printer's screen, open Settings, then About.",
+      "refused": true
     },
     {
       "id": "ad5x_forgex",
       "name": "FlashForge Adventurer 5X with Forge-X",
       "photo": "printers/flashforge-adventurer-5x.png",
-      "refused": true,
       "identify": [
         {
           "cpu_arch": "mips",
@@ -343,6 +345,29 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
+      "refused": true
+    },
+    {
+      "id": "ad5x_forgex_no_ifs",
+      "name": "FlashForge Adventurer 5X with Forge-X and no IFS module",
+      "refused": true,
+      "identify": [
+        {
+          "cpu_arch": "mips",
+          "flashforge_udp.model": "AD5X",
+          "klipper_objects": {
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
       "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
@@ -355,7 +380,10 @@
         },
         {
           "klipper_objects": {
-            "contains": "gcode_macro SUPPORT_FORGE_X"
+            "contains": "gcode_macro SUPPORT_FORGE_X",
+            "without": [
+              "ifs"
+            ]
           }
         },
         {
@@ -412,6 +440,7 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5m/"
       },
+      "address_hint": "On the printer's screen, open Settings, then About.",
       "verified": {
         "by": "helixscreen",
         "date": "2026-10-20",
@@ -434,14 +463,12 @@
             "behavior_sha256": "c176956a5f4efd439328fdbf38c1469a5192a871e44dcbaf67c69290900877ab"
           }
         ]
-      },
-      "address_hint": "On the printer's screen, open Settings, then About."
+      }
     },
     {
       "id": "snapmaker_u1",
       "name": "Snapmaker U1",
       "photo": "printers/snapmaker-u1.png",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -458,7 +485,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#snapmaker-u1"
-      }
+      },
+      "refused": true
     },
     {
       "id": "qidi_tjc",
@@ -521,7 +549,6 @@
       "id": "elegoo_cc1",
       "name": "Elegoo Centauri Carbon",
       "photo": "printers/elegoo-centauri-carbon.png",
-      "refused": true,
       "identify": [
         {
           "klipper_objects": {
@@ -533,24 +560,36 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#elegoo-centauri-carbon"
+      },
+      "refused": true
+    },
+    {
+      "id": "flashforge_creator5_reforge",
+      "name": "FlashForge Creator 5 / 5 Pro with Reforge",
+      "refused": true,
+      "identify": [
+        {
+          "klipper_objects": {
+            "contains": "ff_toolchange"
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     },
     {
       "id": "flashforge_creator5",
-      "name": "FlashForge Creator 5 / 5 Pro",
+      "name": "FlashForge Creator 5 / 5 Pro with Z-Mod",
       "photo": "printers/flashforge-creator-5-pro.png",
-      "refused": true,
       "identify": [
         {
           "flashforge_udp.model": "Creator5"
         },
         {
           "flashforge_udp.model": "Creator5Pro"
-        },
-        {
-          "klipper_objects": {
-            "contains": "ff_toolchange"
-          }
         },
         {
           "klipper_objects": {
@@ -562,7 +601,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
-      }
+      },
+      "refused": true
     },
     {
       "id": "anycubic_kobra",
