@@ -178,6 +178,30 @@ pub fn moonraker_facts(kind: MoonrakerProbe, v: &Value) -> Facts {
     f
 }
 
+/// Where a HelixScreen install that Moonraker's update manager does not list (Forge-X's chroot
+/// service) leaves its version file, as a Moonraker file-API directory and name.
+pub const RELEASE_INFO_DIR: &str = "config/mod_data/helixscreen";
+pub const RELEASE_INFO_FILE: &str = "release_info.json";
+
+/// The facts a HelixScreen `release_info.json` gives: installed, and the version it names.
+/// Empty when the file is not HelixScreen's.
+pub fn release_info_facts(info: &Value) -> Facts {
+    let mut f = Facts::new();
+    if info.get("project_name").and_then(Value::as_str) != Some("helixscreen") {
+        return f;
+    }
+    f.insert("helix_installed".to_string(), Value::Bool(true));
+    // The file names the tag ("v1.2.0"); Moonraker's update manager gives the bare version.
+    let version = info
+        .get("version")
+        .and_then(Value::as_str)
+        .map(|v| v.strip_prefix('v').unwrap_or(v));
+    if let Some(v) = version.filter(|v| !v.is_empty()) {
+        f.insert("helix_version".to_string(), Value::String(v.to_string()));
+    }
+    f
+}
+
 /// Whether Moonraker's `machine.system_info` answer shows the HelixScreen service active;
 /// `None` when it lists no such service (init.d printers, or not installed yet).
 pub fn helix_service_active(system_info: &Value) -> Option<bool> {

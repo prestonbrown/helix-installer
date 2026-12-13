@@ -5,6 +5,7 @@
     {
       "id": "generic_klipper",
       "name": "Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)",
+      "photo": "printers/generic-corexy.png",
       "identify": [
         {
           "cpu_model": {
@@ -112,6 +113,7 @@
     {
       "id": "qidi",
       "name": "QIDI Q2 / Max 4 / Plus 5",
+      "photo": "printers/qidi-q2.png",
       "identify": [
         {
           "cpu_arch": "aarch64",
@@ -147,6 +149,7 @@
     {
       "id": "k2",
       "name": "Creality K2 / K2 Plus / K2 Pro",
+      "photo": "printers/creality-k2.png",
       "identify": [
         {
           "cpu_arch": "armv7l",
@@ -179,6 +182,7 @@
     {
       "id": "k1",
       "name": "Creality K1 / K1C / K1 Max",
+      "photo": "printers/creality-k1.png",
       "identify": [
         {
           "cpu_arch": "mips",
@@ -217,6 +221,7 @@
     {
       "id": "ad5x",
       "name": "FlashForge Adventurer 5X",
+      "photo": "printers/flashforge-adventurer-5x.png",
       "identify": [
         {
           "flashforge_udp.model": "AD5X"
@@ -264,6 +269,7 @@
     {
       "id": "ad5x_forgex",
       "name": "FlashForge Adventurer 5X with Forge-X",
+      "photo": "printers/flashforge-adventurer-5x.png",
       "refused": true,
       "identify": [
         {
@@ -294,6 +300,7 @@
     {
       "id": "ad5m",
       "name": "FlashForge Adventurer 5M",
+      "photo": "printers/flashforge-adventurer-5m.png",
       "identify": [
         {
           "flashforge_udp.model": "Adventurer5M"
@@ -396,6 +403,7 @@
     {
       "id": "ad5m_pro",
       "name": "FlashForge Adventurer 5M Pro",
+      "photo": "printers/flashforge-adventurer-5m-pro.png",
       "identify": [
         {
           "flashforge_udp.model": "Adventurer5MPro"
@@ -498,6 +506,7 @@
     {
       "id": "snapmaker_u1",
       "name": "Snapmaker U1",
+      "photo": "printers/snapmaker-u1.png",
       "refused": true,
       "identify": [
         {
@@ -520,6 +529,7 @@
     {
       "id": "qidi_tjc",
       "name": "QIDI X-Smart 3 / X-Plus 3 / X-Max 3 / Q1 Pro / Plus 4",
+      "photo": "printers/qidi-x-plus-3.png",
       "refused": true,
       "identify": [
         {
@@ -535,6 +545,7 @@
     {
       "id": "sovol",
       "name": "Sovol SV08",
+      "photo": "printers/sovol-sv08.png",
       "refused": true,
       "identify": [
         {
@@ -552,6 +563,7 @@
     {
       "id": "elegoo_neptune4",
       "name": "Elegoo Neptune 4",
+      "photo": "printers/elegoo-neptune-4.png",
       "refused": true,
       "identify": [
         {
@@ -574,6 +586,7 @@
     {
       "id": "elegoo_cc1",
       "name": "Elegoo Centauri Carbon",
+      "photo": "printers/elegoo-centauri-carbon.png",
       "refused": true,
       "identify": [
         {
@@ -591,6 +604,7 @@
     {
       "id": "flashforge_creator5",
       "name": "FlashForge Creator 5 / 5 Pro",
+      "photo": "printers/flashforge-creator-5-pro.png",
       "refused": true,
       "identify": [
         {
@@ -619,6 +633,7 @@
     {
       "id": "anycubic_kobra",
       "name": "Anycubic Kobra",
+      "photo": "printers/anycubic-kobra.png",
       "refused": true,
       "identify": [
         {

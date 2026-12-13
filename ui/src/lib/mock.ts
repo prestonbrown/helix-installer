@@ -171,6 +171,22 @@ const turnedAway: CandidateView[] = [
   reason: `${name} has no recipe`,
 }));
 
+/** The picker as it looks with the repo's real printer pictures (`?screen=picker_photos`). A
+ * Forge-X printer that already runs HelixScreen shows its version like any other installed one. */
+const withPhotos: CandidateView[] = [
+  { ...found[0], photo: "printers/creality-k1.png" },
+  { ...found[1], photo: "printers/qidi-q2.png" },
+  {
+    ...forgex,
+    photo: "printers/flashforge-adventurer-5x.png",
+    status: "ready",
+    helix_version: "1.2.0-alpha.11",
+    doc: null,
+    reason: null,
+  },
+  found[3],
+];
+
 const klipperHost = {
   printer_name: "Raspberry Pi with Klipper",
   address: "192.168.1.163",
@@ -560,13 +576,14 @@ export function install(): void {
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
         }
-        return staging ? stagingPrinters() : printers;
+        return staging || screen === "picker_photos" ? stagingPrinters() : printers;
       case "discover": {
         const lists: Record<string, CandidateView[]> = {
           picker_forgex: [found[0], forgex, found[3]],
           picker_empty: [],
           picker_silent: [found[0], silent],
           picker_unsupported: turnedAway,
+          picker_photos: withPhotos,
         };
         const list = lists[screen] ?? found;
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));
@@ -583,6 +600,17 @@ export function install(): void {
       }
       case "add_manual_host":
         return { ...found[0], key: String(a.ip), address: String(a.ip) };
+      case "search_network": {
+        const text = String(a.text).trim();
+        if (/^8\./.test(text) || text.endsWith("/16")) {
+          throw { kind: "network_refused", message: "only a private network can be searched", doc: null };
+        }
+        if (!/^\d+\.\d+\.\d+\.(x|0\/\d+)$/i.test(text)) {
+          throw { kind: "not_an_address", message: `not a network: "${text}"`, doc: null };
+        }
+        const list = text.startsWith("10.9.") ? [] : [found[0], forgex];
+        return new Promise((resolve) => setTimeout(() => resolve(list), 300));
+      }
       case "start_run":
         return "run-mock";
       case "advance": {

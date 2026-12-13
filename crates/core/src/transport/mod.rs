@@ -111,6 +111,9 @@ pub trait Moonraker: Send + Sync {
     async fn objects_list(&self, host: &Host) -> Result<Value>;
     /// Moonraker's `/machine/proc_stats` answer; `system_uptime` is the host's uptime in seconds.
     async fn proc_stats(&self, host: &Host) -> Result<Value>;
+    /// A JSON file in Moonraker's file API: `dir` is root-relative (`config/mod_data/helixscreen`),
+    /// `name` the file in it. Fails unless the directory listing names the file and it parses.
+    async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value>;
     async fn gcode(&self, host: &Host, script: &str) -> Result<()>;
     async fn update_upgrade(&self, host: &Host, name: &str) -> Result<()>;
 }

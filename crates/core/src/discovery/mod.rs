@@ -6,11 +6,14 @@
 pub mod flashforge;
 pub mod mdns;
 pub mod sweep;
+pub mod target;
 pub mod usb;
 
 use crate::facts::Facts;
 use crate::manifest::MoonrakerProbe;
-use crate::steps::probe::moonraker_facts;
+use crate::steps::probe::{
+    moonraker_facts, release_info_facts, RELEASE_INFO_DIR, RELEASE_INFO_FILE,
+};
 use crate::transport::{Env, Host, Moonraker, Result, TransportError};
 use serde_json::Value;
 use std::net::IpAddr;
@@ -114,6 +117,16 @@ pub fn manual_host(ip: &str) -> Result<Host> {
         .map_err(|_| TransportError::Protocol(format!("not an IP address: {ip:?}")))
 }
 
+/// The printers answering on Moonraker's port in the one network the user typed.
+pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Vec<Candidate> {
+    let hosts = sweep::sweep(env.net.as_ref(), &[net], window).await;
+    futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// Asks Moonraker what it can see. `None` when it answers none of the questions.
 pub async fn probe_host(mr: &dyn Moonraker, host: &Host) -> Option<Facts> {
     let (info, system, update, objects) = tokio::join!(
@@ -136,6 +149,18 @@ pub async fn probe_host(mr: &dyn Moonraker, host: &Host) -> Option<Facts> {
             for (k, val) in moonraker_facts(kind, &v) {
                 f.insert(k, val);
             }
+        }
+    }
+    // Forge-X runs HelixScreen outside the update manager; its version file still shows.
+    if let Some(f) = facts
+        .as_mut()
+        .filter(|f| !f.contains_key("helix_installed"))
+    {
+        if let Ok(info) = mr
+            .json_file(host, RELEASE_INFO_DIR, RELEASE_INFO_FILE)
+            .await
+        {
+            f.extend(release_info_facts(&info));
         }
     }
     facts

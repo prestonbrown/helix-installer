@@ -91,6 +91,13 @@ class Build(unittest.TestCase):
         self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore"})
         self.assertEqual(m["artifacts"], {})
 
+    def test_a_printers_photo_is_published_with_it_even_when_refused(self):
+        st = staging()
+        st["printers"][0]["photo"] = "printers/k1.png"
+        st["printers"][2]["photo"] = "printers/sovol.png"
+        m = pm.build(st, spec(k1={"recipes": ["k1_update"], "verified": VERIFIED}, sovol={}), images())
+        self.assertEqual([p.get("photo") for p in m["printers"]], ["printers/k1.png", "printers/sovol.png"])
+
     def test_a_routed_choice_keeps_its_when_and_names_the_published_recipe(self):
         m = self.build(
             spec(k1={"recipes": ["k1_update"], "route": {"k1_install": "k1_update"}, "verified": VERIFIED})
@@ -158,6 +165,22 @@ class Build(unittest.TestCase):
         ]:
             with self.subTest(bad=bad), self.assertRaises(pm.SpecError):
                 pm.build(staging(), bad, images())
+
+
+class ShippedPhotos(unittest.TestCase):
+    """The printer pictures in the repo's own staging list: present, and small enough to download."""
+
+    MAX_BYTES = 20_000
+
+    def test_every_photo_exists_and_stays_under_the_weight_limit(self):
+        root = pm.ROOT / "manifest"
+        staged = json.loads((root / "staging.json").read_text())["printers"]
+        photos = [p["photo"] for p in staged if "photo" in p]
+        self.assertTrue(photos)
+        for rel in photos:
+            f = root / "img" / rel
+            self.assertTrue(f.is_file(), rel)
+            self.assertLess(f.stat().st_size, self.MAX_BYTES, rel)
 
 
 class Check(unittest.TestCase):

@@ -55,6 +55,23 @@ fn moonraker_app(seen: Seen) -> Router {
             "/machine/update/status",
             get(|| async { StatusCode::NOT_FOUND }),
         )
+        .route(
+            "/server/files/directory",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                if q["path"] == "config/mod_data/helixscreen" {
+                    Ok(Json(json!({"result": {
+                        "dirs": [],
+                        "files": [{"filename": "release_info.json", "size": 120}],
+                    }})))
+                } else {
+                    Err(StatusCode::NOT_FOUND)
+                }
+            }),
+        )
+        .route(
+            "/server/files/config/mod_data/helixscreen/release_info.json",
+            get(|| async { Json(json!({"project_name": "helixscreen", "version": "v1.2.0"})) }),
+        )
         .route("/printer/gcode/script", post(script))
         .route("/machine/update/upgrade", post(upgrade))
         .with_state(seen)
@@ -193,4 +210,29 @@ async fn fetch_maps_http_errors_and_reads_text() {
         .await,
         Err(TransportError::Http(404))
     );
+}
+
+#[tokio::test]
+async fn json_file_lists_the_directory_then_downloads_the_file() {
+    let host = serve(moonraker_app(Seen::default())).await;
+    let mr = HttpMoonraker::new();
+    let v = mr
+        .json_file(&host, "config/mod_data/helixscreen", "release_info.json")
+        .await
+        .unwrap();
+    assert_eq!(v["version"], "v1.2.0");
+}
+
+#[tokio::test]
+async fn json_file_fails_when_the_listing_lacks_it_or_the_directory_is_missing() {
+    let host = serve(moonraker_app(Seen::default())).await;
+    let mr = HttpMoonraker::new();
+    assert!(mr
+        .json_file(&host, "config/mod_data/helixscreen", "other.json")
+        .await
+        .is_err());
+    assert!(mr
+        .json_file(&host, "config/mod_data/nothing", "release_info.json")
+        .await
+        .is_err());
 }

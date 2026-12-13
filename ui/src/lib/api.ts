@@ -16,6 +16,7 @@ export type ErrorKind =
   | "unknown_printer"
   | "unknown_run"
   | "not_an_address"
+  | "network_refused"
   | "choose_model"
   | "unsupported"
   | "storage"
@@ -29,6 +30,8 @@ const MESSAGES: Record<ErrorKind, string> = {
   unknown_run: "That install can't be found on this computer any more.",
   not_an_address:
     "That doesn't look like a printer address. It should be four numbers with dots, like 192.168.1.50.",
+  network_refused:
+    "Only a home or office network can be searched, and no more than 254 addresses at once. Try 192.168.1.0/24.",
   choose_model: "Pick your printer's model first.",
   unsupported: "The installer can't set up this printer.",
   storage:
@@ -82,6 +85,8 @@ export const pendingUpdate = () => call<string | null>("pending_update");
 export const printers = () => call<PrinterView[]>("printers");
 export const discover = () => call<CandidateView[]>("discover");
 export const addManualHost = (ip: string) => call<CandidateView>("add_manual_host", { ip });
+/** Looks through the one network the user typed (`192.168.30.0/24` or `192.168.30.x`). */
+export const searchNetwork = (text: string) => call<CandidateView[]>("search_network", { text });
 export const startRun = (candidateKey: string, printerId?: string | null) =>
   call<string>("start_run", { candidateKey, printerId: printerId ?? null });
 export const advance = (runId: string, input?: Input | null) =>

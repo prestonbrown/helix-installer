@@ -85,6 +85,20 @@ impl HttpMoonraker {
     }
 }
 
+/// Whether a `/server/files/directory` answer lists a file called `name`.
+fn directory_lists(listing: &Value, name: &str) -> bool {
+    listing
+        .get("files")
+        .and_then(Value::as_array)
+        .is_some_and(|files| {
+            files.iter().any(|f| {
+                ["filename", "path"]
+                    .iter()
+                    .any(|k| f.get(*k).and_then(Value::as_str) == Some(name))
+            })
+        })
+}
+
 #[async_trait]
 impl Moonraker for HttpMoonraker {
     async fn printer_info(&self, host: &Host) -> Result<Value> {
@@ -101,6 +115,23 @@ impl Moonraker for HttpMoonraker {
     }
     async fn proc_stats(&self, host: &Host) -> Result<Value> {
         self.get(host, "/machine/proc_stats").await
+    }
+    async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
+        let listing = self
+            .call(
+                Method::GET,
+                host,
+                "/server/files/directory",
+                &[("path", dir)],
+                self.request_timeout,
+            )
+            .await?;
+        if !directory_lists(&listing, name) {
+            return Err(TransportError::Protocol(format!(
+                "{dir}/{name} is not there"
+            )));
+        }
+        self.get(host, &format!("/server/files/{dir}/{name}")).await
     }
     async fn gcode(&self, host: &Host, script: &str) -> Result<()> {
         self.call(

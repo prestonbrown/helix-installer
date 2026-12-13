@@ -115,6 +115,7 @@ pub fn run() {
             ipc::printers,
             ipc::discover,
             ipc::add_manual_host,
+            ipc::search_network,
             ipc::start_run,
             ipc::advance,
             ipc::unfinished_runs,

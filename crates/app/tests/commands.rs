@@ -151,6 +151,7 @@ fn found() -> Vec<Candidate> {
 
 struct Fakes {
     moonraker: Arc<FakeMoonraker>,
+    net: Arc<FakeNet>,
     ssh: FakeSsh,
 }
 
@@ -158,6 +159,7 @@ impl Fakes {
     fn new() -> Self {
         Fakes {
             moonraker: Arc::new(FakeMoonraker::new()),
+            net: Arc::new(FakeNet::new()),
             ssh: FakeSsh::new(),
         }
     }
@@ -168,7 +170,7 @@ impl Fakes {
             drives: Arc::new(FakeDrives::new()),
             fetch: Arc::new(FakeFetch::new()),
             clock: Arc::new(FakeClock::new()),
-            net: Arc::new(FakeNet::new()),
+            net: self.net.clone(),
             serial: Arc::new(FakeSerial::new()),
         }
     }
@@ -909,4 +911,54 @@ fn a_finished_update_names_the_version_it_installed() {
     assert_eq!(updated_to(&s).as_deref(), Some("v1.1.0-beta.10"));
     s.facts.clear();
     assert_eq!(updated_to(&s), None, "a first install");
+}
+
+#[tokio::test]
+async fn a_typed_network_is_searched_and_its_printers_can_be_started() {
+    let f = Fakes::new();
+    f.net.answer("10.0.0.9", 7125, None);
+    f.net.answer("10.0.0.40", 7125, None);
+    f.moonraker.set_printer_info(
+        "10.0.0.9",
+        json!({ "hostname": "k1-printer", "state": "ready" }),
+    );
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+
+    let views = c.search_network(" 10.0.0.x ").await.unwrap();
+    assert_eq!(views.len(), 1, "10.0.0.40 listens but is no Moonraker");
+    assert_eq!(views[0].name, "Creality K1");
+    assert_eq!(views[0].status, CandidateStatus::Ready);
+    c.start_run(&views[0].key, None).await.unwrap();
+
+    // Only the typed network was asked, and only on Moonraker's port.
+    let asked = f.net.asked();
+    assert_eq!(asked.len(), 254);
+    assert!(asked
+        .iter()
+        .all(|(a, p)| a.starts_with("10.0.0.") && *p == 7125));
+}
+
+#[tokio::test]
+async fn a_network_the_installer_refuses_sends_nothing() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+    for text in ["8.8.8.0/24", "192.168.0.0/16", "10.0.0.0/8"] {
+        assert_eq!(
+            kind(c.search_network(text).await),
+            ErrorKind::NetworkRefused,
+            "{text}"
+        );
+    }
+    for text in ["192.168.1.5", "printer.local", ""] {
+        assert_eq!(
+            kind(c.search_network(text).await),
+            ErrorKind::NotAnAddress,
+            "{text:?}"
+        );
+    }
+    assert!(f.net.asked().is_empty());
 }
