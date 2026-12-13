@@ -6,7 +6,8 @@
 //
 //   E2E_APP      the app binary (target/debug/helix_installer_app)
 //   E2E_HOST     the printer's address, found by discovery or typed in by hand
-//   E2E_TASK     install (default: the card's Install or Update button), remove, restore_backup
+//   E2E_TASK     install (default: the card's Install or Update button), remove, restore_backup,
+//                or look: print the printer's card and press nothing
 //   E2E_MODEL    the start of the model's name to pick when typing the address in (default
 //                "Klipper host")
 //   E2E_MODEL_ID the model to answer "Which model is this?" or "Which printer is this?" with
@@ -51,7 +52,7 @@ const NETWORK = process.env.E2E_NETWORK ?? "";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 if (!USE_KEY && !PASSWORD) fail("no password: set E2E_PW_VAR, or E2E_KEY=1");
-if (!["install", "remove", "restore_backup"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
+if (!["install", "remove", "restore_backup", "look"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
 if (!["computer", "printer"].includes(BACKUP)) fail(`unknown E2E_BACKUP ${BACKUP}`);
 if (!["all", "database_and_config"].includes(SCOPE)) fail(`unknown E2E_BACKUP_SCOPE ${SCOPE}`);
 mkdirSync(SHOTS, { recursive: true });
@@ -187,6 +188,11 @@ async function startFrom(text) {
     const card = `//li[contains(@class,'candidate')][.//*[contains(text(),'${HOST}')]]`;
     const cards = await find(card);
     if (cards.length !== 1) fail(`expected one card for ${HOST}, found ${cards.length}`);
+    if (TASK === "look") {
+      const said = await exec("return arguments[0].innerText;", { [ELEMENT]: cards[0] });
+      log(`the card for ${HOST}:\n${said.replace(/^/gm, "  | ")}`);
+      return "looked";
+    }
     const label = {
       install: "contains(@class,'primary')",
       remove: "normalize-space(.)='Remove HelixScreen'",
@@ -379,8 +385,10 @@ async function main() {
       if (go.length === 0) fail("no unfinished run to continue");
       log("continuing the unfinished run");
       await click(go[0]);
-    } else {
-      await pickPrinter();
+    } else if ((await pickPrinter()) === "looked") {
+      done = true;
+      log("outcome: looked at the card");
+      return;
     }
     for (let i = 0; !(await runScreen()); i++) {
       if (i > 120) fail(`the run screen never opened; the screen shows:\n${await mainText()}`);
