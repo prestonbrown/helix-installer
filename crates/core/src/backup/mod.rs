@@ -327,6 +327,14 @@ pub enum DbFormat {
 }
 
 impl DbFormat {
+    /// The format's name as people meet it.
+    pub fn label(self) -> &'static str {
+        match self {
+            DbFormat::Sqlite => "SQLite (moonraker-sql.db)",
+            DbFormat::Lmdb => "LMDB (data.mdb)",
+        }
+    }
+
     pub fn of(files: &[FileEntry]) -> Option<DbFormat> {
         let has = |n: &str| files.iter().any(|f| f.path == n);
         if has("moonraker-sql.db") {
@@ -1060,7 +1068,23 @@ pub async fn plan_restore(
     // Copies an earlier restore kept stay where they are.
     let mut db_moves = Vec::new();
     if let Some((dir, _)) = roots.get(&Part::Database) {
-        for now in fs.list(Part::Database, dir, None).await? {
+        let there = fs.list(Part::Database, dir, None).await?;
+        let kept: Vec<FileEntry> = there
+            .iter()
+            .filter(|f| !f.path.contains(BEFORE_RESTORE))
+            .cloned()
+            .collect();
+        if let (Some(theirs), Some(ours)) = (found.record.db_format, DbFormat::of(&kept)) {
+            if theirs != ours {
+                return Err(format!(
+                    "the backup's database is in {} format, and this printer's Moonraker keeps \
+                     its database in {} format, so it would not read it",
+                    theirs.label(),
+                    ours.label()
+                ));
+            }
+        }
+        for now in there {
             if now.path.contains(BEFORE_RESTORE) {
                 continue;
             }

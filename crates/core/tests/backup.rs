@@ -1381,3 +1381,21 @@ async fn a_journal_moonraker_removes_as_it_stops_does_not_fail_the_backup() {
         .collect();
     assert_eq!(db, ["moonraker-sql.db"]);
 }
+
+#[tokio::test]
+async fn a_database_in_another_format_than_the_printers_is_refused_before_anything_moves() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    p.m().files.remove(&format!("{DB}/moonraker-sql.db"));
+    p.put(&format!("{DB}/data.mdb"), b"lmdb", 100);
+    p.m().log.clear();
+    let err = plan_restore(&mut p, &found, "20261212T000000Z")
+        .await
+        .unwrap_err();
+    assert!(err.contains("LMDB"), "{err}");
+    assert!(p.m().log.is_empty(), "{:?}", p.m().log);
+    assert!(p.read(&format!("{DB}/data.mdb")).is_some());
+}
