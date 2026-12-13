@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "min_app_version": "0.1.0",
+  "min_app_version": "0.2.0",
   "printers": [
     {
       "id": "generic_klipper",
@@ -103,6 +103,11 @@
         }
       ],
       "restore": "generic_restore",
+      "remove": "generic_remove",
+      "restores_to": {
+        "generic_remove": "the screen it had before HelixScreen"
+      },
+      "restore_backup": "generic_restore_backup",
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-generic/"
@@ -139,6 +144,11 @@
         }
       ],
       "restore": "qidi_restore",
+      "remove": "qidi_remove",
+      "restores_to": {
+        "qidi_remove": "QIDI's own screen"
+      },
+      "restore_backup": "qidi_restore_backup",
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-qidi/"
@@ -170,6 +180,11 @@
         }
       ],
       "restore": "k2_restore",
+      "remove": "k2_remove",
+      "restores_to": {
+        "k2_remove": "Creality's own screen"
+      },
+      "restore_backup": "k2_restore_backup",
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k2/"
@@ -207,6 +222,11 @@
         }
       ],
       "restore": "k1_restore",
+      "remove": "k1_remove",
+      "restores_to": {
+        "k1_remove": "the screen it had before HelixScreen (GrumpyScreen or your Helper Script screen)"
+      },
+      "restore_backup": "k1_restore_backup",
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k1/"
@@ -253,6 +273,10 @@
         }
       ],
       "restore": "ad5x_restore",
+      "remove": "ad5x_remove",
+      "restores_to": {
+        "ad5x_remove": "FlashForge's own screen, with ZMOD kept"
+      },
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
@@ -383,6 +407,28 @@
           "recipe": "ad5m_zmod_restore"
         }
       ],
+      "remove": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_remove"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_remove"
+        }
+      ],
+      "restores_to": {
+        "ad5m_remove": "Forge-X's own screen",
+        "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
+      },
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5m/"
@@ -484,6 +530,28 @@
           "recipe": "ad5m_zmod_restore"
         }
       ],
+      "remove": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_remove"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_remove"
+        }
+      ],
+      "restores_to": {
+        "ad5m_remove": "Forge-X's own screen",
+        "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
+      },
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5m/"
@@ -2233,6 +2301,374 @@
           "nvs",
           "cfg"
         ],
+        "commits": true
+      }
+    ],
+    "generic_remove": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "uninstall": true,
+        "commits": true
+      }
+    ],
+    "qidi_remove": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "pi",
+        "uninstall": true,
+        "commits": true
+      }
+    ],
+    "k2_remove": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root account information. Read the notice, wait the 30 seconds it asks for, then press OK. Leave that screen open: it shows the root password, which the installer may ask for. Then press I've done this.",
+        "image": "k2/root-account.png",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2024"
+          }
+        ],
+        "ask_if_failed": true,
+        "password_hint": "the password shown on the printer's root screen"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "k2",
+        "uninstall": true,
+        "dir": "/mnt/UDISK",
+        "commits": true
+      }
+    ],
+    "k1_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen and puts back the screen the printer had before it (GrumpyScreen on Simple AF, or the one your Helper Script setup used). Creality's own screen and software come back only with a factory reset or Creality's recovery firmware; the K1 guide explains both: https://helixscreen.org/guide/install-k1/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2023"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S56moonraker_service stop",
+          "start": "/etc/init.d/S56moonraker_service start"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "k1",
+        "uninstall": true,
+        "dir": "/usr/data",
+        "commits": true
+      }
+    ],
+    "ad5m_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S65moonraker stop",
+          "start": "/etc/init.d/S65moonraker start"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5m",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/data"
+      }
+    ],
+    "ad5m_zmod_remove": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to FlashForge's own screen and keeps ZMOD. To make the printer fully stock, run REMOVE_ZMOD from the console of its web page (Fluidd or Mainsail) afterwards; the AD5M guide explains it: https://helixscreen.org/guide/install-ad5m/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S99moon stop",
+          "start": "/etc/init.d/S99moon start"
+        }
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5m/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
+    "ad5x_remove": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to FlashForge's own screen and keeps ZMOD. To make the printer fully stock, run REMOVE_ZMOD from the console of its web page (Fluidd or Mainsail) afterwards; the AD5X guide explains it: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/S99moon stop",
+          "start": "/etc/init.d/S99moon start"
+        }
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
+    "generic_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        },
+        "commits": true
+      }
+    ],
+    "qidi_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        },
+        "commits": true
+      }
+    ],
+    "k2_restore_backup": [
+      {
+        "type": "user_action",
+        "text": "Turn on root access on the printer: on its screen open Settings, then Root account information. Read the notice, wait the 30 seconds it asks for, then press OK. Leave that screen open: it shows the root password, which the installer may ask for. Then press I've done this.",
+        "image": "k2/root-account.png",
+        "verify": {
+          "tcp_port": 22,
+          "fact": "ssh_open"
+        }
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2024"
+          }
+        ],
+        "ask_if_failed": true,
+        "password_hint": "the password shown on the printer's root screen"
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        },
+        "commits": true
+      }
+    ],
+    "k1_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2023"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "/etc/init.d/S56moonraker_service stop",
+          "start": "/etc/init.d/S56moonraker_service start"
+        },
         "commits": true
       }
     ]

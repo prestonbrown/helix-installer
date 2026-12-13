@@ -144,6 +144,46 @@ class Build(unittest.TestCase):
         m = self.build(spec(sovol={}, k1={"recipes": ["k1_update"], "verified": VERIFIED}))
         self.assertEqual([p["id"] for p in m["printers"]], ["k1", "sovol"])
 
+    def test_the_published_list_can_ask_for_an_older_app_than_staging(self):
+        st = staging()
+        st["min_app_version"] = "0.2.0"
+        s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED})
+        self.assertEqual(pm.build(st, s, images())["min_app_version"], "0.2.0")
+        s["min_app_version"] = "0.1.0"
+        self.assertEqual(pm.build(st, s, images())["min_app_version"], "0.1.0")
+
+    def with_tasks(self):
+        st = staging()
+        k1 = st["printers"][0]
+        k1["remove"] = "k1_remove"
+        k1["restores_to"] = {"k1_remove": "the screen it had before"}
+        k1["restore_backup"] = "k1_put_back"
+        st["recipes"]["k1_remove"] = [{"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": True}]
+        st["recipes"]["k1_put_back"] = [{"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": True}]
+        return st
+
+    def test_a_printers_removal_and_restore_runs_stay_out_until_published(self):
+        m = pm.build(self.with_tasks(), spec(k1={"recipes": ["k1_update"], "verified": VERIFIED}), images())
+        k1 = m["printers"][0]
+        for key in ("remove", "restores_to", "restore_backup"):
+            self.assertNotIn(key, k1)
+        self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore"})
+
+    def test_a_published_task_brings_its_recipe(self):
+        s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": ["remove"]})
+        m = pm.build(self.with_tasks(), s, images())
+        k1 = m["printers"][0]
+        self.assertEqual(k1["remove"], "k1_remove")
+        self.assertEqual(k1["restores_to"], {"k1_remove": "the screen it had before"})
+        self.assertNotIn("restore_backup", k1)
+        self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore", "k1_remove"})
+
+    def test_a_printer_published_as_refused_has_no_tasks(self):
+        m = pm.build(self.with_tasks(), spec(k1={"refuse": True}), images())
+        for key in ("remove", "restores_to", "restore_backup"):
+            self.assertNotIn(key, m["printers"][0])
+        self.assertEqual(m["recipes"], {})
+
     def test_mistakes_in_the_selection_are_errors(self):
         for bad in [
             spec(nope={}),
@@ -154,6 +194,8 @@ class Build(unittest.TestCase):
             spec(k1={"recipes": ["k1_update"]}),
             spec(sovol={"recipes": ["x"]}),
             spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "typo": 1}),
+            spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": ["uninstall"]}),
+            spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": ["remove"]}),
             {"printers": {}, "typo": 1},
         ]:
             with self.subTest(bad=bad), self.assertRaises(pm.SpecError):
