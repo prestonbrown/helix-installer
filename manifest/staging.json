@@ -345,6 +345,7 @@
       },
       "restore": "ad5x_forgex_restore",
       "remove": "ad5x_forgex_remove",
+      "restore_backup": "ad5x_forgex_restore_backup",
       "restores_to": {
         "ad5x_forgex_remove": "Forge-X's own screen"
       }
@@ -495,6 +496,24 @@
           "recipe": "ad5m_zmod_remove"
         }
       ],
+      "restore_backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_restore_backup"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_restore_backup"
+        }
+      ],
       "restores_to": {
         "ad5m_remove": "Forge-X's own screen",
         "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
@@ -621,6 +640,24 @@
             }
           },
           "recipe": "ad5m_zmod_remove"
+        }
+      ],
+      "restore_backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_restore_backup"
+        },
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5m_zmod_restore_backup"
         }
       ],
       "restores_to": {
@@ -756,6 +793,7 @@
       },
       "restore": "cc1_restore",
       "remove": "cc1_remove",
+      "restore_backup": "cc1_restore_backup",
       "restores_to": {
         "cc1_remove": "the screen COSMOS chooses"
       }
@@ -823,6 +861,7 @@
       },
       "restore": "creator5_restore",
       "remove": "creator5_remove",
+      "restore_backup": "creator5_restore_backup",
       "restores_to": {
         "creator5_remove": "Z-Mod's own screen, with HelixScreen kept installed"
       }
@@ -3492,6 +3531,113 @@
       {
         "type": "moonraker_gcode",
         "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
+    "ad5m_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "db_dir": "/opt/config/mod_data/database",
+        "commits": true
+      }
+    ],
+    "ad5m_zmod_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+        },
+        "commits": true
+      }
+    ],
+    "cc1_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        },
+        "commits": true
+      }
+    ],
+    "ad5x_forgex_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "db_dir": "/usr/data/config/mod_data/database",
+        "commits": true
+      }
+    ],
+    "creator5_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+        },
+        "db_dir": "/usr/data/config/mod_data/database",
         "commits": true
       }
     ]

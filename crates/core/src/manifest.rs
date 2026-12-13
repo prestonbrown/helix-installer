@@ -74,9 +74,10 @@ pub struct Printer {
     /// screen", "GuppyScreen"), by recipe id, for the button that starts it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub restores_to: BTreeMap<String, String>,
-    /// The recipe "Restore from a backup" runs: it writes a backup made by this app back.
+    /// The recipe "Restore from a backup" runs: it writes a backup made by this app back. A list
+    /// is chosen by the facts, like `remove`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restore_backup: Option<String>,
+    pub restore_backup: Option<RestoreSel>,
     pub fallback: Fallback,
     #[serde(default)]
     pub verified: Option<Verified>,
@@ -971,7 +972,8 @@ impl Printer {
             .iter()
             .chain(self.recipes.iter().map(|c| &c.when))
             .chain(choices(&self.restore))
-            .chain(choices(&self.remove));
+            .chain(choices(&self.remove))
+            .chain(choices(&self.restore_backup));
         if maps
             .flat_map(|m| m.values())
             .any(|c| c.min_app_version() != "0.1.0")

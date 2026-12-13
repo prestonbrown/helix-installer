@@ -79,7 +79,7 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
             let remove = p.remove.iter().flat_map(|r| r.recipes());
             restore
                 .chain(remove)
-                .chain(p.restore_backup.as_deref())
+                .chain(p.restore_backup.iter().flat_map(|r| r.recipes()))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -200,7 +200,7 @@ fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str
     if kept.is_empty() {
         return;
     }
-    let Some(name) = &p.restore_backup else {
+    let Some(sel) = &p.restore_backup else {
         err(
             &p.id,
             format!(
@@ -210,10 +210,10 @@ fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str
         );
         return;
     };
-    let looks: Vec<&str> = m
-        .recipes
-        .get(name)
-        .into_iter()
+    let names = sel.recipes();
+    let looks: Vec<&str> = names
+        .iter()
+        .filter_map(|name| m.recipes.get(*name))
         .flatten()
         .filter_map(|s| match s {
             Step::RestoreBackup { printer_dir, .. } => printer_dir.as_deref(),
@@ -224,7 +224,12 @@ fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str
         err(
             &p.id,
             format!(
-                "keeps backups on the printer in {dir}, but its restore_backup recipe {name:?} does not look in {dir}"
+                "keeps backups on the printer in {dir}, but its restore_backup recipe {} does not look in {dir}",
+                names
+                    .iter()
+                    .map(|n| format!("{n:?}"))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
             ),
         );
     }
@@ -287,7 +292,7 @@ fn lint_printer(
             );
         }
     }
-    if let Some(name) = &p.restore_backup {
+    for name in p.restore_backup.iter().flat_map(|r| r.recipes()) {
         let writes_back = m.recipes.get(name).is_some_and(|steps| {
             steps
                 .iter()

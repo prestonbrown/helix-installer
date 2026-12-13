@@ -22,7 +22,7 @@ use helix_installer_core::bundle::support_bundle_with_app_log;
 use helix_installer_core::discovery::{self, target, Candidate};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    identify, identify_as, remove_for, start_state, Identified, StartState,
+    identify, identify_as, remove_for, restore_backup_for, start_state, Identified, StartState,
 };
 use helix_installer_core::manifest::{
     verify_and_parse, Channel, Manifest, ManifestCache, SignedManifest, Step, Verified,
@@ -219,11 +219,7 @@ fn shared_task(
     let recipe = |id: &str| {
         match task {
             Task::Remove => remove_for(m, id, facts),
-            Task::RestoreBackup => m
-                .printers
-                .iter()
-                .find(|p| p.id == id)
-                .and_then(|p| p.restore_backup.clone()),
+            Task::RestoreBackup => restore_backup_for(m, id, facts),
         }
         .filter(|r| m.recipes.contains_key(r))
     };
@@ -294,7 +290,11 @@ fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
     if p.recipes.iter().any(|c| c.recipe == recipe_id) {
         return RunKind::Install;
     }
-    if p.restore_backup.as_deref() == Some(recipe_id) {
+    if p.restore_backup
+        .iter()
+        .flat_map(|r| r.recipes())
+        .any(|r| r == recipe_id)
+    {
         return RunKind::RestoreBackup;
     }
     let removes = p

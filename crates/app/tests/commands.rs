@@ -1096,6 +1096,71 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
     );
 }
 
+/// `write_manifest_with_tasks` with the restore-from-backup recipe chosen by the OS: Debian
+/// gets `put_back`, anything named Forge-X gets `put_back_forgex`, which starts with a note.
+fn tasks_core_restore_by_facts(f: &Fakes, data: &Path, src: &Path, os: &str) -> AppCore {
+    let path = write_manifest_with_tasks(src);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["printers"][2]["restore_backup"] = json!([
+        { "when": { "os_distribution": { "prefix": "Forge-X" } }, "recipe": "put_back_forgex" },
+        { "when": { "os_distribution": { "prefix": "Debian" } }, "recipe": "put_back" }
+    ]);
+    let mut forgex = v["recipes"]["put_back"].clone();
+    forgex
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({ "type": "info", "text": "Forge-X" }));
+    v["recipes"]["put_back_forgex"] = forgex;
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                          "os_distribution": os,
+                          "helix_installed": true, "helix_version": "1.1.0" })),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(f, data, Some(path))
+    })
+}
+
+#[tokio::test]
+async fn restore_from_a_backup_runs_the_recipe_the_printers_facts_choose() {
+    for (os, first_step) in [
+        ("Forge-X 1.4.2", Some("info")),
+        ("Debian GNU/Linux 12", Some("restore_backup")),
+        ("Buildroot", None),
+    ] {
+        let f = Fakes::new();
+        let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let c = tasks_core_restore_by_facts(&f, data.path(), src.path(), os);
+        let views = c.discover().await.unwrap();
+        let v = serde_json::to_value(&views[0]).unwrap();
+        assert_eq!(v["restore_backup"], first_step.is_some(), "{os}: {v}");
+        let started = c
+            .start_task(
+                &views[0].key,
+                None,
+                serde_json::from_value(json!("restore_backup")).unwrap(),
+            )
+            .await;
+        let Some(kind) = first_step else {
+            assert!(started.is_err(), "{os}");
+            continue;
+        };
+        let run = started.unwrap();
+        let view = c.advance(&run, None).await.unwrap();
+        assert_eq!(view.run.step_kind.as_deref(), Some(kind), "{os}");
+        assert_eq!(
+            serde_json::to_value(view.run.task).unwrap(),
+            "restore_backup",
+            "{os}"
+        );
+    }
+}
+
 /// `write_manifest_with_tasks` plus a second model, `pi_pro`, that identifies like `pi`, with
 /// `remove` as its removal recipe.
 fn tasks_core_two_models(f: &Fakes, data: &Path, src: &Path, remove: &str) -> AppCore {

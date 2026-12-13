@@ -7,7 +7,8 @@
 mod release_list;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    identify, identify_as, remove_for, restore_for, Identified, StartState, GENERIC_REFUSE_DOC,
+    identify, identify_as, remove_for, restore_backup_for, restore_for, Identified, StartState,
+    GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
 use helix_installer_core::manifest::{Channel, Login, Manifest, Step, WaitTarget};
@@ -2026,13 +2027,13 @@ fn every_install_and_update_recipe_ends_by_seeing_helixscreen_run() {
     let restores: Vec<&str> = m
         .printers
         .iter()
-        .flat_map(|p| p.restore.iter().chain(p.remove.iter()))
-        .flat_map(|r| r.recipes())
-        .chain(
-            m.printers
+        .flat_map(|p| {
+            p.restore
                 .iter()
-                .filter_map(|p| p.restore_backup.as_deref()),
-        )
+                .chain(p.remove.iter())
+                .chain(p.restore_backup.iter())
+        })
+        .flat_map(|r| r.recipes())
         .collect();
     for (id, steps) in &m.recipes {
         if restores.contains(&id.as_str()) {
@@ -2775,6 +2776,93 @@ fn an_ad5m_restores_by_the_mod_it_runs() {
             Some("ad5m_zmod_restore")
         );
         assert_eq!(restore_for(&m, printer, &Facts::new()), None);
+    }
+}
+
+/// Each printer whose removal backs up to this computer can write that backup back, with the
+/// same login, Moonraker service and database folder its removal used; the AD5M picks the
+/// Forge-X or ZMOD one by the mod it runs.
+#[test]
+fn a_backup_a_removal_made_is_restored_by_the_recipe_for_the_same_mod() {
+    let m = staging();
+    let zmod = facts(json!({ "cpu_arch": "armv7l", "klipper_objects": ["zmod", "mcu eboard"] }));
+    let forgex = fleet("ad5m_forgex");
+    let cases = [
+        ("ad5m", &forgex, "ad5m_remove", "ad5m_restore_backup"),
+        ("ad5m_pro", &forgex, "ad5m_remove", "ad5m_restore_backup"),
+        (
+            "ad5m",
+            &zmod,
+            "ad5m_zmod_remove",
+            "ad5m_zmod_restore_backup",
+        ),
+        (
+            "ad5m_pro",
+            &zmod,
+            "ad5m_zmod_remove",
+            "ad5m_zmod_restore_backup",
+        ),
+        ("elegoo_cc1", &zmod, "cc1_remove", "cc1_restore_backup"),
+        (
+            "ad5x_forgex",
+            &zmod,
+            "ad5x_forgex_remove",
+            "ad5x_forgex_restore_backup",
+        ),
+        (
+            "flashforge_creator5",
+            &zmod,
+            "creator5_remove",
+            "creator5_restore_backup",
+        ),
+    ];
+    for (printer, f, removal, restore) in cases {
+        assert_eq!(
+            remove_for(&m, printer, f).as_deref(),
+            Some(removal),
+            "{printer}"
+        );
+        assert_eq!(
+            restore_backup_for(&m, printer, f).as_deref(),
+            Some(restore),
+            "{printer}"
+        );
+        let login = |id: &str| {
+            m.recipes[id].iter().find_map(|s| match s {
+                Step::SshLogin { logins, .. } => Some(serde_json::to_value(logins).unwrap()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            login(removal),
+            login(restore),
+            "{restore} logs in as {removal}"
+        );
+        let backup = m.recipes[removal].iter().find_map(|s| match s {
+            Step::Backup {
+                moonraker, db_dir, ..
+            } => Some((moonraker.clone(), db_dir.clone())),
+            _ => None,
+        });
+        let put_back = m.recipes[restore].iter().find_map(|s| match s {
+            Step::RestoreBackup {
+                moonraker, db_dir, ..
+            } => Some((Some(moonraker.clone()), db_dir.clone())),
+            _ => None,
+        });
+        let (Some((b_mr, b_db)), Some((r_mr, r_db))) = (backup, put_back) else {
+            panic!("{removal} backs up and {restore} writes back");
+        };
+        if b_mr.is_some() {
+            assert_eq!(
+                serde_json::to_value(&b_mr).unwrap(),
+                serde_json::to_value(&r_mr).unwrap(),
+                "{restore} stops Moonraker as {removal} does"
+            );
+        }
+        if b_db.is_some() {
+            assert_eq!(b_db, r_db, "{restore} writes the database {removal} read");
+        }
     }
 }
 
