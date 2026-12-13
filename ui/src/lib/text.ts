@@ -37,8 +37,25 @@ export function keepOnLabel(kind: string | null): string {
 }
 
 export function keepPowerText(kind: string | null): string {
-  const takes = kind === "serial_flash" ? "a few minutes" : "several minutes";
-  return `${keepOnLabel(kind)}. This can take ${takes}.`;
+  return `${keepOnLabel(kind)}. ${takesText(kind)}`;
+}
+
+function takesText(kind: string | null): string {
+  return `This can take ${kind === "serial_flash" ? "a few minutes" : "several minutes"}.`;
+}
+
+/** Whether a step's own message already tells the user to keep the printer on or plugged in. */
+function warnsAlready(message: string): boolean {
+  return /\bdo not (power|turn|switch) (it |the printer |your printer )?off\b|\bdo not unplug\b/i.test(message);
+}
+
+/** The callout under a running step after the point of no return, or null when the screen
+ * already says all of it: the step's message warns, and the clock gives the usual time. */
+export function progressWarning(kind: string | null, message: string, expectedS: number | null): string | null {
+  const keep = warnsAlready(message) ? null : `${keepOnLabel(kind)}.`;
+  const takes = expectedS ? null : takesText(kind);
+  const lines = [keep, takes].filter((l) => l !== null);
+  return lines.length ? lines.join(" ") : null;
 }
 
 /** How to leave the printer before trying a stopped step again. */

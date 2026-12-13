@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { answersAsList, clockText, usuallyText, confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
+import { answersAsList, clockText, progressWarning, usuallyText, confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
 
 describe("a K-Touch flashed over USB", () => {
   it("names the step", () => {
@@ -166,5 +166,25 @@ describe("the answers to a question", () => {
   it("stay tiles when they carry pictures", () => {
     const long = "The screen with the round button in the lower right corner of the printer";
     expect(answersAsList([choice(long, "a.png"), choice("Other", "b.png")])).toBe(false);
+  });
+});
+
+describe("the warning under a running step", () => {
+  const plain = "Installing HelixScreen";
+  const warns = "The printer is restarting now. Do not power off the printer.";
+  it("warns and says it takes a while when nothing else on the screen does", () => {
+    expect(progressWarning("helix_install", plain, null)).toBe("Do not turn off your printer. This can take several minutes.");
+  });
+  it("is not said twice when the step's own message warns", () => {
+    expect(progressWarning("wait_for", warns, null)).toBe("This can take several minutes.");
+  });
+  it("leaves the time to the clock when the usual time is known", () => {
+    expect(progressWarning("helix_install", plain, 240)).toBe("Do not turn off your printer.");
+  });
+  it("is absent when the message warns and the clock gives the time", () => {
+    expect(progressWarning("wait_for", warns, 240)).toBeNull();
+  });
+  it("keeps the K-Touch wording", () => {
+    expect(progressWarning("serial_flash", "Writing", null)).toBe("Do not unplug the K-Touch. This can take a few minutes.");
   });
 });

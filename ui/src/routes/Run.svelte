@@ -16,7 +16,7 @@
     finishScreen,
     formatBytes,
     isUrl,
-    keepPowerText,
+    progressWarning,
     runNoun,
     sentence,
     stepLabel,
@@ -469,6 +469,7 @@
       </form>
     </section>
   {:else if ev.event === "progress"}
+    {@const warning = run?.committed ? progressWarning(run.step_kind ?? null, ev.title, run.expected_s ?? null) : null}
     <section class="card body">
       <h1>{ev.title}</h1>
       {#if ev.detail}<p class="muted">{ev.detail}</p>{/if}
@@ -482,10 +483,8 @@
         <span style:width={ev.fraction === null ? "35%" : `${Math.round(ev.fraction * 100)}%`}></span>
       </div>
       <!-- Nothing on the printer changes before the point of no return, so no warning until then. -->
-      {#if run?.committed}
-        <div class="notice warn" role="status">
-          {keepPowerText(run?.step_kind ?? null)}
-        </div>
+      {#if warning}
+        <div class="notice warn" role="status">{warning}</div>
       {/if}
     </section>
   {:else if ev.event === "done"}
