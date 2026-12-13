@@ -2684,6 +2684,36 @@ fn an_ad5m_is_removed_by_the_mod_it_runs_and_every_removal_backs_up_first() {
 }
 
 #[test]
+fn an_ad5x_on_forge_x_never_gets_the_zmod_removal() {
+    let m = staging();
+    let forgex = fleet("ad5x_forgex");
+    let printer = |f: &Facts| match identify(&m, f) {
+        Identified::Recipe { printer_id, .. } => Some(printer_id),
+        Identified::Refuse { printer_id, .. } => printer_id,
+        Identified::Ambiguous { .. } => None,
+    };
+    assert_eq!(printer(&forgex).as_deref(), Some("ad5x_forgex"));
+    assert_eq!(
+        remove_for(&m, "ad5x_forgex", &forgex).as_deref(),
+        Some("ad5x_forgex_remove")
+    );
+    // Klipper's object list unread: only the FlashForge reply says AD5X, and the zmod rule
+    // takes it. Picked by hand as the zmod AD5X, likewise.
+    let mut unread = forgex.clone();
+    unread.remove("klipper_objects");
+    unread.insert("flashforge_udp.model".into(), json!("AD5X"));
+    assert_eq!(printer(&unread).as_deref(), Some("ad5x"));
+    for f in [&unread, &forgex] {
+        assert_eq!(remove_for(&m, "ad5x", f), None, "{f:?}");
+    }
+    let zmod = facts(json!({ "cpu_arch": "mips", "klipper_objects": ["zmod", "zmod_ifs"] }));
+    assert_eq!(
+        remove_for(&m, "ad5x", &zmod).as_deref(),
+        Some("ad5x_remove")
+    );
+}
+
+#[test]
 fn the_printers_the_recipes_lane_added_offer_a_removal_that_backs_up_to_this_computer() {
     let m = staging();
     for (printer, removal) in [

@@ -288,7 +288,16 @@
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
       "address_hint": "On the printer's screen, open Settings, then About.",
-      "remove": "ad5x_remove",
+      "remove": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_remove"
+        }
+      ],
       "restores_to": {
         "ad5x_remove": "FlashForge's own screen, with ZMOD kept"
       }
