@@ -115,6 +115,20 @@ impl RestoreSel {
 /// All conditions must hold against the gathered facts.
 pub type IdentifyRule = BTreeMap<String, Cond>;
 
+/// The app version that first reads a `lacks` condition and a `contains` with `without`.
+pub const NEGATIVE_COND_APP_VERSION: &str = "0.2.0";
+
+impl Cond {
+    /// The oldest app that parses this condition.
+    pub fn min_app_version(&self) -> &'static str {
+        match self {
+            Cond::Lacks { .. } => NEGATIVE_COND_APP_VERSION,
+            Cond::Contains { without, .. } if !without.is_empty() => NEGATIVE_COND_APP_VERSION,
+            _ => "0.1.0",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeChoice {
@@ -929,6 +943,31 @@ impl Printer {
     pub fn min_app_version(&self) -> &'static str {
         if self.remove.is_some() || !self.restores_to.is_empty() || self.restore_backup.is_some() {
             BACKUP_APP_VERSION
+        } else {
+            "0.1.0"
+        }
+    }
+
+    /// The oldest app that parses every condition this printer's identify rules and recipe
+    /// choices use.
+    pub fn conditions_min_app_version(&self) -> &'static str {
+        fn choices(sel: &Option<RestoreSel>) -> Vec<&BTreeMap<String, Cond>> {
+            match sel {
+                Some(RestoreSel::ByFacts(c)) => c.iter().map(|c| &c.when).collect(),
+                _ => Vec::new(),
+            }
+        }
+        let maps = self
+            .identify
+            .iter()
+            .chain(self.recipes.iter().map(|c| &c.when))
+            .chain(choices(&self.restore))
+            .chain(choices(&self.remove));
+        if maps
+            .flat_map(|m| m.values())
+            .any(|c| c.min_app_version() != "0.1.0")
+        {
+            NEGATIVE_COND_APP_VERSION
         } else {
             "0.1.0"
         }

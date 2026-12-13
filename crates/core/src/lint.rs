@@ -157,6 +157,11 @@ fn lint_app_version(m: &Manifest, err: &mut impl FnMut(&str, String)) {
             "remove, restores_to or restore_backup",
             p.min_app_version(),
         );
+        need(
+            &p.id,
+            "a lacks condition or a contains with without",
+            p.conditions_min_app_version(),
+        );
     }
 }
 

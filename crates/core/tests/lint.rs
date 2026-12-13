@@ -1104,6 +1104,26 @@ fn printer_fields_alone_need_the_new_app() {
 }
 
 #[test]
+fn negative_identify_conditions_need_the_new_app() {
+    let mut lacks = base();
+    lacks["printers"][0]["identify"] = json!([{"model": "p1", "objects": {"lacks": "zmod"}}]);
+    only(lacks.clone(), "needs installer 0.2.0");
+    lacks["min_app_version"] = json!("0.2.0");
+    assert_eq!(run(lacks, false), []);
+
+    let mut without = base();
+    without["printers"][0]["recipes"] = json!([{
+        "when": {"state": "stock", "objects": {"contains": "a", "without": ["b"]}},
+        "recipe": "install"
+    }]);
+    only(without, "needs installer 0.2.0");
+
+    let mut plain = base();
+    plain["printers"][0]["identify"] = json!([{"model": "p1", "objects": {"contains": "a"}}]);
+    assert_eq!(run(plain, false), []);
+}
+
+#[test]
 fn a_removal_recipe_backs_up_before_it_changes_anything() {
     let mut v = with_backups("0.2.0");
     v["recipes"]["remove"] = json!([
