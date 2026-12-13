@@ -15,7 +15,6 @@ use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
 use crate::runner::{unix_secs, Input, Prompt};
 use crate::transport::ssh_russh::sh_quote;
-use crate::transport::{Env, Host};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -111,16 +110,59 @@ pub fn print_blocks_stop(stats: Option<&Value>, info: Option<&Value>) -> Option<
     }
 }
 
-/// `Err` with the reason when the printer may be printing (`print_blocks_stop`).
-async fn check_not_printing(env: &Env, host: &Host) -> Result<(), String> {
-    let stats = env
-        .moonraker
-        .get_json(host, "/printer/objects/query?print_stats")
-        .await
-        .ok();
+/// Asks Moonraker on the printer itself for `print_stats`, with curl or else wget. Moonraker
+/// trusts its own host where it may not trust this computer.
+pub fn print_stats_script(port: u16) -> String {
+    format!(
+        "u='http://localhost:{port}/printer/objects/query?print_stats'; \
+         out=$(curl -s -m 10 \"$u\" 2>/dev/null) && [ -n \"$out\" ] || \
+         out=$(wget -q -T 10 -O - \"$u\" 2>/dev/null) && [ -n \"$out\" ] || exit 1; \
+         printf '%s' \"$out\""
+    )
+}
+
+/// The `print_stats` answer read on the printer over SSH, `None` when it could not be read.
+async fn print_stats_over_ssh(ctx: &mut StepCtx<'_>) -> Option<Value> {
+    let script = print_stats_script(ctx.host.moonraker_port);
+    let ran = match ctx.ssh().await {
+        Ok(s) => s.exec(&script, None, SHORT).await,
+        Err(_) => return None,
+    };
+    let out = match ran {
+        Ok(o) if o.exit == 0 => o.stdout,
+        Ok(_) => return None,
+        Err(_) => {
+            ctx.drop_ssh();
+            return None;
+        }
+    };
+    let v: Value = serde_json::from_str(&out).ok()?;
+    // Over HTTP, Moonraker wraps its answer in `result`.
+    let v = v.get("result").cloned().unwrap_or(v);
+    v.pointer("/status/print_stats/state")?;
+    Some(v)
+}
+
+/// `Err` with the reason when the printer may be printing (`print_blocks_stop`). Asked on the
+/// printer over SSH first, then from this computer.
+async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
+    let stats = match print_stats_over_ssh(ctx).await {
+        Some(v) => Some(v),
+        None => ctx
+            .env
+            .moonraker
+            .get_json(ctx.host, "/printer/objects/query?print_stats")
+            .await
+            .ok(),
+    };
     let info = match stats {
         Some(_) => None,
-        None => env.moonraker.get_json(host, "/server/info").await.ok(),
+        None => ctx
+            .env
+            .moonraker
+            .get_json(ctx.host, "/server/info")
+            .await
+            .ok(),
     };
     match print_blocks_stop(stats.as_ref(), info.as_ref()) {
         Some(reason) => Err(reason),
@@ -728,7 +770,7 @@ impl PrinterFs for SshFs<'_, '_> {
             return Err("the recipe does not say how to stop and start Moonraker".into());
         };
         if !run {
-            check_not_printing(self.ctx.env, self.ctx.host).await?;
+            check_not_printing(self.ctx).await?;
         }
         let cmd = if run { &service.start } else { &service.stop };
         let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
@@ -956,7 +998,7 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
         return StepOutcome::failed("this app has no folder to keep backups in");
     };
     if ctx.session.backup.is_none() && spec.parts.contains(&Part::Database) {
-        if let Err(reason) = check_not_printing(ctx.env, ctx.host).await {
+        if let Err(reason) = check_not_printing(ctx).await {
             ctx.log(format!("backup refused: {reason}"));
             return StepOutcome::Failed {
                 reason,
@@ -1306,7 +1348,7 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
         return StepOutcome::failed("this app has no folder to keep backups in");
     };
     if ctx.session.backup.is_none() {
-        if let Err(reason) = check_not_printing(ctx.env, ctx.host).await {
+        if let Err(reason) = check_not_printing(ctx).await {
             ctx.log(format!("restore refused: {reason}"));
             return StepOutcome::Failed {
                 reason,

@@ -809,7 +809,25 @@ impl Lab {
             },
         };
         lab.print_state("standby");
+        lab.local_query(None, None);
         lab
+    }
+
+    /// What curl and wget on the printer get from Moonraker's `print_stats` query; `None`
+    /// fails, as when the tool is missing or Moonraker refuses this host.
+    fn local_query(&self, curl: Option<&str>, wget: Option<&str>) {
+        use std::os::unix::fs::PermissionsExt;
+        for (tool, state) in [("curl", curl), ("wget", wget)] {
+            let body = match state {
+                Some(s) => format!(
+                    "#!/bin/sh\necho '{{\"result\": {{\"status\": {{\"print_stats\": {{\"state\": \"{s}\"}}}}}}}}'\n"
+                ),
+                None => "#!/bin/sh\nexit 7\n".into(),
+            };
+            let path = self.bin.join(tool);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     /// What Moonraker's `print_stats` query says the printer is doing.
@@ -1166,6 +1184,33 @@ async fn a_printing_or_paused_printer_is_refused_before_moonraker_is_touched() {
         );
         assert!(!r.state().committed);
     }
+}
+
+#[tokio::test]
+async fn the_print_state_is_read_on_the_printer_first_with_curl_or_wget() {
+    // This computer is told the printer is idle; the printer itself says otherwise.
+    for (curl, wget) in [(Some("printing"), None), (None, Some("paused"))] {
+        let lab = Lab::new();
+        lab.local_query(curl, wget);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let state = curl.or(wget).unwrap();
+        assert!(
+            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+            "{state}: {ev:?}"
+        );
+        assert!(!lab.printer.join("service.log").exists());
+    }
+
+    // Read on the printer, an idle answer is enough when this computer cannot ask.
+    let lab = Lab::new();
+    lab.local_query(Some("standby"), None);
+    lab.moonraker
+        .script_json(ADDR, "/printer/objects/query?print_stats", vec![None; 10]);
+    lab.moonraker
+        .script_json(ADDR, "/server/info", vec![None; 10]);
+    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
 }
 
 #[tokio::test]
