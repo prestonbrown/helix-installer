@@ -218,7 +218,11 @@ async fn upload_of_5mb_round_trips_byte_exact_through_cat() {
     let got = std::fs::read(srv.path(remote)).unwrap();
     assert_eq!(got.len(), data.len());
     assert!(got == data, "uploaded bytes differ");
-    assert!(!srv.path(&format!("{remote}.part")).exists());
+    let left: Vec<_> = std::fs::read_dir(srv.path("/usr/data/helix dir"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "only the upload is left: {left:?}");
     let cmds = srv.records().commands.clone();
     assert!(
         cmds.iter().any(|c| c.starts_with("cat > ")),
@@ -304,8 +308,28 @@ async fn a_failed_upload_removes_its_part_file() {
     let c = client();
     let mut s = connect(&c, &srv).await;
     assert!(s.upload(&local, "/tmp/f.bin").await.is_err());
-    assert!(!srv.path("/tmp/f.bin.part").exists());
-    assert!(!srv.path("/tmp/f.bin").exists());
+    let left: Vec<_> = std::fs::read_dir(srv.path("/tmp"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn an_upload_never_touches_a_users_file_beside_its_target() {
+    let srv = TestServer::start(ServerCfg::default()).await;
+    std::fs::write(srv.path("/tmp/f.bin.part"), b"the user's").unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("f.bin");
+    std::fs::write(&local, b"abc").unwrap();
+    let c = client();
+    let mut s = connect(&c, &srv).await;
+    s.upload(&local, "/tmp/f.bin").await.unwrap();
+    assert_eq!(std::fs::read(srv.path("/tmp/f.bin")).unwrap(), b"abc");
+    assert_eq!(
+        std::fs::read(srv.path("/tmp/f.bin.part")).unwrap(),
+        b"the user's"
+    );
 }
 
 #[tokio::test]

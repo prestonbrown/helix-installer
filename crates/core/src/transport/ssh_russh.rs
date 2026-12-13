@@ -705,6 +705,21 @@ fn job_log_path() -> String {
     format!("/tmp/helix-installer-{nanos:x}-{seq}.log")
 }
 
+/// The hidden name an upload is written under beside `remote` before it is renamed into place:
+/// unique per upload, so it never lands on a file of the user's.
+pub fn upload_temp_path(remote: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let seq = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let (dir, name) = match remote.rsplit_once('/') {
+        Some((d, n)) => (format!("{d}/"), n),
+        None => (String::new(), remote),
+    };
+    format!("{dir}.{name}.helix-tmp-{nanos:x}-{seq}")
+}
+
 /// How a job is cut loose from the SSH session, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Detach {
@@ -990,7 +1005,7 @@ impl SshSession for RusshSession {
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()> {
         let want = tokio::fs::metadata(local).await.map_err(io_err)?.len();
         let file = tokio::fs::File::open(local).await.map_err(io_err)?;
-        let part = format!("{remote}.part");
+        let part = upload_temp_path(remote);
         let cmd = format!(
             "cat > {p} && mv {p} {r} || {{ rm -f {p} ; false ; }}",
             p = sh_quote(&part),
