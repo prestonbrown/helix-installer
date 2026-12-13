@@ -3058,8 +3058,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "/etc/init.d/S65moonraker stop",
-          "start": "/etc/init.d/S65moonraker start"
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
         }
       },
       {
@@ -3095,8 +3095,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "/etc/init.d/S99moon stop",
-          "start": "/etc/init.d/S99moon start"
+          "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         }
       },
       {
@@ -3137,8 +3137,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "/etc/init.d/S99moon stop",
-          "start": "/etc/init.d/S99moon start"
+          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         }
       },
       {
@@ -3377,8 +3377,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "/etc/init.d/S99moon stop",
-          "start": "/etc/init.d/S99moon start"
+          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         }
       },
       {
