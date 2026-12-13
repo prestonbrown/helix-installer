@@ -1104,6 +1104,25 @@ fn printer_fields_alone_need_the_new_app() {
 }
 
 #[test]
+fn an_address_hint_or_an_expected_wait_needs_the_new_app() {
+    let mut hint = base();
+    hint["printers"][0]["address_hint"] = json!("Settings, then Network");
+    only(hint.clone(), "needs installer 0.2.0");
+    hint["min_app_version"] = json!("0.2.0");
+    assert_eq!(run(hint, false), []);
+
+    let mut wait = base();
+    let steps = wait["recipes"]["install"].as_array_mut().unwrap();
+    let at = steps.len() - 1;
+    steps.insert(
+        at,
+        json!({"type": "wait_for", "target": "klipper_ready", "timeout_s": 60,
+               "message": "Waiting.", "expected_s": 30}),
+    );
+    only(wait, "needs installer 0.2.0");
+}
+
+#[test]
 fn negative_identify_conditions_need_the_new_app() {
     let mut lacks = base();
     lacks["printers"][0]["identify"] = json!([{"model": "p1", "objects": {"lacks": "zmod"}}]);

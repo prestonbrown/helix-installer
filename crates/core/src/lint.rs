@@ -154,7 +154,7 @@ fn lint_app_version(m: &Manifest, err: &mut impl FnMut(&str, String)) {
     for p in &m.printers {
         need(
             &p.id,
-            "remove, restores_to or restore_backup",
+            "remove, restores_to, restore_backup or address_hint",
             p.min_app_version(),
         );
         need(

@@ -805,6 +805,10 @@ impl Step {
     pub fn min_app_version(&self) -> &'static str {
         match self {
             Step::Backup { .. } | Step::RestoreBackup { .. } => BACKUP_APP_VERSION,
+            Step::WaitFor {
+                expected_s: Some(_),
+                ..
+            } => FIELDS_0_2_APP_VERSION,
             _ => "0.1.0",
         }
     }
@@ -933,6 +937,9 @@ impl Step {
 /// The app version that first runs `backup` and `restore_backup`, and reads the printer
 /// fields `remove`, `restores_to` and `restore_backup`.
 pub const BACKUP_APP_VERSION: &str = "0.2.0";
+/// The first app that reads a printer's `address_hint` and a wait's `expected_s`; an older
+/// one refuses a list naming either.
+pub const FIELDS_0_2_APP_VERSION: &str = "0.2.0";
 
 fn hidden_folder(name: &str) -> bool {
     name.len() > 1 && name.starts_with('.') && !name.contains('/') && name != ".."
@@ -943,6 +950,8 @@ impl Printer {
     pub fn min_app_version(&self) -> &'static str {
         if self.remove.is_some() || !self.restores_to.is_empty() || self.restore_backup.is_some() {
             BACKUP_APP_VERSION
+        } else if self.address_hint.is_some() {
+            FIELDS_0_2_APP_VERSION
         } else {
             "0.1.0"
         }
