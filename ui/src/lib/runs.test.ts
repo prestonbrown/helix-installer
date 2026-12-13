@@ -12,6 +12,7 @@ const run = (run_id: string, committed: boolean): RunSummary => ({
   committed,
   reason: null,
   moonraker_stopped: false,
+  moonraker_start_by_hand: null,
 });
 
 describe("resumeOrder", () => {

@@ -121,6 +121,7 @@ pub fn run() {
             ipc::advance,
             ipc::unfinished_runs,
             ipc::dismiss_run,
+            ipc::forget_moonraker,
             ipc::export_bundle,
             ipc::record_printer,
             ipc::install_update,

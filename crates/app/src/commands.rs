@@ -243,6 +243,9 @@ pub struct RunInfo {
     pub restores_to: Option<String>,
     /// A backup or restore has Moonraker stopped: the run cannot be stopped until it runs again.
     pub moonraker_stopped: bool,
+    /// The command that starts Moonraker, once the installer has failed to start it: the user
+    /// may run it by hand and then forget the stopped Moonraker.
+    pub moonraker_start_by_hand: Option<String>,
 }
 
 /// What a run does, from the recipe it runs.
@@ -305,6 +308,8 @@ pub struct RunSummary {
     pub reason: Option<String>,
     /// A backup or restore left Moonraker stopped on the printer.
     pub moonraker_stopped: bool,
+    /// As `RunInfo::moonraker_start_by_hand`.
+    pub moonraker_start_by_hand: Option<String>,
 }
 
 type SharedRunner = Arc<Mutex<Runner>>;
@@ -467,7 +472,16 @@ fn run_info(r: &Runner) -> RunInfo {
             .find(|p| p.id == state.printer_id)
             .and_then(|p| p.restores_to.get(&state.recipe_id).cloned()),
         moonraker_stopped: state.moonraker_stopped.is_some(),
+        moonraker_start_by_hand: start_by_hand(state),
     }
+}
+
+fn start_by_hand(state: &RunState) -> Option<String> {
+    state
+        .moonraker_stopped
+        .as_ref()
+        .filter(|h| h.restart_failed)
+        .map(|h| h.start.clone())
 }
 
 fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
@@ -486,6 +500,7 @@ fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
             _ => None,
         },
         moonraker_stopped: state.moonraker_stopped.is_some(),
+        moonraker_start_by_hand: start_by_hand(state),
     }
 }
 
@@ -1023,6 +1038,21 @@ impl AppCore {
         out
     }
 
+    /// The user started Moonraker by hand after the installer could not: the run stops holding
+    /// it, and a run that has not changed the printer is dismissed as well. True when it was.
+    pub async fn forget_moonraker(&self, run_id: &str) -> Result<bool, CommandError> {
+        let runner = self.runner(run_id).await?;
+        let mut r = runner.lock().await;
+        r.forget_moonraker_hold()
+            .map_err(|e| CommandError::new(ErrorKind::MoonrakerStopped, e))?;
+        self.log(&format!("{run_id}: Moonraker started by hand"), &[]);
+        if r.state().committed {
+            return Ok(false);
+        }
+        drop(r);
+        self.dismiss_run(run_id).await.map(|()| true)
+    }
+
     /// Ends a run that has not changed the printer, marked cancelled, so it is never offered
     /// again. A run past its point of no return is refused: only finishing it, or the
     /// printer's recovery guide, puts the printer right.
@@ -1181,6 +1211,11 @@ pub mod ipc {
     #[tauri::command]
     pub async fn dismiss_run(core: Core<'_>, run_id: String) -> Result<(), CommandError> {
         core.dismiss_run(&run_id).await
+    }
+
+    #[tauri::command]
+    pub async fn forget_moonraker(core: Core<'_>, run_id: String) -> Result<bool, CommandError> {
+        core.forget_moonraker(&run_id).await
     }
 
     #[tauri::command]

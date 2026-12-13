@@ -613,6 +613,51 @@ async fn a_run_that_changed_the_printer_cannot_be_dismissed() {
 }
 
 #[tokio::test]
+async fn a_run_holding_moonraker_on_an_unreachable_printer_can_be_forgotten_after_a_failed_start() {
+    const START: &str = "/etc/init.d/S56moonraker_service start";
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    let c = core(&f, data.path(), Some(manifest.clone()));
+    let run = run_before_commit(&c).await;
+    // The app closed while a backup held Moonraker.
+    let file = data.path().join("runs").join(format!("{run}.json"));
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved["moonraker_stopped"] = json!({ "start": START });
+    std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let c = core(&f, data.path(), Some(manifest));
+    assert_eq!(kind(c.dismiss_run(&run).await), ErrorKind::MoonrakerStopped);
+    assert_eq!(
+        kind(c.forget_moonraker(&run).await),
+        ErrorKind::MoonrakerStopped,
+        "not before the installer has tried to start it"
+    );
+    assert_eq!(c.unfinished_runs().await[0].moonraker_start_by_hand, None);
+
+    // The printer does not answer, so the start fails.
+    let mut ev = c.advance(&run, None).await.unwrap().event;
+    if let Event::NeedInput(Prompt::Login { .. }) = ev {
+        ev = c
+            .advance(&run, Some(Input::Login(Login::new("root", "pw"))))
+            .await
+            .unwrap()
+            .event;
+    }
+    assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
+    assert_eq!(
+        c.unfinished_runs().await[0]
+            .moonraker_start_by_hand
+            .as_deref(),
+        Some(START)
+    );
+
+    assert!(c.forget_moonraker(&run).await.unwrap(), "dismissed too");
+    assert!(c.unfinished_runs().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_k_touch_on_usb_is_listed_as_connected_by_usb() {
     let mut m = manifest_json();
     m["printers"].as_array_mut().unwrap().push(json!({

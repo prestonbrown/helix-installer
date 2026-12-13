@@ -232,6 +232,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   task: "install",
   restores_to: null,
   moonraker_stopped: false,
+  moonraker_start_by_hand: null,
   ...over,
 });
 
@@ -674,6 +675,7 @@ let unfinished: RunSummary[] = [
     committed: true,
     reason: "the printer stopped answering",
     moonraker_stopped: false,
+    moonraker_start_by_hand: null,
   },
   {
     run_id: "run-mock-2",
@@ -684,6 +686,7 @@ let unfinished: RunSummary[] = [
     committed: false,
     reason: "could not download the firmware: timed out",
     moonraker_stopped: false,
+    moonraker_start_by_hand: null,
   },
 ];
 
@@ -754,6 +757,11 @@ export function install(): void {
         }
         unfinished = unfinished.filter((u) => u.run_id !== a.runId);
         return null;
+      }
+      case "forget_moonraker": {
+        const r = unfinished.find((u) => u.run_id === a.runId);
+        if (!r?.committed) unfinished = unfinished.filter((u) => u.run_id !== a.runId);
+        return !r?.committed;
       }
       case "add_manual_host":
         return { ...found[0], key: String(a.ip), address: String(a.ip) };

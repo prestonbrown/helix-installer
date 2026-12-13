@@ -100,6 +100,8 @@ export const advance = (runId: string, input?: Input | null) =>
   call<AdvanceView>("advance", { runId, input: input ?? null });
 export const unfinishedRuns = () => call<RunSummary[]>("unfinished_runs");
 export const dismissRun = (runId: string) => call<void>("dismiss_run", { runId });
+/** The user started Moonraker by hand. True when the run, which changed nothing, was closed. */
+export const forgetMoonraker = (runId: string) => call<boolean>("forget_moonraker", { runId });
 export const exportBundle = (runId: string, mask: boolean) =>
   call<string>("export_bundle", { runId, mask });
 export const recordPrinter = (candidateKey: string) =>

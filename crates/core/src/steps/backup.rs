@@ -782,6 +782,7 @@ fn hold_moonraker(
             start: service.start.clone(),
             kept_db,
             db_undo,
+            restart_failed: false,
         }),
         _ => None,
     };

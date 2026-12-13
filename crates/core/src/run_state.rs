@@ -121,6 +121,9 @@ pub struct MoonrakerHold {
     /// the database is put back as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub db_undo: Option<crate::backup::DbUndo>,
+    /// Starting it again has failed at least once: the user may say they started it by hand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_failed: bool,
 }
 
 /// One line for the finish screen, from the step that wrote it: a step run again replaces its

@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
+  import Copyable from "../lib/Copyable.svelte";
   import Picture from "../lib/Picture.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
@@ -52,6 +53,7 @@
   let skipBackup = $state(false);
   let otherFolder = $state(false);
   let shownBackup: BackupPrompt | null = null;
+  let startedByHand = $state(false);
 
   const ev = $derived(view?.event ?? null);
   const run = $derived(view?.run ?? null);
@@ -124,6 +126,21 @@
     send({ input: "backup", value: { target, folder: other, scope, skip: skipBackup } });
   }
 
+  /** The user started Moonraker on the printer: the run stops holding it, and closes when it
+   * changed nothing. */
+  async function forgetMoonraker() {
+    busy = true;
+    error = null;
+    try {
+      await api.forgetMoonraker(runId);
+      onexit();
+    } catch (e) {
+      error = e as ApiError;
+    } finally {
+      busy = false;
+    }
+  }
+
   function paragraphs(text: string): string[] {
     return text.split(/\n\s*\n/).filter((p) => p.trim());
   }
@@ -137,6 +154,32 @@
 {#snippet stopLink()}
   {#if run && canStop(run)}
     <button class="link" disabled={busy} onclick={() => send({ input: "cancel" })}>Stop the {runNoun(run.task)}</button>
+  {/if}
+{/snippet}
+
+<!-- After the installer failed to start Moonraker: the user may start it by hand. -->
+{#snippet byHand()}
+  {#if run?.moonraker_start_by_hand}
+    {#if !startedByHand}
+      <button class="link" disabled={busy} onclick={() => (startedByHand = true)}>I started Moonraker myself</button>
+    {:else}
+      <section class="card body" role="group" aria-label="Start Moonraker by hand">
+        <p class="lead">Run this on the printer, then check that Fluidd or Mainsail opens.</p>
+        <Copyable text={run.moonraker_start_by_hand} rows={2} />
+        <ul>
+          <li>The installer then stops trying to start Moonraker.</li>
+          {#if run.committed}
+            <li>The install stays listed until you finish it.</li>
+          {:else}
+            <li>This {runNoun(run.task)} is closed.</li>
+          {/if}
+        </ul>
+        <div class="actions">
+          <button class="primary" disabled={busy} onclick={forgetMoonraker}>Moonraker is running</button>
+          <button class="link" disabled={busy} onclick={() => (startedByHand = false)}>Cancel</button>
+        </div>
+      </section>
+    {/if}
   {/if}
 {/snippet}
 
@@ -560,9 +603,11 @@
         </button>
         <button class="link" onclick={onexit}>Back to printers</button>
       </div>
+      {@render byHand()}
     </section>
   {:else if ev.event === "failed" && run}
     <Recovery event={ev} {run} {busy} onretry={() => send()} {onexit} />
+    {@render byHand()}
   {/if}
 </div>
 

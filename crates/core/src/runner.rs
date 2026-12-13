@@ -720,10 +720,46 @@ impl Runner {
                     fraction: None,
                 })
             }
-            StepOutcome::Failed { reason, help } => Some(self.fail(reason, help)),
-            StepOutcome::Refused { doc, reason } => Some(self.fail(reason, Some(doc))),
+            StepOutcome::Failed { reason, help } => {
+                self.restart_failed();
+                Some(self.fail(reason, help))
+            }
+            StepOutcome::Refused { doc, reason } => {
+                self.restart_failed();
+                Some(self.fail(reason, Some(doc)))
+            }
             StepOutcome::Done | StepOutcome::Complete { .. } => None,
         }
+    }
+
+    fn restart_failed(&mut self) {
+        if let Some(hold) = self.state.moonraker_stopped.as_mut() {
+            hold.restart_failed = true;
+        }
+    }
+
+    /// The user says Moonraker runs again, started by hand after the installer could not start
+    /// it: the run no longer holds it. Refused until a start by the installer has failed.
+    pub fn forget_moonraker_hold(&mut self) -> Result<(), String> {
+        match &self.state.moonraker_stopped {
+            None => return Err("this run has not left Moonraker stopped".into()),
+            Some(h) if !h.restart_failed => {
+                return Err(
+                    "the installer has not tried to start Moonraker again yet; continue the run \
+                     first"
+                        .into(),
+                )
+            }
+            Some(_) => {}
+        }
+        let hold = self.state.moonraker_stopped.take();
+        let start = hold.map(|h| h.start).unwrap_or_default();
+        self.log(
+            self.state.step_index,
+            format!("the user started Moonraker by hand ({start})"),
+        );
+        self.autosave()
+            .map_err(|e| format!("could not save install progress: {e}"))
     }
 
     /// Removes what the run left on the printer for a later step (see `steps::end_of_run`).
