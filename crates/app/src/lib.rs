@@ -117,6 +117,7 @@ pub fn run() {
             ipc::add_manual_host,
             ipc::search_network,
             ipc::start_run,
+            ipc::start_task,
             ipc::advance,
             ipc::unfinished_runs,
             ipc::dismiss_run,

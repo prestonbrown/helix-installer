@@ -7,7 +7,7 @@
 mod release_list;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    identify, identify_as, restore_for, Identified, StartState, GENERIC_REFUSE_DOC,
+    identify, identify_as, remove_for, restore_for, Identified, StartState, GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
 use helix_installer_core::manifest::{Channel, Login, Manifest, Step, WaitTarget};
@@ -233,6 +233,7 @@ impl Trace {
                 Prompt::ChooseDrive { .. } => "choose drive".into(),
                 Prompt::Ambiguous { .. } => "ambiguous".into(),
                 Prompt::SudoPassword { user, .. } => format!("sudo password {user}"),
+                Prompt::Backup(_) => "backup".into(),
             })
             .collect()
     }
@@ -1894,8 +1895,13 @@ fn every_install_and_update_recipe_ends_by_seeing_helixscreen_run() {
     let restores: Vec<&str> = m
         .printers
         .iter()
-        .filter_map(|p| p.restore.as_ref())
+        .flat_map(|p| p.restore.iter().chain(p.remove.iter()))
         .flat_map(|r| r.recipes())
+        .chain(
+            m.printers
+                .iter()
+                .filter_map(|p| p.restore_backup.as_deref()),
+        )
         .collect();
     for (id, steps) in &m.recipes {
         if restores.contains(&id.as_str()) {
@@ -2638,6 +2644,41 @@ fn an_ad5m_restores_by_the_mod_it_runs() {
             Some("ad5m_zmod_restore")
         );
         assert_eq!(restore_for(&m, printer, &Facts::new()), None);
+    }
+}
+
+#[test]
+fn an_ad5m_is_removed_by_the_mod_it_runs_and_every_removal_backs_up_first() {
+    let m = staging();
+    let zmod = facts(json!({ "cpu_arch": "armv7l", "klipper_objects": ["zmod", "mcu eboard"] }));
+    for printer in ["ad5m", "ad5m_pro"] {
+        assert_eq!(
+            remove_for(&m, printer, &fleet("ad5m_forgex")).as_deref(),
+            Some("ad5m_remove")
+        );
+        assert_eq!(
+            remove_for(&m, printer, &zmod).as_deref(),
+            Some("ad5m_zmod_remove")
+        );
+    }
+    for p in m.printers.iter().filter(|p| p.restore.is_some()) {
+        let Some(sel) = &p.remove else { continue };
+        for r in sel.recipes() {
+            let steps = &m.recipes[r];
+            let backup = steps.iter().position(|s| matches!(s, Step::Backup { .. }));
+            let login = steps
+                .iter()
+                .position(|s| matches!(s, Step::SshLogin { .. }));
+            assert!(
+                matches!((login, backup), (Some(l), Some(b)) if l < b),
+                "{r} signs in, then backs up"
+            );
+            assert!(
+                p.restores_to.contains_key(r),
+                "{} says what {r} puts back",
+                p.id
+            );
+        }
     }
 }
 

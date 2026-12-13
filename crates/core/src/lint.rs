@@ -4,6 +4,7 @@
 
 use crate::cache::sha256_hex;
 use crate::manifest::{Cond, Manifest, Printer, RecipeChoice, Step, Verified, WaitTarget};
+use crate::version::FwVersion;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -64,12 +65,26 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
         })
     };
 
+    let removals: BTreeSet<&str> = m
+        .printers
+        .iter()
+        .filter_map(|p| p.remove.as_ref())
+        .flat_map(|r| r.recipes())
+        .collect();
     let restores: BTreeSet<&str> = m
         .printers
         .iter()
-        .filter_map(|p| p.restore.as_ref())
-        .flat_map(|r| r.recipes())
+        .flat_map(|p| {
+            let restore = p.restore.iter().flat_map(|r| r.recipes());
+            let remove = p.remove.iter().flat_map(|r| r.recipes());
+            restore
+                .chain(remove)
+                .chain(p.restore_backup.as_deref())
+                .collect::<Vec<_>>()
+        })
         .collect();
+
+    lint_app_version(m, &mut err);
 
     for (id, a) in &m.artifacts {
         if a.sha256.len() != 64
@@ -99,8 +114,64 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
             !allow_unverified,
             &mut err,
         );
+        if removals.contains(id.as_str()) {
+            backed_up_first(id, steps, &mut err);
+        }
     }
     errs
+}
+
+/// An app older than a step or printer field needs cannot run the list, so the list must say
+/// so in `min_app_version`; the app then refuses it as too new instead of as malformed.
+fn lint_app_version(m: &Manifest, err: &mut impl FnMut(&str, String)) {
+    let Some(have) = FwVersion::parse(&m.min_app_version) else {
+        err(
+            "manifest",
+            format!("min_app_version {:?} is not a version", m.min_app_version),
+        );
+        return;
+    };
+    let mut need = |subject: &str, what: &str, version: &str| {
+        if FwVersion::parse(version).is_some_and(|v| v > have) {
+            err(
+                subject,
+                format!(
+                    "{what} needs installer {version}; raise min_app_version from {}",
+                    m.min_app_version
+                ),
+            );
+        }
+    };
+    for (id, steps) in &m.recipes {
+        for (i, s) in steps.iter().enumerate() {
+            need(
+                id,
+                &format!("step {i} ({})", s.type_name()),
+                s.min_app_version(),
+            );
+        }
+    }
+    for p in &m.printers {
+        need(
+            &p.id,
+            "remove, restores_to or restore_backup",
+            p.min_app_version(),
+        );
+    }
+}
+
+/// A recipe the "Remove HelixScreen" button runs takes a backup before it changes anything.
+fn backed_up_first(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String)) {
+    let first = first_change(steps).unwrap_or(steps.len());
+    if !steps[..first]
+        .iter()
+        .any(|s| matches!(s, Step::Backup { .. }))
+    {
+        err(
+            id,
+            "a removal recipe takes a backup step before it changes the printer".into(),
+        );
+    }
 }
 
 fn lint_printer(
@@ -139,6 +210,38 @@ fn lint_printer(
                     err(&p.id, format!("restore names unknown recipe {name:?}"));
                 }
             }
+        }
+    }
+    for name in p.remove.iter().flat_map(|r| r.recipes()) {
+        if !m.recipes.contains_key(name) {
+            err(&p.id, format!("remove names unknown recipe {name:?}"));
+        }
+    }
+    let removals: Vec<&str> = p
+        .restore
+        .iter()
+        .chain(p.remove.iter())
+        .flat_map(|r| r.recipes())
+        .collect();
+    for name in p.restores_to.keys() {
+        if !removals.contains(&name.as_str()) {
+            err(
+                &p.id,
+                format!("restores_to names {name:?}, which is not its restore or remove recipe"),
+            );
+        }
+    }
+    if let Some(name) = &p.restore_backup {
+        let writes_back = m.recipes.get(name).is_some_and(|steps| {
+            steps
+                .iter()
+                .any(|s| matches!(s, Step::RestoreBackup { .. }))
+        });
+        if !writes_back {
+            err(
+                &p.id,
+                format!("restore_backup names {name:?}, which has no restore_backup step"),
+            );
         }
     }
     match &p.verified {
@@ -390,6 +493,7 @@ fn is_terminal(s: &Step, is_restore: bool) -> bool {
         | Step::MoonrakerUpdate { .. }
         | Step::Require { .. }
         | Step::SshRun { .. }
+        | Step::RestoreBackup { .. }
         | Step::MoonrakerGcode { .. } => is_restore,
         _ => false,
     }
@@ -400,14 +504,17 @@ fn is_terminal(s: &Step, is_restore: bool) -> bool {
 /// changed". Commands, G-code, Moonraker updates and installs change it. Writing a stick does
 /// not: it only touches the user's drive. Neither does keeping print files: setting them aside
 /// adds hard links and leaves every file where it was, and a restore only moves what an earlier
-/// set-aside hid back into view. The first user action after a stick is written is where the
-/// user puts the stick in and the printer flashes itself, so it counts as a change.
+/// set-aside hid back into view. A backup only reads the printer (a copy kept on it is a new
+/// hidden folder); writing one back does change it. The first user action after a stick is
+/// written is where the user puts the stick in and the printer flashes itself, so it counts as a
+/// change.
 fn first_change(steps: &[Step]) -> Option<usize> {
     let mut stick_written = false;
     steps.iter().position(|s| match s {
         Step::SshRun { .. }
         | Step::MoonrakerGcode { .. }
         | Step::MoonrakerUpdate { .. }
+        | Step::RestoreBackup { .. }
         | Step::HelixInstall {
             dry_run: false,
             check: false,
@@ -590,6 +697,19 @@ fn lint_recipe(
         release_checked_before(id, steps, c, err);
     }
     kept_gcodes_come_back(id, steps, commits.first().copied(), err);
+    if let Some(&c) = commits.first() {
+        for (i, s) in steps.iter().enumerate().skip(c) {
+            if matches!(s, Step::Backup { .. }) {
+                err(
+                    id,
+                    format!(
+                        "step {i}: backup comes at or after the point of no return (step {c}); \
+                         a backup protects only what has not changed yet"
+                    ),
+                );
+            }
+        }
+    }
     let artifact = |name: &str, err: &mut dyn FnMut(&str, String)| {
         if !m.artifacts.contains_key(name) {
             err(id, format!("references unknown artifact {name:?}"));

@@ -3,6 +3,7 @@
 //! Install steps, and the context and outcome every step shares with the runner.
 
 pub mod ask;
+pub mod backup;
 pub mod download;
 pub mod esp32;
 pub mod helix_install;
@@ -114,6 +115,8 @@ pub struct Session {
     /// requests an hour.
     pub(crate) github_assets:
         std::collections::HashMap<(String, String), crate::manifest::Artifact>,
+    /// A backup or restore under way, or waiting on the user.
+    pub(crate) backup: Option<backup::State>,
 }
 
 impl Session {
@@ -121,6 +124,9 @@ impl Session {
     pub(crate) fn begin_step(&mut self) {
         self.defaults_tried = false;
         self.prepared_install = None;
+        if let Some(backup::State::Copying(job)) = self.backup.take() {
+            job.discard();
+        }
     }
 
     /// What the printer-side jobs printed: the ended jobs' lines, then the current job's.
@@ -176,6 +182,8 @@ pub struct StepCtx<'a> {
     /// A detached job on the printer, saved with the run so a reopened app can follow it.
     pub job: &'a mut Option<RemoteJob>,
     pub cache_dir: Option<&'a Path>,
+    /// Where backups are kept on this computer; `None` when the app keeps none.
+    pub backups: Option<&'a backup::BackupHost>,
     /// Replaces the release channel of every `helix_install` step in the run.
     pub channel_override: Option<Channel>,
     /// The key every release list must be signed with; `None` reads them unsigned.
@@ -507,6 +515,38 @@ pub(crate) async fn run_builtin(
             help,
             ..
         } => wait_for::run(ctx, *target, *timeout_s, message, help, input).await,
+        Step::Backup {
+            parts,
+            targets,
+            printer_dir,
+            moonraker,
+            db_dir,
+            ..
+        } => {
+            let spec = backup::Spec {
+                parts,
+                targets,
+                printer_dir: printer_dir.as_deref(),
+                moonraker: moonraker.as_ref(),
+                db_dir: db_dir.as_deref(),
+            };
+            backup::run(ctx, &spec, input).await
+        }
+        Step::RestoreBackup {
+            printer_dir,
+            moonraker,
+            db_dir,
+            ..
+        } => {
+            let spec = backup::Spec {
+                parts: &[],
+                targets: &[],
+                printer_dir: printer_dir.as_deref(),
+                moonraker: Some(moonraker),
+                db_dir: db_dir.as_deref(),
+            };
+            backup::restore(ctx, &spec, input).await
+        }
         Step::MoonrakerGcode { script, .. } => moonraker::gcode(ctx, script).await,
         Step::MoonrakerUpdate { name, .. } => moonraker::update(ctx, name).await,
         Step::SshRun {

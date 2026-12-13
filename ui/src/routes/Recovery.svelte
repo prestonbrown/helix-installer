@@ -6,7 +6,7 @@
   import { ApiError } from "../lib/api";
   import Copyable from "../lib/Copyable.svelte";
   import { openGuide } from "../lib/open";
-  import { isUrl, keepOnLabel, retryAdvice, setAsideText, stepLabel, stoppedState } from "../lib/text";
+  import { isUrl, keepOnLabel, retryAdvice, runNoun, sentence, setAsideText, stepLabel, stoppedState } from "../lib/text";
   import type { RunEvent, RunInfo } from "../lib/types";
 
   let {
@@ -46,12 +46,12 @@
 
 <section class="card body">
   <header class="head">
-    <h1>Your {run.printer_name} is part-way through the install</h1>
+    <h1>Your {run.printer_name} is part-way through the {runNoun(run.task)}</h1>
     <span class="keep-on" role="status">{keepOnLabel(run.step_kind)}</span>
   </header>
 
   <p>
-    The install stopped at step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(
+    The {runNoun(run.task)} stopped at step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(
       run.step_kind,
       run.committed,
     )}. {stoppedState(run.step_kind)}

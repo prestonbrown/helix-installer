@@ -962,3 +962,141 @@ async fn a_network_the_installer_refuses_sends_nothing() {
     }
     assert!(f.net.asked().is_empty());
 }
+
+/// The signed list `manifest_json()` with a removal and a restore-from-backup recipe on the
+/// Pi, written into `dir`.
+fn write_manifest_with_tasks(dir: &Path) -> String {
+    let mut v = manifest_json();
+    v["min_app_version"] = json!("0.2.0");
+    let pi = &mut v["printers"][2];
+    pi["recipes"] = json!([
+        { "when": { "state": "modded:moonraker" }, "recipe": "shell" },
+        { "when": { "state": { "prefix": "helix" } }, "recipe": "shell" }
+    ]);
+    pi["remove"] = json!("remove");
+    pi["restores_to"] = json!({ "remove": "the screen it had before" });
+    pi["restore_backup"] = json!("put_back");
+    let service = json!({ "stop": "true", "start": "true" });
+    v["recipes"]["remove"] = json!([
+        { "type": "backup", "parts": ["config"], "targets": ["computer"] },
+        { "type": "helix_install", "platform": "pi", "uninstall": true, "commits": true }
+    ]);
+    v["recipes"]["put_back"] = json!([
+        { "type": "restore_backup", "moonraker": service, "commits": true }
+    ]);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(dir.join("manifest.json"), &bytes).unwrap();
+    std::fs::write(dir.join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    dir.join("manifest.json").to_string_lossy().into_owned()
+}
+
+fn tasks_core(f: &Fakes, data: &Path, src: &Path, pi_facts: Value) -> AppCore {
+    AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(pi_facts),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(f, data, Some(write_manifest_with_tasks(src)))
+    })
+}
+
+#[tokio::test]
+async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_back() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core(
+        &f,
+        data.path(),
+        src.path(),
+        json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                "helix_installed": true, "helix_version": "1.1.0" }),
+    );
+    let views = c.discover().await.unwrap();
+    let v = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(v["remove"]["restores_to"], "the screen it had before");
+    assert_eq!(v["restore_backup"], true);
+
+    let run = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("remove")).unwrap(),
+        )
+        .await
+        .unwrap();
+    let view = c.advance(&run, None).await.unwrap();
+    assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
+    assert_eq!(serde_json::to_value(view.run.task).unwrap(), "remove");
+}
+
+#[tokio::test]
+async fn without_helixscreen_nothing_is_offered_for_removal() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core(
+        &f,
+        data.path(),
+        src.path(),
+        json!({ "has_moonraker": true, "klipper_hostname": "pi-box" }),
+    );
+    let views = c.discover().await.unwrap();
+    let v = serde_json::to_value(&views[0]).unwrap();
+    assert!(v["remove"].is_null(), "{v}");
+    assert_eq!(v["restore_backup"], true);
+}
+
+#[tokio::test]
+async fn restore_from_a_backup_starts_the_printers_own_recipe_and_finds_none_yet() {
+    let f = Fakes::new();
+    f.ssh.accept(ADDR, "root", PASSWORD);
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core(
+        &f,
+        data.path(),
+        src.path(),
+        json!({ "has_moonraker": true, "klipper_hostname": "pi-box" }),
+    );
+    let views = c.discover().await.unwrap();
+    let run = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("restore_backup")).unwrap(),
+        )
+        .await
+        .unwrap();
+    let view = c.advance(&run, None).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(view.run.task).unwrap(),
+        "restore_backup"
+    );
+    let ev = view.event;
+    let Event::NeedInput(Prompt::Login { .. }) = ev else {
+        panic!("{ev:?}")
+    };
+    let login = Input::Login(Login::new("root", PASSWORD));
+    let ev = settle(&c, &run, Some(login)).await;
+    assert!(
+        matches!(&ev, Event::Refused { reason, .. } if reason.contains("no backup")),
+        "{ev:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_the_printer_list_does_not_give_is_refused() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+    let views = c.discover().await.unwrap();
+    let err = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("restore_backup")).unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+}

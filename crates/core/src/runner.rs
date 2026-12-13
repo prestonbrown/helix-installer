@@ -67,6 +67,11 @@ pub enum Prompt {
     Ambiguous {
         candidates: Vec<String>,
     },
+    /// Where to back up the printer before a step that may lose its data. `computer` is the
+    /// folder on this computer; `printer` is offered only when the recipe allows a copy on the
+    /// printer and it has room (else `printer_note` says why not, when it was allowed).
+    /// `short` says why the last answer was refused, with the numbers.
+    Backup(Box<steps::backup::BackupPrompt>),
 }
 
 /// What the user answered. Deserialize-only: a `Login` carries a password, so an input is never
@@ -80,6 +85,8 @@ pub enum Input {
     /// Answers `Prompt::SudoPassword`.
     SudoPassword(Secret),
     Drive(String),
+    /// Answers `Prompt::Backup`.
+    Backup(steps::backup::BackupAnswer),
     Cancel,
 }
 
@@ -118,6 +125,7 @@ pub struct Runner {
     handlers: HashMap<String, Arc<dyn StepHandler>>,
     session: Session,
     cache_dir: Option<PathBuf>,
+    backups: Option<steps::backup::BackupHost>,
     channel_override: Option<Channel>,
     /// The minisign key every HelixScreen release list must verify against; `None` reads them
     /// unsigned.
@@ -147,6 +155,7 @@ impl Runner {
             handlers: HashMap::new(),
             session: Session::default(),
             cache_dir: None,
+            backups: None,
             channel_override: None,
             release_pubkey: crate::keys::release_key().map(str::to_string),
             autosave: None,
@@ -207,6 +216,12 @@ impl Runner {
     /// Where `download` keeps verified artifacts.
     pub fn with_cache_dir(mut self, dir: PathBuf) -> Runner {
         self.cache_dir = Some(dir);
+        self
+    }
+
+    /// Where `backup` keeps backups on this computer, and how it reads the free space there.
+    pub fn with_backups(mut self, host: steps::backup::BackupHost) -> Runner {
+        self.backups = Some(host);
         self
     }
 
@@ -420,7 +435,12 @@ impl Runner {
             // A step that commits itself and stopped before it did changed nothing, so running
             // it again needs no "may already have run" question.
             if !self.state.committed
-                && matches!(step, Step::SerialFlash { .. } | Step::HelixInstall { .. })
+                && matches!(
+                    step,
+                    Step::SerialFlash { .. }
+                        | Step::HelixInstall { .. }
+                        | Step::RestoreBackup { .. }
+                )
                 && matches!(
                     outcome,
                     StepOutcome::Failed { .. } | StepOutcome::Refused { .. }
@@ -632,6 +652,7 @@ impl Runner {
             fresh: &mut self.state.fresh,
             job: &mut self.state.job,
             cache_dir: self.cache_dir.as_deref(),
+            backups: self.backups.as_ref(),
             channel_override: self.channel_override,
             release_pubkey: self.release_pubkey.as_deref(),
             calls: self.calls,
@@ -802,7 +823,7 @@ fn rerun_prompt() -> Prompt {
 /// (`StepCtx::commit_before_acting`); every other step as it starts.
 fn commits_on(step: &Step, input: Option<&Input>) -> bool {
     match step {
-        Step::SerialFlash { .. } | Step::HelixInstall { .. } => false,
+        Step::SerialFlash { .. } | Step::HelixInstall { .. } | Step::RestoreBackup { .. } => false,
         Step::Info { .. } | Step::UserAction { .. } => matches!(input, Some(Input::Next)),
         Step::Ask { choices, .. } => {
             matches!(input, Some(Input::Choice(c)) if choices.iter().any(|x| x.value == *c))

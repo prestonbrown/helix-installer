@@ -1,0 +1,1255 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `backup` and `restore_backup`: the steps around `crate::backup`, with the printer reached
+//! over SSH (files, free space, mounts) and Moonraker (its file roots and database folder).
+
+use super::sudo::{self, SudoPlan};
+use super::{StepCtx, StepOutcome};
+use crate::backup::{
+    self, host_backups, host_free, host_need, human_bytes, plan_restore, printer_backups,
+    printer_need, short_text, utc_stamp, BackupJob, FileEntry, Found, FreeSpace, HostDisk, Origin,
+    Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, Scope, Service, Survey, Target,
+    Tick,
+};
+use crate::manifest::Choice;
+use crate::run_state::FinishNote;
+use crate::runner::{unix_secs, Input, Prompt};
+use crate::transport::ssh_russh::sh_quote;
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Where this app keeps backups on the computer, and how it reads free space there.
+#[derive(Clone)]
+pub struct BackupHost {
+    pub dir: PathBuf,
+    pub disk: Arc<dyn HostDisk>,
+}
+
+/// Set when the user went on without a backup.
+pub const SKIPPED_FACT: &str = "backup_skipped";
+/// Where this run's backup is, as `Place::describe` puts it.
+pub const BACKUP_FACT: &str = "backup_location";
+
+const SHORT: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_secs(600);
+/// How long Moonraker may take to answer after it is started.
+const MOONRAKER_START_TRIES: u32 = 45;
+const MOONRAKER_START_POLL: Duration = Duration::from_secs(2);
+
+/// The answer to `Prompt::Backup`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BackupAnswer {
+    pub target: Target,
+    /// Another folder on this computer than the app's own.
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub scope: Scope,
+    /// Go on without a backup. The step takes it only with this set, and logs it.
+    #[serde(default)]
+    pub skip: bool,
+}
+
+/// Room for a backup in one place.
+#[derive(Debug, Clone, Serialize)]
+pub struct Room {
+    pub location: String,
+    /// `None` when the free space could not be read.
+    pub free_bytes: Option<u64>,
+    /// What a backup of every part needs there.
+    pub need_all: u64,
+    /// What the database and config alone need there.
+    pub need_small: u64,
+    /// A backup of every part fits.
+    pub fits_all: bool,
+    /// The database and config alone fit.
+    pub fits_small: bool,
+}
+
+impl Room {
+    fn new(location: String, free_bytes: Option<u64>, need_all: u64, need_small: u64) -> Room {
+        let fits = |need: u64| free_bytes.is_some_and(|f| f >= need);
+        Room {
+            fits_all: fits(need_all),
+            fits_small: fits(need_small),
+            location,
+            free_bytes,
+            need_all,
+            need_small,
+        }
+    }
+
+    fn fits(&self, scope: Scope) -> bool {
+        match scope {
+            Scope::All => self.fits_all,
+            Scope::DatabaseAndConfig => self.fits_small,
+        }
+    }
+}
+
+/// What `Prompt::Backup` shows.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupPrompt {
+    pub parts: Vec<PartSize>,
+    pub computer: Room,
+    pub printer: Option<Room>,
+    pub printer_note: Option<String>,
+    pub short: Option<String>,
+}
+
+/// The state a backup or restore step keeps between runner calls, in memory only.
+pub(crate) enum State {
+    Asked(Survey),
+    Copying(BackupJob),
+    Choosing(Vec<Found>),
+    Planned { found: Found, plan: RestorePlan },
+    Restoring(Box<RestoreJob>),
+}
+
+/// The step's fields.
+pub struct Spec<'s> {
+    pub parts: &'s [Part],
+    pub targets: &'s [Target],
+    pub printer_dir: Option<&'s str>,
+    pub moonraker: Option<&'s Service>,
+    pub db_dir: Option<&'s str>,
+}
+
+/// `PrinterFs` over the run's SSH session and Moonraker.
+pub(crate) struct SshFs<'c, 'a> {
+    ctx: &'c mut StepCtx<'a>,
+    service: Option<Service>,
+    db_dir: Option<String>,
+    sudo_password: Option<String>,
+    roots: Option<BTreeMap<String, String>>,
+}
+
+impl<'c, 'a> SshFs<'c, 'a> {
+    fn new(ctx: &'c mut StepCtx<'a>, spec: &Spec<'_>, sudo_password: Option<String>) -> Self {
+        SshFs {
+            ctx,
+            service: spec.moonraker.cloned(),
+            db_dir: spec.db_dir.map(str::to_string),
+            sudo_password,
+            roots: None,
+        }
+    }
+
+    async fn sh(&mut self, script: &str, timeout: Duration) -> Result<String, String> {
+        let ran = match self.ctx.ssh().await {
+            Ok(s) => s.exec(script, None, timeout).await,
+            Err(e) => Err(e),
+        };
+        match ran {
+            Ok(out) if out.exit == 0 => Ok(out.stdout),
+            Ok(out) => Err(format!("exit {}: {}", out.exit, out.stderr.trim())),
+            Err(e) => {
+                self.ctx.drop_ssh();
+                Err(e.to_string())
+            }
+        }
+    }
+
+    async fn roots(&mut self) -> Result<&BTreeMap<String, String>, String> {
+        if self.roots.is_none() {
+            let v = self
+                .ctx
+                .env
+                .moonraker
+                .get_json(self.ctx.host, "/server/files/roots")
+                .await
+                .map_err(|e| format!("Moonraker did not list its folders: {e}"))?;
+            self.roots = Some(parse_roots(&v));
+        }
+        Ok(self.roots.get_or_insert_with(BTreeMap::new))
+    }
+
+    async fn root(&mut self, name: &str) -> Result<String, String> {
+        self.roots()
+            .await?
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("Moonraker names no {name} folder"))
+    }
+
+    async fn home(&mut self) -> Result<String, String> {
+        Ok(self.sh("cd && pwd", SHORT).await?.trim().to_string())
+    }
+}
+
+/// Moonraker's `/server/files/roots` answer as name to path.
+pub fn parse_roots(v: &Value) -> BTreeMap<String, String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            Some((
+                r.get("name")?.as_str()?.to_string(),
+                r.get("path")?.as_str()?.trim_end_matches('/').to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// The database folder Moonraker's `/server/config` names (`database.database_path`), as
+/// older releases and some vendors set it; `~` is the login's home.
+pub fn configured_db_dir(config: &Value, home: Option<&str>) -> Option<String> {
+    let p = config
+        .pointer("/config/database/database_path")?
+        .as_str()?
+        .trim_end_matches('/');
+    match (p.strip_prefix('~'), home) {
+        (Some(rest), Some(h)) => Some(format!("{}{rest}", h.trim_end_matches('/'))),
+        (Some(_), None) => None,
+        (None, _) if p.starts_with('/') => Some(p.to_string()),
+        _ => None,
+    }
+}
+
+/// Lists files below `dir` as `size mtime ./path` lines: the top level only for `top_only`,
+/// never under the relative folder `skip`. A missing `dir` lists nothing.
+pub fn list_script(dir: &str, top_only: bool, skip: Option<&str>) -> String {
+    let depth = if top_only { " -maxdepth 1" } else { "" };
+    let skip = skip
+        .map(|s| format!(" ! -path {}", sh_quote(&format!("./{s}/*"))))
+        .unwrap_or_default();
+    format!(
+        "cd {} 2>/dev/null || exit 0; find .{depth} -type f{skip} -exec stat -c '%s %Y %n' {{}} +",
+        sh_quote(dir)
+    )
+}
+
+pub fn parse_list(out: &str) -> Vec<FileEntry> {
+    out.lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(3, ' ');
+            let size = it.next()?.parse().ok()?;
+            let modified = it.next()?.parse().ok()?;
+            let path = it.next()?.strip_prefix("./")?.to_string();
+            backup::safe_relative(&path).then_some(FileEntry {
+                path,
+                size,
+                modified,
+            })
+        })
+        .collect()
+}
+
+/// Prints `df -kP`'s line for the filesystem `path` is on, or would be on once created.
+pub fn free_script(path: &str) -> String {
+    format!(
+        "p={}; while [ ! -e \"$p\" ] && [ \"$p\" != / ]; do p=$(dirname \"$p\"); done; \
+         df -kP \"$p\" | tail -n 1",
+        sh_quote(path)
+    )
+}
+
+pub fn parse_df(out: &str) -> Option<FreeSpace> {
+    let line = out.lines().last()?;
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let avail: u64 = fields.get(3)?.parse().ok()?;
+    let mount = fields.get(5..)?.join(" ");
+    (!mount.is_empty()).then_some(FreeSpace {
+        mount,
+        free: avail * 1024,
+    })
+}
+
+/// The mount points in `/proc/mounts`, with its octal escapes (`\040` for a space) decoded.
+pub fn parse_mounts(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .map(unescape_octal)
+        .collect()
+}
+
+fn unescape_octal(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let code = b
+            .get(i + 1..i + 4)
+            .filter(|_| b[i] == b'\\')
+            .and_then(|d| std::str::from_utf8(d).ok())
+            .and_then(|d| u8::from_str_radix(d, 8).ok());
+        match code {
+            Some(v) => {
+                out.push(v);
+                i += 4;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Prints `path` with the symlinks in its existing leading part resolved.
+pub fn resolve_script(path: &str) -> String {
+    format!(
+        "p={}; s=; while [ ! -e \"$p\" ] && [ \"$p\" != / ]; do s=\"/${{p##*/}}$s\"; p=\"${{p%/*}}\"; \
+         [ -z \"$p\" ] && p=/; done; r=$(readlink -f \"$p\") || exit 1; printf '%s%s\\n' \"${{r%/}}\" \"$s\"",
+        sh_quote(path)
+    )
+}
+
+pub fn stat_script(path: &str) -> String {
+    format!(
+        "[ -f {p} ] || {{ echo none; exit 0; }}; stat -c '%s %Y' {p}",
+        p = sh_quote(path)
+    )
+}
+
+pub fn sha_script(path: &str) -> String {
+    format!(
+        "command -v sha256sum >/dev/null 2>&1 || {{ echo none; exit 0; }}; sha256sum < {}",
+        sh_quote(path)
+    )
+}
+
+pub fn parse_sha(out: &str) -> Option<String> {
+    let first = out.split_whitespace().next()?;
+    (first.len() == 64 && first.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| first.to_ascii_lowercase())
+}
+
+/// Renames, refusing to replace anything already at `to`.
+pub fn rename_script(from: &str, to: &str) -> String {
+    format!(
+        "[ -e {t} ] && {{ echo \"{t} exists\" >&2; exit 1; }}; mv {f} {t}",
+        f = sh_quote(from),
+        t = sh_quote(to)
+    )
+}
+
+pub fn copy_script(from: &str, to: &str) -> String {
+    format!(
+        "mkdir -p \"$(dirname {t})\" && cp -p {f} {t}",
+        f = sh_quote(from),
+        t = sh_quote(to)
+    )
+}
+
+pub fn list_dirs_script(dir: &str) -> String {
+    format!(
+        "cd {} 2>/dev/null || exit 0; for d in */; do [ -d \"$d\" ] && echo \"${{d%/}}\"; done; true",
+        sh_quote(dir)
+    )
+}
+
+fn parent(path: &str) -> String {
+    match path.rfind('/') {
+        Some(0) | None => "/".into(),
+        Some(i) => path[..i].to_string(),
+    }
+}
+
+#[async_trait]
+impl PrinterFs for SshFs<'_, '_> {
+    async fn part_dir(&mut self, part: Part) -> Result<String, String> {
+        match part {
+            Part::Config => self.root("config").await,
+            Part::Gcodes => self.root("gcodes").await,
+            Part::Database => {
+                if let Some(d) = &self.db_dir {
+                    return Ok(d.clone());
+                }
+                let config = self
+                    .ctx
+                    .env
+                    .moonraker
+                    .get_json(self.ctx.host, "/server/config")
+                    .await
+                    .ok();
+                if let Some(config) = config {
+                    let home = self.home().await.ok();
+                    if let Some(d) = configured_db_dir(&config, home.as_deref()) {
+                        return Ok(d);
+                    }
+                }
+                // Moonraker 0.8 and later keep it beside the config root: `<data>/database`.
+                let cfg = self.root("config").await?;
+                Ok(format!("{}/database", parent(&cfg)))
+            }
+        }
+    }
+
+    async fn list(
+        &mut self,
+        part: Part,
+        dir: &str,
+        skip: Option<&str>,
+    ) -> Result<Vec<FileEntry>, String> {
+        let out = self
+            .sh(&list_script(dir, part == Part::Database, skip), LONG)
+            .await
+            .map_err(|e| format!("could not list {dir}: {e}"))?;
+        Ok(parse_list(&out))
+    }
+
+    async fn moonraker_version(&mut self) -> Option<String> {
+        let v = self
+            .ctx
+            .env
+            .moonraker
+            .get_json(self.ctx.host, "/server/info")
+            .await
+            .ok()?;
+        v.get("moonraker_version")?.as_str().map(str::to_string)
+    }
+
+    async fn free(&mut self, path: &str) -> Result<FreeSpace, String> {
+        let out = self.sh(&free_script(path), SHORT).await?;
+        parse_df(&out).ok_or_else(|| format!("could not read the free space at {path}"))
+    }
+
+    async fn mounts(&mut self) -> Result<Vec<String>, String> {
+        let out = self.sh("cat /proc/mounts", SHORT).await?;
+        Ok(parse_mounts(&out))
+    }
+
+    async fn resolve(&mut self, path: &str) -> Result<String, String> {
+        Ok(self
+            .sh(&resolve_script(path), SHORT)
+            .await?
+            .trim_end()
+            .into())
+    }
+
+    async fn stat(&mut self, path: &str) -> Result<Option<FileEntry>, String> {
+        let out = self.sh(&stat_script(path), SHORT).await?;
+        if out.trim() == "none" {
+            return Ok(None);
+        }
+        let mut it = out.split_whitespace();
+        let size = it.next().and_then(|s| s.parse().ok());
+        let modified = it.next().and_then(|s| s.parse().ok());
+        match (size, modified) {
+            (Some(size), Some(modified)) => Ok(Some(FileEntry {
+                path: path.into(),
+                size,
+                modified,
+            })),
+            _ => Err(format!("could not read {path}: {}", out.trim())),
+        }
+    }
+
+    async fn sha256(&mut self, path: &str) -> Result<Option<String>, String> {
+        let out = self.sh(&sha_script(path), LONG).await?;
+        if out.trim() == "none" {
+            return Ok(None);
+        }
+        parse_sha(&out)
+            .map(Some)
+            .ok_or_else(|| format!("could not read the sha256 of {path}"))
+    }
+
+    async fn read_to(&mut self, path: &str, local: &Path) -> Result<u64, String> {
+        let got = match self.ctx.ssh().await {
+            Ok(s) => s.download(path, local).await,
+            Err(e) => Err(e),
+        };
+        got.map_err(|e| {
+            self.ctx.drop_ssh();
+            e.to_string()
+        })
+    }
+
+    async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
+        self.sh(&format!("mkdir -p {}", sh_quote(&parent(path))), SHORT)
+            .await?;
+        let sent = match self.ctx.ssh().await {
+            Ok(s) => s.upload(local, path).await,
+            Err(e) => Err(e),
+        };
+        sent.map_err(|e| {
+            self.ctx.drop_ssh();
+            format!("could not write {path}: {e}")
+        })
+    }
+
+    async fn copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.sh(&copy_script(from, to), LONG).await.map(drop)
+    }
+
+    async fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.sh(&rename_script(from, to), SHORT)
+            .await
+            .map(drop)
+            .map_err(|e| format!("could not rename {from}: {e}"))
+    }
+
+    async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String> {
+        let out = self.sh(&list_dirs_script(dir), SHORT).await?;
+        Ok(out.lines().map(str::to_string).collect())
+    }
+
+    async fn moonraker(&mut self, run: bool) -> Result<(), String> {
+        let Some(service) = self.service.clone() else {
+            return Err("the recipe does not say how to stop and start Moonraker".into());
+        };
+        let cmd = if run { &service.start } else { &service.stop };
+        let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
+            (Ok(s), None) => s.exec(cmd, None, SHORT).await,
+            (Ok(s), Some(pw)) => {
+                let line = format!("sudo -S -p '' sh -c {}", sh_quote(cmd));
+                s.exec(&line, Some(format!("{pw}\n").as_bytes()), SHORT)
+                    .await
+            }
+            (Err(e), _) => Err(e),
+        };
+        match ran {
+            Ok(out) if out.exit == 0 => {}
+            Ok(out) => return Err(format!("exit {}: {}", out.exit, out.stderr.trim())),
+            Err(e) => {
+                self.ctx.drop_ssh();
+                return Err(e.to_string());
+            }
+        }
+        if !run {
+            return Ok(());
+        }
+        for _ in 0..MOONRAKER_START_TRIES {
+            if self
+                .ctx
+                .env
+                .moonraker
+                .get_json(self.ctx.host, "/server/info")
+                .await
+                .is_ok()
+            {
+                return Ok(());
+            }
+            self.ctx.env.clock.sleep(MOONRAKER_START_POLL).await;
+        }
+        Err("Moonraker did not answer after it was started".into())
+    }
+}
+
+fn origin(ctx: &StepCtx<'_>) -> Origin {
+    Origin {
+        printer_id: ctx.printer_id.to_string(),
+        printer_name: ctx.printer_name().to_string(),
+        address: ctx.host.addr.clone(),
+        host_name: ctx
+            .facts
+            .get("klipper_hostname")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
+}
+
+/// The sudo password service commands need, or the prompt for one.
+async fn sudo_for(ctx: &mut StepCtx<'_>) -> Result<Option<String>, StepOutcome> {
+    match sudo::plan(ctx).await? {
+        SudoPlan::AsLoginUser => Ok(None),
+        SudoPlan::WithPassword(pw) => Ok(Some(pw)),
+    }
+}
+
+fn parts_text(parts: &[Part]) -> String {
+    let labels: Vec<&str> = parts.iter().map(|p| p.label()).collect();
+    match labels.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn left_out_text(left: &[PartSize]) -> String {
+    left.iter()
+        .map(|p| {
+            format!(
+                "{} ({} files, {})",
+                p.part.label(),
+                p.files,
+                human_bytes(p.bytes)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Runs a `backup` step: survey, ask where (with the space found there), copy, check.
+pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -> StepOutcome {
+    if let Some(ask) = ctx.need_login(input.clone()).await {
+        return ask;
+    }
+    let sudo_password = if spec.parts.contains(&Part::Database) {
+        match sudo_for(ctx).await {
+            Ok(pw) => pw,
+            Err(stop) => return stop,
+        }
+    } else {
+        None
+    };
+    let Some(host) = ctx.backups.cloned() else {
+        return StepOutcome::failed("this app has no folder to keep backups in");
+    };
+    match ctx.session.backup.take() {
+        Some(State::Copying(job)) => return copy(ctx, spec, job, sudo_password).await,
+        Some(State::Asked(survey)) => {
+            if let Some(Input::Backup(answer)) = input {
+                return answered(ctx, spec, &host, survey, answer, sudo_password).await;
+            }
+            return ask(ctx, spec, &host, survey, None, None, sudo_password).await;
+        }
+        _ => {}
+    }
+    let mut fs = SshFs::new(ctx, spec, sudo_password.clone());
+    let survey = match backup::survey(&mut fs, spec.parts, spec.printer_dir).await {
+        Ok(s) => s,
+        Err(e) => {
+            return StepOutcome::Failed {
+                reason: format!("could not list what to back up: {e}"),
+                help: None,
+            }
+        }
+    };
+    ask(ctx, spec, &host, survey, None, None, sudo_password).await
+}
+
+/// The rooms on offer: this computer's folder always, the printer's only when the recipe
+/// allows it and it has room for at least the database and config.
+async fn rooms(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    host: &BackupHost,
+    survey: &Survey,
+    folder: Option<&str>,
+    sudo_password: Option<String>,
+) -> (Room, Option<Room>, Option<String>) {
+    let all = survey.bytes(Scope::All);
+    let small = survey.bytes(Scope::DatabaseAndConfig);
+    let dir = folder.map_or_else(|| host.dir.clone(), PathBuf::from);
+    let computer = Room::new(
+        dir.display().to_string(),
+        host_free(host.disk.as_ref(), &dir).ok(),
+        host_need(all),
+        host_need(small),
+    );
+    let Some(pdir) = spec
+        .printer_dir
+        .filter(|_| spec.targets.contains(&Target::Printer))
+    else {
+        return (computer, None, None);
+    };
+    let mut fs = SshFs::new(ctx, spec, sudo_password);
+    let place = match fs.part_dir(Part::Gcodes).await {
+        Ok(g) => format!("{g}/{pdir}"),
+        Err(e) => {
+            return (
+                computer,
+                None,
+                Some(format!("The printer's free space is unknown: {e}")),
+            )
+        }
+    };
+    let free = match fs.free(&place).await {
+        Ok(f) => f.free,
+        Err(e) => {
+            return (
+                computer,
+                None,
+                Some(format!("The printer's free space is unknown: {e}")),
+            )
+        }
+    };
+    let room = Room::new(place, Some(free), printer_need(all), printer_need(small));
+    if !room.fits(Scope::DatabaseAndConfig) {
+        let note = short_text("backup", room.need_small, "the printer", free);
+        return (computer, None, Some(note));
+    }
+    (computer, Some(room), None)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ask(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    host: &BackupHost,
+    survey: Survey,
+    folder: Option<&str>,
+    short: Option<String>,
+    sudo_password: Option<String>,
+) -> StepOutcome {
+    let (computer, printer, printer_note) =
+        rooms(ctx, spec, host, &survey, folder, sudo_password).await;
+    let prompt = Prompt::Backup(Box::new(BackupPrompt {
+        parts: survey.sizes(),
+        computer,
+        printer,
+        printer_note,
+        short,
+    }));
+    ctx.session.backup = Some(State::Asked(survey));
+    StepOutcome::NeedInput(prompt)
+}
+
+async fn answered(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    host: &BackupHost,
+    survey: Survey,
+    answer: BackupAnswer,
+    sudo_password: Option<String>,
+) -> StepOutcome {
+    let folder = answer.folder.as_deref().filter(|f| !f.trim().is_empty());
+    if answer.skip {
+        let all = survey.bytes(Scope::All);
+        ctx.log(format!(
+            "the user went on without a backup ({} on the printer to back up)",
+            human_bytes(all)
+        ));
+        ctx.facts.insert(SKIPPED_FACT.into(), json!(true));
+        ctx.facts.remove(BACKUP_FACT);
+        let step = ctx.step;
+        ctx.finish_notes.retain(|n| n.step != step);
+        ctx.finish_notes.push(FinishNote {
+            step,
+            text: "No backup was made: you chose to continue without one".into(),
+            warn: true,
+        });
+        return StepOutcome::Done;
+    }
+    let (computer, printer, _) =
+        rooms(ctx, spec, host, &survey, folder, sudo_password.clone()).await;
+    let (room, place) = match answer.target {
+        Target::Computer => {
+            let dir = folder.map_or_else(|| host.dir.clone(), PathBuf::from);
+            (computer, Place::Host(dir))
+        }
+        Target::Printer => match printer {
+            Some(r) => {
+                let place = Place::Printer(r.location.clone());
+                (r, place)
+            }
+            None => {
+                let short = Some("The printer has no room for a backup now".to_string());
+                return ask(ctx, spec, host, survey, folder, short, sudo_password).await;
+            }
+        },
+    };
+    if !room.fits(answer.scope) {
+        let need = match answer.scope {
+            Scope::All => room.need_all,
+            Scope::DatabaseAndConfig => room.need_small,
+        };
+        let place_name = match answer.target {
+            Target::Computer => "the folder",
+            Target::Printer => "the printer",
+        };
+        let short = match room.free_bytes {
+            Some(free) => short_text("backup", need, place_name, free),
+            None => format!("The free space in {} could not be read", room.location),
+        };
+        ctx.log(format!("backup refused: {short}"));
+        return ask(ctx, spec, host, survey, folder, Some(short), sudo_password).await;
+    }
+    let left = survey.left_out(answer.scope);
+    if !left.is_empty() {
+        ctx.log(format!(
+            "backing up the database and config only; left out: {}",
+            left_out_text(&left)
+        ));
+    }
+    let now = unix_secs(ctx.env);
+    let job = BackupJob::new(&survey, answer.scope, place, &origin(ctx), now);
+    ctx.log(format!(
+        "backing up {} ({}) to {}",
+        parts_text(
+            &survey
+                .parts
+                .iter()
+                .map(|p| p.part)
+                .filter(|p| answer.scope.keeps(*p))
+                .collect::<Vec<_>>()
+        ),
+        human_bytes(job.bytes_total),
+        job.dest.describe()
+    ));
+    ctx.session.backup = Some(State::Copying(job));
+    StepOutcome::Progress {
+        title: "Backing up the printer".into(),
+        detail: None,
+        fraction: Some(0.0),
+    }
+}
+
+async fn copy(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    mut job: BackupJob,
+    sudo_password: Option<String>,
+) -> StepOutcome {
+    let mut fs = SshFs::new(ctx, spec, sudo_password);
+    let ticked = job.tick(&mut fs).await;
+    match ticked {
+        Ok(Tick::Working { fraction, detail }) => {
+            ctx.session.backup = Some(State::Copying(job));
+            StepOutcome::Progress {
+                title: "Backing up the printer".into(),
+                detail: Some(detail),
+                fraction: Some(fraction),
+            }
+        }
+        Ok(Tick::Done(record)) => {
+            let record = *record;
+            let at = job.dest.describe();
+            ctx.log(format!(
+                "backup complete: {} files, {}, in {at}",
+                record.files.len(),
+                human_bytes(record.bytes())
+            ));
+            ctx.facts.insert(BACKUP_FACT.into(), json!(at));
+            ctx.facts.remove(SKIPPED_FACT);
+            let step = ctx.step;
+            ctx.finish_notes.retain(|n| n.step != step);
+            let mut text = format!("A backup of the {} is in {at}", parts_text(&record.parts));
+            if !record.left_out.is_empty() {
+                text.push_str(&format!(". Left out: {}", left_out_text(&record.left_out)));
+            }
+            ctx.finish_notes.push(FinishNote {
+                step,
+                text,
+                warn: !record.left_out.is_empty(),
+            });
+            StepOutcome::Done
+        }
+        Err(e) => {
+            job.discard();
+            ctx.log(format!("backup failed: {e}"));
+            StepOutcome::Failed {
+                reason: format!("the backup did not finish: {e}"),
+                help: Some("Nothing was changed on the printer. Try the backup again.".into()),
+            }
+        }
+    }
+}
+
+fn found_label(f: &Found, this_run: Option<&str>) -> String {
+    let r = &f.record;
+    let place = match &f.place {
+        Place::Host(_) => "on this computer",
+        Place::Printer(_) => "on the printer",
+    };
+    let made = if this_run == Some(f.place.describe().as_str()) {
+        ", made by this run"
+    } else {
+        ""
+    };
+    format!(
+        "{} UTC, {} {place}: {}{made}",
+        pretty_stamp(r.created_unix),
+        human_bytes(r.bytes()),
+        parts_text(&r.parts)
+    )
+}
+
+/// `2026-12-12 18:40` for a Unix time.
+fn pretty_stamp(unix: u64) -> String {
+    let s = utc_stamp(unix);
+    format!(
+        "{}-{}-{} {}:{}",
+        &s[0..4],
+        &s[4..6],
+        &s[6..8],
+        &s[9..11],
+        &s[11..13]
+    )
+}
+
+const KEEP_NEWER: &str = "keep_newer";
+const REPLACE_NEWER: &str = "replace_newer";
+
+/// Runs a `restore_backup` step: pick a backup, check it against the printer, write it.
+pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -> StepOutcome {
+    if let Some(ask) = ctx.need_login(input.clone()).await {
+        return ask;
+    }
+    let sudo_password = match sudo_for(ctx).await {
+        Ok(pw) => pw,
+        Err(stop) => return stop,
+    };
+    let Some(host) = ctx.backups.cloned() else {
+        return StepOutcome::failed("this app has no folder to keep backups in");
+    };
+    match (ctx.session.backup.take(), input) {
+        (Some(State::Restoring(job)), _) => {
+            return write_back(ctx, spec, *job, sudo_password).await
+        }
+        (Some(State::Planned { found, plan }), Some(Input::Choice(c)))
+            if c == KEEP_NEWER || c == REPLACE_NEWER =>
+        {
+            return start_restore(ctx, &found, plan, c == KEEP_NEWER);
+        }
+        (Some(State::Planned { found, plan }), _) => {
+            let prompt = conflict_prompt(&plan);
+            ctx.session.backup = Some(State::Planned { found, plan });
+            return StepOutcome::NeedInput(prompt);
+        }
+        (Some(State::Choosing(list)), Some(Input::Choice(c))) => {
+            let Some(found) = c
+                .strip_prefix("backup-")
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| list.get(i).cloned())
+            else {
+                ctx.session.backup = Some(State::Choosing(list.clone()));
+                return StepOutcome::NeedInput(choose_prompt(&list, ctx));
+            };
+            return plan(ctx, spec, found, sudo_password).await;
+        }
+        (Some(State::Choosing(list)), _) => {
+            let prompt = choose_prompt(&list, ctx);
+            ctx.session.backup = Some(State::Choosing(list));
+            return StepOutcome::NeedInput(prompt);
+        }
+        _ => {}
+    }
+    let mut list = host_backups(&host.dir, ctx.printer_id);
+    if let Some(pdir) = spec.printer_dir {
+        let mut fs = SshFs::new(ctx, spec, sudo_password);
+        if let Ok(g) = fs.part_dir(Part::Gcodes).await {
+            let at = format!("{g}/{pdir}");
+            let printer_id = fs.ctx.printer_id.to_string();
+            list.extend(printer_backups(&mut fs, &at, &printer_id).await);
+        }
+    }
+    if list.is_empty() {
+        return StepOutcome::Refused {
+            doc: ctx.printer_doc(),
+            reason: format!(
+                "no backup of this {} was found in {} or on the printer",
+                ctx.printer_name(),
+                host.dir.display()
+            ),
+        };
+    }
+    let this_run = ctx
+        .facts
+        .get(super::backup::BACKUP_FACT)
+        .and_then(Value::as_str);
+    if let Some(i) = list
+        .iter()
+        .position(|f| Some(f.place.describe().as_str()) == this_run)
+    {
+        let mine = list.remove(i);
+        list.insert(0, mine);
+    }
+    let prompt = choose_prompt(&list, ctx);
+    ctx.session.backup = Some(State::Choosing(list));
+    StepOutcome::NeedInput(prompt)
+}
+
+fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
+    let this_run = ctx.facts.get(BACKUP_FACT).and_then(Value::as_str);
+    Prompt::Ask {
+        question: "Which backup should be written back to the printer?".into(),
+        choices: list
+            .iter()
+            .enumerate()
+            .map(|(i, f)| Choice {
+                value: format!("backup-{i}"),
+                label: found_label(f, this_run),
+                image: None,
+            })
+            .collect(),
+    }
+}
+
+fn conflict_prompt(plan: &RestorePlan) -> Prompt {
+    let n = plan.conflicts.len();
+    let names: Vec<&str> = plan
+        .conflicts
+        .iter()
+        .take(5)
+        .map(|c| c.path.rsplit('/').next().unwrap_or(&c.path))
+        .collect();
+    let more = if n > 5 {
+        format!(" and {} more", n - 5)
+    } else {
+        String::new()
+    };
+    let (files, are) = if n == 1 {
+        ("1 file".to_string(), "is")
+    } else {
+        (format!("{n} files"), "are")
+    };
+    Prompt::Ask {
+        question: format!(
+            "{files} on the printer {are} newer than in the backup: {}{more}. Keep the \
+             printer's copies?",
+            names.join(", ")
+        ),
+        choices: vec![
+            Choice {
+                value: KEEP_NEWER.into(),
+                label: "Keep the printer's newer files".into(),
+                image: None,
+            },
+            Choice {
+                value: REPLACE_NEWER.into(),
+                label: "Replace them with the backup".into(),
+                image: None,
+            },
+        ],
+    }
+}
+
+async fn plan(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    found: Found,
+    sudo_password: Option<String>,
+) -> StepOutcome {
+    let stamp = utc_stamp(unix_secs(ctx.env));
+    let mut fs = SshFs::new(ctx, spec, sudo_password);
+    let planned = plan_restore(&mut fs, &found, &stamp).await;
+    let plan = match planned {
+        Ok(p) => p,
+        Err(e) => {
+            ctx.log(format!("restore refused: {e}"));
+            return StepOutcome::Refused {
+                doc: ctx.printer_doc(),
+                reason: format!("the backup cannot be written back: {e}"),
+            };
+        }
+    };
+    if plan.conflicts.is_empty() {
+        return start_restore(ctx, &found, plan, false);
+    }
+    let prompt = conflict_prompt(&plan);
+    ctx.session.backup = Some(State::Planned { found, plan });
+    StepOutcome::NeedInput(prompt)
+}
+
+fn start_restore(
+    ctx: &mut StepCtx<'_>,
+    found: &Found,
+    plan: RestorePlan,
+    keep_newer: bool,
+) -> StepOutcome {
+    ctx.log(format!(
+        "restoring {} files from {}{}",
+        plan.writes.len(),
+        found.place.describe(),
+        if keep_newer && !plan.conflicts.is_empty() {
+            format!(
+                ", keeping {} newer files on the printer",
+                plan.conflicts.len()
+            )
+        } else {
+            String::new()
+        }
+    ));
+    ctx.commit_before_acting();
+    ctx.session.backup = Some(State::Restoring(Box::new(RestoreJob::new(
+        plan, keep_newer,
+    ))));
+    StepOutcome::Progress {
+        title: "Writing the backup back to the printer".into(),
+        detail: None,
+        fraction: Some(0.0),
+    }
+}
+
+async fn write_back(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    mut job: RestoreJob,
+    sudo_password: Option<String>,
+) -> StepOutcome {
+    let mut fs = SshFs::new(ctx, spec, sudo_password);
+    let ticked = job.tick(&mut fs).await;
+    let kept_db: Vec<String> = job.db_moves().iter().map(|(_, to)| to.clone()).collect();
+    match ticked {
+        Ok(Some((fraction, detail))) => {
+            ctx.session.backup = Some(State::Restoring(Box::new(job)));
+            StepOutcome::Progress {
+                title: "Writing the backup back to the printer".into(),
+                detail: Some(detail),
+                fraction: Some(fraction),
+            }
+        }
+        Ok(None) => {
+            ctx.log(format!(
+                "restore complete: {} files written, {} newer kept",
+                job.written, job.kept
+            ));
+            let step = ctx.step;
+            ctx.finish_notes.retain(|n| n.step != step);
+            let mut text = format!("The backup was written back: {} files", job.written);
+            if job.kept > 0 {
+                text.push_str(&format!(
+                    ", {} newer files on the printer kept as they were",
+                    job.kept
+                ));
+            }
+            if let Some(first) = kept_db.first() {
+                text.push_str(&format!(". The database it replaced is kept as {first}"));
+            }
+            ctx.finish_notes.push(FinishNote {
+                step,
+                text,
+                warn: false,
+            });
+            StepOutcome::Done
+        }
+        Err(e) => {
+            ctx.log(format!("restore failed: {e}"));
+            let help = kept_db
+                .first()
+                .map(|k| format!("The printer's database from before the restore is kept as {k}."));
+            StepOutcome::Failed {
+                reason: format!("the restore did not finish: {e}"),
+                help,
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn sh(script: &str) -> String {
+        let out = Command::new("sh").arg("-c").arg(script).output().unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn the_listing_finds_files_below_with_sizes_and_skips_the_backup_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let g = t.path();
+        fs::create_dir_all(g.join("sub/.thumbs")).unwrap();
+        fs::create_dir_all(g.join(".helix-backups/x")).unwrap();
+        fs::write(g.join("a b.gcode"), "12345").unwrap();
+        fs::write(g.join("sub/.thumbs/a.png"), "png").unwrap();
+        fs::write(g.join(".helix-backups/x/db"), "old").unwrap();
+        let mut got = parse_list(&sh(&list_script(
+            g.to_str().unwrap(),
+            false,
+            Some(".helix-backups"),
+        )));
+        got.sort_by(|a, b| a.path.cmp(&b.path));
+        let paths: Vec<(&str, u64)> = got.iter().map(|f| (f.path.as_str(), f.size)).collect();
+        assert_eq!(paths, [("a b.gcode", 5), ("sub/.thumbs/a.png", 3)]);
+        assert!(got[0].modified > 0);
+    }
+
+    #[test]
+    fn the_database_listing_stays_at_the_top_and_a_missing_folder_lists_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir(t.path().join("backup")).unwrap();
+        fs::write(t.path().join("moonraker-sql.db"), "db").unwrap();
+        fs::write(t.path().join("backup/old.db"), "x").unwrap();
+        let got = parse_list(&sh(&list_script(t.path().to_str().unwrap(), true, None)));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, "moonraker-sql.db");
+        let missing = t.path().join("nope");
+        assert!(parse_list(&sh(&list_script(missing.to_str().unwrap(), false, None))).is_empty());
+    }
+
+    #[test]
+    fn free_space_is_read_for_a_folder_not_made_yet() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a/b/c");
+        let got = parse_df(&sh(&free_script(p.to_str().unwrap()))).unwrap();
+        assert!(got.free > 0);
+        assert!(t.path().starts_with(&got.mount), "{got:?}");
+    }
+
+    #[test]
+    fn df_lines_parse_with_spaces_in_the_mount() {
+        let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                   /dev/sda1 1000 400 600 40% /mnt/my disk\n";
+        assert_eq!(
+            parse_df(out),
+            Some(FreeSpace {
+                mount: "/mnt/my disk".into(),
+                free: 600 * 1024
+            })
+        );
+        assert_eq!(parse_df("garbage"), None);
+    }
+
+    #[test]
+    fn mounts_decode_escaped_spaces() {
+        let out = "/dev/root / ext4 rw 0 0\n/dev/sda1 /mnt/usb\\040stick vfat rw 0 0\n";
+        assert_eq!(parse_mounts(out), ["/", "/mnt/usb stick"]);
+    }
+
+    #[test]
+    fn resolve_follows_links_and_keeps_the_part_not_made_yet() {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("real");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, t.path().join("link")).unwrap();
+        let ask = t.path().join("link/new/file.cfg");
+        let got = sh(&resolve_script(ask.to_str().unwrap()));
+        let want = format!(
+            "{}/new/file.cfg",
+            fs::canonicalize(&real).unwrap().display()
+        );
+        assert_eq!(got.trim_end(), want);
+    }
+
+    #[test]
+    fn stat_sha_rename_and_copy_work_on_a_real_shell() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        fs::write(&a, "abc").unwrap();
+        let a = a.to_str().unwrap();
+        let s = sh(&stat_script(a));
+        assert!(s.starts_with("3 "), "{s}");
+        assert_eq!(sh(&stat_script(&format!("{a}.none"))).trim(), "none");
+        assert_eq!(
+            parse_sha(&sh(&sha_script(a))).as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        let to = t.path().join("deep/dir/b");
+        sh(&copy_script(a, to.to_str().unwrap()));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "abc");
+        // A rename never replaces what is already there.
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(rename_script(a, to.to_str().unwrap()))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "abc");
+    }
+
+    #[test]
+    fn the_database_folder_comes_from_moonrakers_config_with_home_expanded() {
+        let c = json!({"config": {"database": {"database_path": "~/.moonraker_database"}}});
+        assert_eq!(
+            configured_db_dir(&c, Some("/root")).as_deref(),
+            Some("/root/.moonraker_database")
+        );
+        assert_eq!(configured_db_dir(&c, None), None);
+        let c = json!({"config": {"database": {"database_path": "/usr/data/db/"}}});
+        assert_eq!(configured_db_dir(&c, None).as_deref(), Some("/usr/data/db"));
+        assert_eq!(configured_db_dir(&json!({"config": {}}), None), None);
+    }
+
+    #[test]
+    fn roots_parse_to_names_and_paths() {
+        let v = json!([{"name": "gcodes", "path": "/home/pi/printer_data/gcodes/"},
+                       {"name": "config", "path": "/home/pi/printer_data/config"}]);
+        let r = parse_roots(&v);
+        assert_eq!(r["gcodes"], "/home/pi/printer_data/gcodes");
+        assert_eq!(r["config"], "/home/pi/printer_data/config");
+    }
+}

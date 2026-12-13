@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the backup step offers: where a backup can go, how much of the printer fits there, and
+// the lines the screen says about it. The engine decides what fits; this only reads its answer.
+import { formatBytes } from "./text";
+import type { BackupPart, BackupPrompt, BackupRoom, BackupScope, BackupTarget, Part } from "./types";
+
+const PART_NAMES: Record<Part, string> = {
+  database: "Print history and settings",
+  config: "Printer config",
+  gcodes: "Print files",
+};
+
+export function partName(p: Part): string {
+  return PART_NAMES[p];
+}
+
+export function partLine(p: BackupPart): string {
+  const files = p.files === 1 ? "1 file" : `${p.files} files`;
+  return `${files}, ${formatBytes(p.bytes)}`;
+}
+
+/** The parts a backup of only the database and config leaves on the printer. */
+export function leftOut(parts: BackupPart[]): BackupPart[] {
+  return parts.filter((p) => p.part === "gcodes" && p.files > 0);
+}
+
+/** The line under "only history, settings and config": what stays out and its size. */
+export function leftOutLine(parts: BackupPart[]): string | null {
+  const left = leftOut(parts);
+  if (left.length === 0) return null;
+  const bytes = left.reduce((n, p) => n + p.bytes, 0);
+  return `Leaves out ${left.map((p) => partName(p.part).toLowerCase()).join(" and ")} (${formatBytes(bytes)}).`;
+}
+
+function room(prompt: BackupPrompt, target: BackupTarget): BackupRoom | null {
+  return target === "computer" ? prompt.computer : prompt.printer;
+}
+
+export function fits(r: BackupRoom | null, scope: BackupScope): boolean {
+  if (!r) return false;
+  return scope === "all" ? r.fits_all : r.fits_small;
+}
+
+/** Where the screen starts: the computer when anything fits there, else the printer, and the
+ * whole printer when it fits. */
+export function startChoice(prompt: BackupPrompt): { target: BackupTarget; scope: BackupScope } {
+  for (const target of ["computer", "printer"] as BackupTarget[]) {
+    const r = room(prompt, target);
+    if (fits(r, "all")) return { target, scope: "all" };
+  }
+  for (const target of ["computer", "printer"] as BackupTarget[]) {
+    if (fits(room(prompt, target), "database_and_config")) return { target, scope: "database_and_config" };
+  }
+  return { target: "computer", scope: "all" };
+}
+
+/** How much room the chosen backup takes there, and what is free. */
+export function roomLine(r: BackupRoom, scope: BackupScope): string {
+  const need = scope === "all" ? r.need_all : r.need_small;
+  const free = r.free_bytes === null ? "free space unknown" : `${formatBytes(r.free_bytes)} free`;
+  return `Needs ${formatBytes(need)}, ${free}`;
+}
+
+/** The refusal for a choice that does not fit, with both numbers. */
+export function shortLine(r: BackupRoom, scope: BackupScope, target: BackupTarget): string | null {
+  if (fits(r, scope)) return null;
+  const need = scope === "all" ? r.need_all : r.need_small;
+  const place = target === "computer" ? "the folder" : "the printer";
+  if (r.free_bytes === null) return `The free space in ${r.location} could not be read.`;
+  return `This backup needs ${formatBytes(need)}; ${place} has ${formatBytes(r.free_bytes)} free.`;
+}
+
+/** Whether the screen can send this choice: a backup that fits, or an explicit skip. */
+export function canSend(prompt: BackupPrompt, target: BackupTarget, scope: BackupScope, skip: boolean, folder: string): boolean {
+  if (skip) return true;
+  // A folder the engine has not measured yet is checked when it is sent.
+  if (target === "computer" && folder.trim() && folder.trim() !== prompt.computer.location) return true;
+  return fits(room(prompt, target), scope);
+}

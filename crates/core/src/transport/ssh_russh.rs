@@ -1051,6 +1051,59 @@ impl SshSession for RusshSession {
         }
     }
 
+    async fn download(&mut self, remote: &str, local: &Path) -> Result<u64> {
+        use tokio::io::AsyncWriteExt;
+        let mut file = tokio::fs::File::create(local).await.map_err(io_err)?;
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(russh_err)?;
+        channel
+            .exec(
+                true,
+                with_sbin_path(&format!("cat -- {}", sh_quote(remote))),
+            )
+            .await
+            .map_err(russh_err)?;
+        let (mut read, write) = channel.split();
+        write.eof().await.map_err(russh_err)?;
+        let mut written = 0u64;
+        let mut stderr = Vec::new();
+        let mut exit = None;
+        while let Some(msg) = read.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => {
+                    file.write_all(&data).await.map_err(io_err)?;
+                    written += data.len() as u64;
+                }
+                ChannelMsg::ExtendedData { data, ext: 1 } => stderr.extend_from_slice(&data),
+                ChannelMsg::ExitStatus { exit_status } => {
+                    exit = Some(i32::try_from(exit_status).unwrap_or(i32::MAX))
+                }
+                ChannelMsg::ExitSignal { .. } => exit = Some(-1),
+                ChannelMsg::Failure => {
+                    return Err(TransportError::Protocol(
+                        "the printer refused to run the command".into(),
+                    ))
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        file.flush().await.map_err(io_err)?;
+        match exit {
+            Some(0) => Ok(written),
+            Some(code) => Err(TransportError::Protocol(format!(
+                "reading {remote} failed (exit {code}): {}",
+                String::from_utf8_lossy(&stderr).trim()
+            ))),
+            None => Err(TransportError::Protocol(
+                "connection closed before the file was read".into(),
+            )),
+        }
+    }
+
     async fn spawn_detached(
         &mut self,
         cmd: &str,

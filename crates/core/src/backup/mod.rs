@@ -1,0 +1,1196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Backups of a printer's Moonraker database, Klipper config and print files, and the restore
+//! that writes one back.
+//!
+//! A backup lives on this computer (`<backups dir>/<printer>-<UTC stamp>/`) or, when the recipe
+//! allows it and there is room, in a hidden folder inside the printer's gcodes root. Either way
+//! it is a folder holding `backup.json` (what it holds, with each file's size and sha256) and
+//! one subfolder per part. It is built under a `.partial` name and renamed only once every file
+//! is copied and checked, so a backup that stopped part-way is never listed.
+//!
+//! The engine talks to the printer only through `PrinterFs`; `steps::backup` implements it over
+//! SSH and Moonraker, and the tests over an in-memory printer.
+
+pub mod host;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub use host::{HostDisk, SystemDisk};
+
+/// The file that describes a backup, at the top of its folder.
+pub const RECORD_NAME: &str = "backup.json";
+/// A backup folder still being written carries this suffix.
+pub const PARTIAL_SUFFIX: &str = ".partial";
+/// The `backup.json` layout this app writes and reads.
+pub const FORMAT: u32 = 1;
+/// Headroom every space check adds on top of the bytes it moves.
+pub const HEADROOM: u64 = 200 * 1000 * 1000;
+/// The printer's database files keep this suffix when a restore replaces them.
+pub const BEFORE_RESTORE: &str = ".before-restore";
+/// Bytes a backup or restore moves per runner call before it reports progress.
+pub const TICK_BYTES: u64 = 32 * 1000 * 1000;
+/// Files a backup or restore moves per runner call before it reports progress.
+pub const TICK_FILES: usize = 64;
+
+/// One kind of data a backup holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// Moonraker's database: print history, totals, settings the web UIs keep.
+    Database,
+    /// The Klipper config root.
+    Config,
+    /// The gcodes root, thumbnails included.
+    Gcodes,
+}
+
+impl Part {
+    pub fn label(self) -> &'static str {
+        match self {
+            Part::Database => "print history and settings",
+            Part::Config => "printer config",
+            Part::Gcodes => "print files",
+        }
+    }
+
+    /// The subfolder of a backup that holds this part.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            Part::Database => "database",
+            Part::Config => "config",
+            Part::Gcodes => "gcodes",
+        }
+    }
+}
+
+/// Where a backup is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// A folder on the computer running the app.
+    Computer,
+    /// A hidden folder in the printer's gcodes root.
+    Printer,
+}
+
+/// How much of the printer a backup takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// Every part the recipe names.
+    #[default]
+    All,
+    /// The database and config only: small, and what a reset costs most to rebuild.
+    DatabaseAndConfig,
+}
+
+impl Scope {
+    pub fn keeps(self, part: Part) -> bool {
+        self == Scope::All || part != Part::Gcodes
+    }
+}
+
+/// The recipe's way to stop and start Moonraker on this printer, run over SSH.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub stop: String,
+    pub start: String,
+}
+
+/// A file on the printer: its path relative to its part's folder, size, and modification
+/// time in Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+}
+
+/// Free space on one printer filesystem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreeSpace {
+    /// The filesystem's mount point.
+    pub mount: String,
+    pub free: u64,
+}
+
+/// What the printer gives the engine. Paths are absolute on the printer unless named relative.
+#[async_trait]
+pub trait PrinterFs: Send {
+    /// The folder `part` lives in now: Moonraker's roots for the config and gcodes, its
+    /// database folder for the database.
+    async fn part_dir(&mut self, part: Part) -> Result<String, String>;
+    /// The files of `part` in `dir`: every file below it for config and gcodes, the top level
+    /// only for the database. Nothing under the relative folder `skip`.
+    async fn list(
+        &mut self,
+        part: Part,
+        dir: &str,
+        skip: Option<&str>,
+    ) -> Result<Vec<FileEntry>, String>;
+    async fn moonraker_version(&mut self) -> Option<String>;
+    /// Free space on the filesystem `path` is on, or would be on once created.
+    async fn free(&mut self, path: &str) -> Result<FreeSpace, String>;
+    /// Every mount point on the printer (`/proc/mounts`).
+    async fn mounts(&mut self) -> Result<Vec<String>, String>;
+    /// `path` with the symlinks of its existing leading part resolved.
+    async fn resolve(&mut self, path: &str) -> Result<String, String>;
+    /// The file at `path`, `None` when there is none. Its `path` field is `path` itself.
+    async fn stat(&mut self, path: &str) -> Result<Option<FileEntry>, String>;
+    /// The file's sha256, `None` when the printer has no way to compute one.
+    async fn sha256(&mut self, path: &str) -> Result<Option<String>, String>;
+    /// Copies the printer's file to this computer; returns the bytes read.
+    async fn read_to(&mut self, path: &str, local: &Path) -> Result<u64, String>;
+    /// Writes a local file to the printer, creating its folder; the file appears whole or not
+    /// at all.
+    async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String>;
+    /// Copies a file on the printer, creating the destination's folder.
+    async fn copy(&mut self, from: &str, to: &str) -> Result<(), String>;
+    /// Renames on the printer; refuses when `to` exists.
+    async fn rename(&mut self, from: &str, to: &str) -> Result<(), String>;
+    /// The folders directly inside `dir`; none when `dir` is missing.
+    async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String>;
+    /// Stops Moonraker (`run` false) or starts it and waits until it answers (`run` true),
+    /// by the recipe's own commands.
+    async fn moonraker(&mut self, run: bool) -> Result<(), String>;
+}
+
+/// Free space in a folder on this computer.
+pub fn host_free(disk: &dyn HostDisk, dir: &Path) -> std::io::Result<u64> {
+    let mut at = dir;
+    loop {
+        if at.exists() {
+            return disk.free_bytes(at);
+        }
+        match at.parent() {
+            Some(p) => at = p,
+            None => return disk.free_bytes(dir),
+        }
+    }
+}
+
+/// What a copy of `bytes` needs free on this computer: the bytes, a tenth more, and
+/// `HEADROOM`.
+pub fn host_need(bytes: u64) -> u64 {
+    bytes + bytes.div_ceil(10) + HEADROOM
+}
+
+/// What a copy of `bytes` needs free on the printer before it is offered there: a fifth more
+/// and `HEADROOM`, as the printer also needs room to keep running.
+pub fn printer_need(bytes: u64) -> u64 {
+    bytes + bytes.div_ceil(5) + HEADROOM
+}
+
+/// `n` bytes as a person reads them, in powers of 1000 like file managers show.
+pub fn human_bytes(n: u64) -> String {
+    const UNITS: [(u64, &str); 3] = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "KB")];
+    for (size, unit) in UNITS {
+        if n >= size {
+            let v = n as f64 / size as f64;
+            return if v < 10.0 {
+                format!("{:.1} {unit}", (v * 10.0).floor() / 10.0)
+            } else {
+                format!("{} {unit}", v.floor() as u64)
+            };
+        }
+    }
+    if n == 1 {
+        "1 byte".into()
+    } else {
+        format!("{n} bytes")
+    }
+}
+
+/// The refusal for a copy that does not fit: the numbers, never only "not enough space".
+pub fn short_text(what: &str, need: u64, place: &str, free: u64) -> String {
+    format!(
+        "This {what} needs {}; {place} has {} free",
+        human_bytes(need),
+        human_bytes(free)
+    )
+}
+
+/// One part of the printer as it stands now.
+#[derive(Debug, Clone)]
+pub struct PartSurvey {
+    pub part: Part,
+    pub dir: String,
+    pub files: Vec<FileEntry>,
+}
+
+impl PartSurvey {
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// What a backup of this printer would hold.
+#[derive(Debug, Clone)]
+pub struct Survey {
+    pub parts: Vec<PartSurvey>,
+    pub moonraker_version: Option<String>,
+}
+
+impl Survey {
+    pub fn bytes(&self, scope: Scope) -> u64 {
+        self.parts
+            .iter()
+            .filter(|p| scope.keeps(p.part))
+            .map(PartSurvey::bytes)
+            .sum()
+    }
+
+    /// The parts `scope` leaves out, with their sizes.
+    pub fn left_out(&self, scope: Scope) -> Vec<PartSize> {
+        self.parts
+            .iter()
+            .filter(|p| !scope.keeps(p.part))
+            .map(PartSize::of)
+            .collect()
+    }
+
+    pub fn sizes(&self) -> Vec<PartSize> {
+        self.parts.iter().map(PartSize::of).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartSize {
+    pub part: Part,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl PartSize {
+    fn of(p: &PartSurvey) -> PartSize {
+        PartSize {
+            part: p.part,
+            files: p.files.len() as u64,
+            bytes: p.bytes(),
+        }
+    }
+}
+
+/// Lists every part the recipe names. The gcodes listing leaves out `printer_dir`, where
+/// backups kept on the printer live.
+pub async fn survey(
+    fs: &mut dyn PrinterFs,
+    parts: &[Part],
+    printer_dir: Option<&str>,
+) -> Result<Survey, String> {
+    let mut out = Vec::new();
+    let mut ordered = parts.to_vec();
+    ordered.sort();
+    ordered.dedup();
+    for part in ordered {
+        let dir = fs.part_dir(part).await?;
+        let skip = (part == Part::Gcodes).then_some(printer_dir).flatten();
+        let mut files = fs.list(part, &dir, skip).await?;
+        // A database kept aside by an earlier restore is not part of the printer's state.
+        files.retain(|f| part != Part::Database || !f.path.contains(BEFORE_RESTORE));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        out.push(PartSurvey { part, dir, files });
+    }
+    Ok(Survey {
+        parts: out,
+        moonraker_version: fs.moonraker_version().await,
+    })
+}
+
+/// The database's on-disk format, told from the files in its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbFormat {
+    /// Moonraker 0.9 and later: `moonraker-sql.db`.
+    Sqlite,
+    /// Older Moonraker, kept by some vendors: `data.mdb`.
+    Lmdb,
+}
+
+impl DbFormat {
+    pub fn of(files: &[FileEntry]) -> Option<DbFormat> {
+        let has = |n: &str| files.iter().any(|f| f.path == n);
+        if has("moonraker-sql.db") {
+            Some(DbFormat::Sqlite)
+        } else if has("data.mdb") {
+            Some(DbFormat::Lmdb)
+        } else {
+            None
+        }
+    }
+}
+
+/// One file a backup holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRecord {
+    pub part: Part,
+    /// Relative to the part's folder, `/`-separated.
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    pub modified: u64,
+}
+
+/// `backup.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupRecord {
+    pub format: u32,
+    pub printer_id: String,
+    pub printer_name: String,
+    pub address: String,
+    #[serde(default)]
+    pub host_name: Option<String>,
+    #[serde(default)]
+    pub moonraker_version: Option<String>,
+    pub created_unix: u64,
+    pub parts: Vec<Part>,
+    /// Parts the user chose to leave out, with their size then.
+    #[serde(default)]
+    pub left_out: Vec<PartSize>,
+    /// The folder each part came from on the printer.
+    pub roots: BTreeMap<Part, String>,
+    #[serde(default)]
+    pub db_format: Option<DbFormat>,
+    pub files: Vec<FileRecord>,
+    /// Set only once every file is copied and checked.
+    pub complete: bool,
+}
+
+impl BackupRecord {
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// Who the backup is of, for its record.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub printer_id: String,
+    pub printer_name: String,
+    pub address: String,
+    pub host_name: Option<String>,
+}
+
+/// `YYYYMMDDTHHMMSSZ` for a Unix time.
+pub fn utc_stamp(unix: u64) -> String {
+    let days = (unix / 86_400) as i64;
+    let secs = unix % 86_400;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+/// A backup folder's name: the printer id, made safe for any filesystem, and the time.
+pub fn backup_name(printer_id: &str, unix: u64) -> String {
+    let id: String = printer_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{id}-{}", utc_stamp(unix))
+}
+
+/// A relative path from a backup that stays inside its part's folder: no `..`, no `.`, not
+/// absolute, no empty component.
+pub fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains('\0')
+        && path
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+fn join(dir: &str, rel: &str) -> String {
+    format!("{}/{rel}", dir.trim_end_matches('/'))
+}
+
+fn parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) => "/",
+        Some(i) => &path[..i],
+        None => ".",
+    }
+}
+
+fn within(root: &str, path: &str) -> bool {
+    let root = root.trim_end_matches('/');
+    root.is_empty() || path == root || path.starts_with(&format!("{root}/"))
+}
+
+/// Lowercase hex sha256 of a local file.
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Where a backup is written or read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// A folder on this computer.
+    Host(PathBuf),
+    /// A folder on the printer.
+    Printer(String),
+}
+
+impl Place {
+    pub fn describe(&self) -> String {
+        match self {
+            Place::Host(p) => p.display().to_string(),
+            Place::Printer(p) => format!("{p} on the printer"),
+        }
+    }
+
+    fn file(&self, part: Part, rel: &str) -> Place {
+        match self {
+            Place::Host(p) => Place::Host(p.join(part.dir_name()).join(rel)),
+            Place::Printer(p) => Place::Printer(join(&join(p, part.dir_name()), rel)),
+        }
+    }
+}
+
+struct Item {
+    part: Part,
+    src: String,
+    rel: String,
+    modified: u64,
+}
+
+/// A backup being written, one batch of files per `tick`.
+pub struct BackupJob {
+    /// Where the finished backup will be.
+    pub dest: Place,
+    partial: Place,
+    items: Vec<Item>,
+    next: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    record: BackupRecord,
+    moonraker_stopped: bool,
+}
+
+/// What a `tick` got to.
+#[derive(Debug)]
+pub enum Tick {
+    Working { fraction: f32, detail: String },
+    Done(Box<BackupRecord>),
+}
+
+impl BackupJob {
+    /// A backup of what `survey` lists, kept to `scope`, into a new folder in `into`. The
+    /// database goes first, so Moonraker is stopped for as short a time as possible.
+    pub fn new(
+        survey: &Survey,
+        scope: Scope,
+        into: Place,
+        origin: &Origin,
+        now_unix: u64,
+    ) -> BackupJob {
+        let name = backup_name(&origin.printer_id, now_unix);
+        let (dest, partial) = match &into {
+            Place::Host(d) => (
+                Place::Host(d.join(&name)),
+                Place::Host(d.join(format!("{name}{PARTIAL_SUFFIX}"))),
+            ),
+            Place::Printer(d) => (
+                Place::Printer(join(d, &name)),
+                Place::Printer(join(d, &format!("{name}{PARTIAL_SUFFIX}"))),
+            ),
+        };
+        let kept: Vec<&PartSurvey> = survey
+            .parts
+            .iter()
+            .filter(|p| scope.keeps(p.part))
+            .collect();
+        let items: Vec<Item> = kept
+            .iter()
+            .flat_map(|p| {
+                p.files.iter().map(|f| Item {
+                    part: p.part,
+                    src: join(&p.dir, &f.path),
+                    rel: f.path.clone(),
+                    modified: f.modified,
+                })
+            })
+            .collect();
+        let db_files = kept
+            .iter()
+            .find(|p| p.part == Part::Database)
+            .map(|p| p.files.as_slice())
+            .unwrap_or_default();
+        let record = BackupRecord {
+            format: FORMAT,
+            printer_id: origin.printer_id.clone(),
+            printer_name: origin.printer_name.clone(),
+            address: origin.address.clone(),
+            host_name: origin.host_name.clone(),
+            moonraker_version: survey.moonraker_version.clone(),
+            created_unix: now_unix,
+            parts: kept.iter().map(|p| p.part).collect(),
+            left_out: survey.left_out(scope),
+            roots: kept.iter().map(|p| (p.part, p.dir.clone())).collect(),
+            db_format: DbFormat::of(db_files),
+            files: Vec::new(),
+            complete: false,
+        };
+        BackupJob {
+            dest,
+            partial,
+            bytes_total: survey.bytes(scope),
+            items,
+            next: 0,
+            bytes_done: 0,
+            record,
+            moonraker_stopped: false,
+        }
+    }
+
+    fn fraction(&self) -> f32 {
+        if self.bytes_total == 0 {
+            return self.next as f32 / self.items.len().max(1) as f32;
+        }
+        (self.bytes_done as f32 / self.bytes_total as f32).min(1.0)
+    }
+
+    /// Copies files until `TICK_BYTES` or `TICK_FILES` have moved, then reports; the last
+    /// call writes `backup.json` and gives the folder its final name. An error leaves the
+    /// folder under its `.partial` name and Moonraker running.
+    pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Tick, String> {
+        match self.tick_inner(fs).await {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                if self.moonraker_stopped {
+                    self.moonraker_stopped = false;
+                    if let Err(again) = fs.moonraker(true).await {
+                        return Err(format!(
+                            "{e}; Moonraker could not be started again either: {again}"
+                        ));
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn tick_inner(&mut self, fs: &mut dyn PrinterFs) -> Result<Tick, String> {
+        let mut moved = 0u64;
+        let mut files = 0usize;
+        if let Place::Host(p) = &self.partial {
+            std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        while self.next < self.items.len() && moved < TICK_BYTES && files < TICK_FILES {
+            let part = self.items[self.next].part;
+            if part == Part::Database && !self.moonraker_stopped {
+                fs.moonraker(false)
+                    .await
+                    .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
+                self.moonraker_stopped = true;
+            }
+            let rec = self.copy_one(fs).await?;
+            moved += rec.size;
+            files += 1;
+            self.bytes_done += rec.size;
+            self.record.files.push(rec);
+            self.next += 1;
+            let db_done = self
+                .items
+                .get(self.next)
+                .is_none_or(|i| i.part != Part::Database);
+            if self.moonraker_stopped && db_done {
+                self.moonraker_stopped = false;
+                fs.moonraker(true)
+                    .await
+                    .map_err(|e| format!("Moonraker did not start again: {e}"))?;
+            }
+        }
+        if self.next < self.items.len() {
+            let item = &self.items[self.next];
+            return Ok(Tick::Working {
+                fraction: self.fraction(),
+                detail: format!(
+                    "{} of {} ({})",
+                    human_bytes(self.bytes_done),
+                    human_bytes(self.bytes_total),
+                    item.part.label()
+                ),
+            });
+        }
+        self.finish(fs).await?;
+        Ok(Tick::Done(Box::new(self.record.clone())))
+    }
+
+    async fn copy_one(&mut self, fs: &mut dyn PrinterFs) -> Result<FileRecord, String> {
+        let item = &self.items[self.next];
+        let to = self.partial.file(item.part, &item.rel);
+        let (size, sha) = match &to {
+            Place::Host(local) => {
+                if let Some(dir) = local.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                }
+                let size = fs
+                    .read_to(&item.src, local)
+                    .await
+                    .map_err(|e| format!("could not copy {}: {e}", item.src))?;
+                let sha = sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
+                if let Some(theirs) = fs.sha256(&item.src).await? {
+                    if theirs != sha {
+                        return Err(format!(
+                            "{} changed or was damaged while it was copied: its sha256 on the \
+                             printer is {theirs}, the copy's is {sha}",
+                            item.src
+                        ));
+                    }
+                }
+                (size, sha)
+            }
+            Place::Printer(path) => {
+                fs.copy(&item.src, path)
+                    .await
+                    .map_err(|e| format!("could not copy {}: {e}", item.src))?;
+                let a = fs.sha256(&item.src).await?;
+                let b = fs.sha256(path).await?;
+                let size = fs
+                    .stat(path)
+                    .await?
+                    .map(|f| f.size)
+                    .ok_or_else(|| format!("{path} is missing right after it was copied"))?;
+                match (a, b) {
+                    (Some(a), Some(b)) if a == b => (size, a),
+                    (Some(a), Some(b)) => {
+                        return Err(format!(
+                            "the copy of {} does not match it: sha256 {a} against {b}",
+                            item.src
+                        ))
+                    }
+                    _ => {
+                        return Err(
+                            "the printer cannot compute a sha256, so a copy on it cannot be \
+                             checked; keep the backup on this computer"
+                                .into(),
+                        )
+                    }
+                }
+            }
+        };
+        Ok(FileRecord {
+            part: item.part,
+            path: item.rel.clone(),
+            size,
+            sha256: sha,
+            modified: item.modified,
+        })
+    }
+
+    async fn finish(&mut self, fs: &mut dyn PrinterFs) -> Result<(), String> {
+        self.record.complete = true;
+        let json = serde_json::to_vec_pretty(&self.record).map_err(|e| e.to_string())?;
+        match (&self.partial, &self.dest) {
+            (Place::Host(partial), Place::Host(dest)) => {
+                std::fs::write(partial.join(RECORD_NAME), &json)
+                    .map_err(|e| format!("{}: {e}", partial.display()))?;
+                std::fs::rename(partial, dest).map_err(|e| format!("{}: {e}", dest.display()))
+            }
+            (Place::Printer(partial), Place::Printer(dest)) => {
+                let tmp = tempfile_path();
+                std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+                let wrote = fs.write_from(&tmp, &join(partial, RECORD_NAME)).await;
+                let _ = std::fs::remove_file(&tmp);
+                wrote?;
+                fs.rename(partial, dest).await
+            }
+            _ => Err("a backup changed places while it was written".into()),
+        }
+    }
+
+    /// Removes the unfinished folder on this computer; one on the printer stays, named
+    /// `.partial`, which no listing shows.
+    pub fn discard(&self) {
+        if let Place::Host(p) = &self.partial {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+}
+
+fn tempfile_path() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "helix-installer-backup-{}-{}.json",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// A finished backup and where it is.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub place: Place,
+    pub record: BackupRecord,
+}
+
+fn finished(name: &str) -> bool {
+    !name.ends_with(PARTIAL_SUFFIX) && !name.starts_with('.')
+}
+
+fn readable(record: BackupRecord, printer_id: &str) -> Option<BackupRecord> {
+    (record.complete && record.format == FORMAT && record.printer_id == printer_id)
+        .then_some(record)
+}
+
+/// The finished backups of `printer_id` in a folder on this computer, newest first.
+pub fn host_backups(dir: &Path, printer_id: &str) -> Vec<Found> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Found> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_str().is_some_and(finished))
+        .filter_map(|e| {
+            let bytes = std::fs::read(e.path().join(RECORD_NAME)).ok()?;
+            let record = serde_json::from_slice(&bytes).ok()?;
+            Some(Found {
+                place: Place::Host(e.path()),
+                record: readable(record, printer_id)?,
+            })
+        })
+        .collect();
+    out.sort_by_key(|f| std::cmp::Reverse(f.record.created_unix));
+    out
+}
+
+/// The finished backups of `printer_id` kept on the printer in `dir`, newest first.
+pub async fn printer_backups(fs: &mut dyn PrinterFs, dir: &str, printer_id: &str) -> Vec<Found> {
+    let Ok(names) = fs.list_dirs(dir).await else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for name in names.into_iter().filter(|n| finished(n)) {
+        let at = join(dir, &name);
+        let tmp = tempfile_path();
+        let read = fs.read_to(&join(&at, RECORD_NAME), &tmp).await;
+        let bytes = std::fs::read(&tmp).ok();
+        let _ = std::fs::remove_file(&tmp);
+        let Some(record) = read
+            .ok()
+            .and(bytes)
+            .and_then(|b| serde_json::from_slice::<BackupRecord>(&b).ok())
+            .and_then(|r| readable(r, printer_id))
+        else {
+            continue;
+        };
+        out.push(Found {
+            place: Place::Printer(at),
+            record,
+        });
+    }
+    out.sort_by_key(|f| std::cmp::Reverse(f.record.created_unix));
+    out
+}
+
+/// One file a restore writes.
+#[derive(Debug, Clone)]
+pub struct Write {
+    pub part: Part,
+    pub from: Place,
+    pub to: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// A same-name file on the printer that is newer than the backup's copy and differs from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+}
+
+/// What a restore will do, checked before it does anything.
+#[derive(Debug, Clone)]
+pub struct RestorePlan {
+    pub writes: Vec<Write>,
+    pub conflicts: Vec<Conflict>,
+    /// Database files there now and the names they are kept under.
+    pub db_moves: Vec<(String, String)>,
+}
+
+/// Every reason a restore of this file is refused, checked against the printer as it is now.
+async fn check_target(
+    fs: &mut dyn PrinterFs,
+    part: Part,
+    root: &str,
+    real_root: &str,
+    mounts: &[String],
+    rel: &str,
+) -> Result<String, String> {
+    if !safe_relative(rel) {
+        return Err(format!(
+            "the backup names a file outside its {} folder: {rel:?}",
+            part.label()
+        ));
+    }
+    let to = join(root, rel);
+    let real = fs.resolve(&to).await?;
+    if !within(real_root, &real) || real == real_root.trim_end_matches('/') {
+        return Err(format!(
+            "{to} leads outside the printer's {} folder ({real_root}), so it is not written",
+            part.label()
+        ));
+    }
+    if mounts.iter().any(|m| *m == to || *m == real) {
+        return Err(format!(
+            "{to} is where a drive is mounted on the printer, so it is not written"
+        ));
+    }
+    Ok(to)
+}
+
+/// Checks a restore of `found` against the printer as it is now: every file lands inside the
+/// folder its part lives in today and on no mount point, each filesystem has room, and
+/// same-name files that are newer on the printer are listed for the user. `stamp` names the
+/// kept database files when a `.before-restore` copy already exists.
+pub async fn plan_restore(
+    fs: &mut dyn PrinterFs,
+    found: &Found,
+    stamp: &str,
+) -> Result<RestorePlan, String> {
+    let mounts = fs.mounts().await?;
+    let mut roots = BTreeMap::new();
+    for part in &found.record.parts {
+        let dir = fs.part_dir(*part).await?;
+        if dir.trim_end_matches('/').is_empty() {
+            return Err(format!(
+                "the printer's {} folder is the filesystem root",
+                part.label()
+            ));
+        }
+        let real = fs.resolve(&dir).await?;
+        roots.insert(*part, (dir, real));
+    }
+    let mut writes = Vec::new();
+    let mut conflicts = Vec::new();
+    for f in &found.record.files {
+        let (root, real_root) = roots
+            .get(&f.part)
+            .ok_or_else(|| format!("the backup holds {} it does not list", f.part.label()))?;
+        let to = check_target(fs, f.part, root, real_root, &mounts, &f.path).await?;
+        if f.part != Part::Database {
+            if let Some(now) = fs.stat(&to).await? {
+                let newer = now.modified > f.modified;
+                let differs =
+                    now.size != f.size || fs.sha256(&to).await?.is_none_or(|sha| sha != f.sha256);
+                if newer && differs {
+                    conflicts.push(Conflict { path: to.clone() });
+                }
+            }
+        }
+        writes.push(Write {
+            part: f.part,
+            from: found.place.file(f.part, &f.path),
+            to,
+            size: f.size,
+            sha256: f.sha256.clone(),
+        });
+    }
+
+    // Every file in the database folder is kept aside, not only those the backup holds: a
+    // journal (`-wal`, `-shm`) left beside a restored database would be replayed into it.
+    // Copies an earlier restore kept stay where they are.
+    let mut db_moves = Vec::new();
+    if let Some((dir, _)) = roots.get(&Part::Database) {
+        for now in fs.list(Part::Database, dir, None).await? {
+            if now.path.contains(BEFORE_RESTORE) {
+                continue;
+            }
+            let from = join(dir, &now.path);
+            let plain = format!("{from}{BEFORE_RESTORE}");
+            let keep = if fs.stat(&plain).await?.is_some() {
+                format!("{plain}-{stamp}")
+            } else {
+                plain
+            };
+            db_moves.push((from, keep));
+        }
+    }
+
+    // Each filesystem needs room for what is written to it.
+    let mut by_fs: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    for w in &writes {
+        let space = fs.free(parent(&w.to)).await?;
+        let e = by_fs.entry(space.mount).or_insert((0, space.free));
+        e.0 += w.size;
+    }
+    for (mount, (bytes, free)) in by_fs {
+        let need = host_need(bytes);
+        if need > free {
+            return Err(short_text(
+                "restore",
+                need,
+                &format!("the printer's {mount}"),
+                free,
+            ));
+        }
+    }
+    Ok(RestorePlan {
+        writes,
+        conflicts,
+        db_moves,
+    })
+}
+
+/// A restore being written, one batch of files per `tick`.
+pub struct RestoreJob {
+    plan: RestorePlan,
+    /// Same-name files newer on the printer stay as they are.
+    keep_newer: bool,
+    moved_db: bool,
+    next: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    moonraker_stopped: bool,
+    pub written: u64,
+    pub kept: u64,
+}
+
+impl RestoreJob {
+    pub fn new(plan: RestorePlan, keep_newer: bool) -> RestoreJob {
+        let bytes_total = plan.writes.iter().map(|w| w.size).sum();
+        RestoreJob {
+            plan,
+            keep_newer,
+            moved_db: false,
+            next: 0,
+            bytes_done: 0,
+            bytes_total,
+            moonraker_stopped: false,
+            written: 0,
+            kept: 0,
+        }
+    }
+
+    pub fn db_moves(&self) -> &[(String, String)] {
+        &self.plan.db_moves
+    }
+
+    /// Writes files until `TICK_BYTES` or `TICK_FILES` have moved. Moonraker is stopped for
+    /// the whole restore and started at the end, or after an error.
+    pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Option<(f32, String)>, String> {
+        match self.tick_inner(fs).await {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                if self.moonraker_stopped {
+                    self.moonraker_stopped = false;
+                    if let Err(again) = fs.moonraker(true).await {
+                        return Err(format!(
+                            "{e}; Moonraker could not be started again either: {again}"
+                        ));
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn tick_inner(
+        &mut self,
+        fs: &mut dyn PrinterFs,
+    ) -> Result<Option<(f32, String)>, String> {
+        if !self.moved_db {
+            fs.moonraker(false)
+                .await
+                .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
+            self.moonraker_stopped = true;
+            for (from, to) in &self.plan.db_moves {
+                fs.rename(from, to).await?;
+            }
+            self.moved_db = true;
+        }
+        let mut moved = 0u64;
+        let mut files = 0usize;
+        let conflicts: Vec<&str> = self
+            .plan
+            .conflicts
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect();
+        while self.next < self.plan.writes.len() && moved < TICK_BYTES && files < TICK_FILES {
+            let w = &self.plan.writes[self.next];
+            if self.keep_newer && conflicts.contains(&w.to.as_str()) {
+                self.kept += 1;
+            } else {
+                match &w.from {
+                    Place::Host(local) => {
+                        let sha =
+                            sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
+                        if sha != w.sha256 {
+                            return Err(format!(
+                                "{} in the backup is damaged: its sha256 is {sha}, the backup \
+                                 recorded {}",
+                                local.display(),
+                                w.sha256
+                            ));
+                        }
+                        fs.write_from(local, &w.to).await?;
+                    }
+                    Place::Printer(from) => fs.copy(from, &w.to).await?,
+                }
+                match fs.sha256(&w.to).await? {
+                    Some(sha) if sha != w.sha256 => {
+                        return Err(format!(
+                            "{} does not match the backup after it was written: sha256 {sha}, \
+                             expected {}",
+                            w.to, w.sha256
+                        ))
+                    }
+                    _ => {}
+                }
+                self.written += 1;
+            }
+            moved += w.size;
+            files += 1;
+            self.bytes_done += w.size;
+            self.next += 1;
+        }
+        if self.next < self.plan.writes.len() {
+            let fraction = if self.bytes_total == 0 {
+                self.next as f32 / self.plan.writes.len() as f32
+            } else {
+                self.bytes_done as f32 / self.bytes_total as f32
+            };
+            let detail = format!(
+                "{} of {}",
+                human_bytes(self.bytes_done),
+                human_bytes(self.bytes_total)
+            );
+            return Ok(Some((fraction.min(1.0), detail)));
+        }
+        if self.moonraker_stopped {
+            self.moonraker_stopped = false;
+            fs.moonraker(true)
+                .await
+                .map_err(|e| format!("Moonraker did not start again after the restore: {e}"))?;
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_like_a_file_manager() {
+        assert_eq!(human_bytes(0), "0 bytes");
+        assert_eq!(human_bytes(1), "1 byte");
+        assert_eq!(human_bytes(999), "999 bytes");
+        assert_eq!(human_bytes(1_400_000_000), "1.4 GB");
+        assert_eq!(human_bytes(600_000_000), "600 MB");
+        assert_eq!(human_bytes(1_999_999), "1.9 MB");
+        assert_eq!(human_bytes(25_000_000_000), "25 GB");
+    }
+
+    #[test]
+    fn need_adds_a_tenth_and_headroom_and_the_printer_a_fifth() {
+        assert_eq!(host_need(1_000_000_000), 1_100_000_000 + HEADROOM);
+        assert_eq!(host_need(0), HEADROOM);
+        assert_eq!(host_need(1), 2 + HEADROOM);
+        assert_eq!(printer_need(1_000_000_000), 1_200_000_000 + HEADROOM);
+    }
+
+    #[test]
+    fn a_shortfall_says_both_numbers() {
+        assert_eq!(
+            short_text("backup", 1_400_000_000, "the folder", 600_000_000),
+            "This backup needs 1.4 GB; the folder has 600 MB free"
+        );
+    }
+
+    #[test]
+    fn stamps_are_utc_calendar_times() {
+        assert_eq!(utc_stamp(0), "19700101T000000Z");
+        assert_eq!(utc_stamp(1_765_584_000 + 3_723), "20251213T010203Z");
+        assert_eq!(utc_stamp(951_782_400), "20000229T000000Z");
+    }
+
+    #[test]
+    fn names_keep_only_portable_characters() {
+        assert_eq!(backup_name("k1/../x y", 0), "k1____x_y-19700101T000000Z");
+    }
+
+    #[test]
+    fn only_plain_relative_paths_are_safe() {
+        for ok in ["a.gcode", "sub/b.gcode", ".thumbs/a.png", "..a"] {
+            assert!(safe_relative(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../x",
+            "a/../../x",
+            "a//b",
+            "./a",
+            "a\\b",
+            "a/",
+        ] {
+            assert!(!safe_relative(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn within_compares_whole_components() {
+        assert!(within("/data/gcodes", "/data/gcodes/a"));
+        assert!(!within("/data/gcodes", "/data/gcodes2/a"));
+        assert!(!within("/data/gcodes", "/data"));
+    }
+
+    #[test]
+    fn the_format_comes_from_the_files_found() {
+        let f = |n: &str| FileEntry {
+            path: n.into(),
+            size: 1,
+            modified: 0,
+        };
+        assert_eq!(
+            DbFormat::of(&[f("moonraker-sql.db")]),
+            Some(DbFormat::Sqlite)
+        );
+        assert_eq!(
+            DbFormat::of(&[f("data.mdb"), f("lock.mdb")]),
+            Some(DbFormat::Lmdb)
+        );
+        assert_eq!(DbFormat::of(&[f("other")]), None);
+    }
+}

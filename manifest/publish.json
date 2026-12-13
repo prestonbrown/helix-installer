@@ -227,6 +227,7 @@
       }
     }
   },
+  "min_app_version": "0.1.0",
   "notes": [
     "Each verified run records the behavior_sha256 (manifest-lint --digests) of the recipe as it ran, at the installer commit the run used. A recipe whose behavior changed since is listed in awaiting_rerun: CI lints it, the signing lint refuses it.",
     "Restore recipes are published unverified: the lint requires one per printer, and no app path reaches them yet.",

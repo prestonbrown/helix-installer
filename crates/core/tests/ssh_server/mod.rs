@@ -542,6 +542,14 @@ fn run_command(
         ["cat", ">", part, "&&", "mv", part2, dest] if part == part2 => {
             upload(state, &cfg, part, dest, stdin, false)
         }
+        ["cat", "--", path] => match std::fs::read(local_path(state, path)) {
+            Ok(bytes) => (bytes, String::new(), 0),
+            Err(_) => (
+                Vec::new(),
+                format!("cat: can't open '{path}': No such file or directory\n"),
+                1,
+            ),
+        },
         ["rm", "-f", path] => {
             let _ = std::fs::remove_file(local_path(state, path));
             (Vec::new(), String::new(), 0)

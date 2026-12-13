@@ -76,6 +76,8 @@ const found: CandidateView[] = [
     choices: [],
     doc: null,
     reason: null,
+    remove: null,
+    restore_backup: false,
   },
   {
     key: "SN-Q2",
@@ -91,6 +93,8 @@ const found: CandidateView[] = [
     choices: [],
     doc: null,
     reason: null,
+    remove: { restores_to: "QIDI's own screen" },
+    restore_backup: true,
   },
   {
     key: "192.168.1.77",
@@ -106,6 +110,8 @@ const found: CandidateView[] = [
     choices: [],
     doc: "https://helixscreen.org/installation/",
     reason: "printer not recognised",
+    remove: null,
+    restore_backup: false,
   },
   {
     key: "/dev/ttyUSB0",
@@ -121,6 +127,8 @@ const found: CandidateView[] = [
     choices: [],
     doc: null,
     reason: null,
+    remove: null,
+    restore_backup: false,
   },
 ];
 
@@ -138,6 +146,8 @@ const forgex: CandidateView = {
   choices: [],
   doc: "https://helixscreen.org/guide/install-ad5x/",
   reason: "this installer cannot put HelixScreen on a FlashForge Adventurer 5X with Forge-X",
+  remove: null,
+  restore_backup: false,
 };
 
 const silent: CandidateView = {
@@ -154,6 +164,8 @@ const silent: CandidateView = {
   choices: [],
   doc: null,
   reason: null,
+  remove: null,
+  restore_backup: false,
 };
 
 /** Printers the installer turns away, one per guide section it can send the user to. */
@@ -217,12 +229,132 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   updated_to: null,
   finish_notes: [],
   set_aside: null,
+  task: "install",
   ...over,
 });
 
 const MB = 1000 * 1000;
 
+const GB = 1000 * MB;
+
+const q2Run = {
+  printer_name: "QIDI Q2",
+  address: "192.168.1.61",
+  host_name: "linaro-alip",
+  guide: "https://helixscreen.org/guide/install-q2/",
+};
+
+const backupParts = [
+  { part: "database" as const, files: 2, bytes: 48 * MB },
+  { part: "config" as const, files: 37, bytes: 2 * MB },
+  { part: "gcodes" as const, files: 112, bytes: 1.3 * GB },
+];
+
+const computerRoom = {
+  location: "/home/sam/.local/share/helixscreen-installer/backups",
+  free_bytes: 212 * GB,
+  need_all: 1.63 * GB,
+  need_small: 255 * MB,
+  fits_all: true,
+  fits_small: true,
+};
+
+const printerRoom = {
+  location: "/home/mks/printer_data/gcodes/.helix_backups",
+  free_bytes: 5.1 * GB,
+  need_all: 1.82 * GB,
+  need_small: 260 * MB,
+  fits_all: true,
+  fits_small: true,
+};
+
 const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
+  backup: {
+    event: {
+      event: "need_input",
+      prompt: "backup",
+      parts: backupParts,
+      computer: computerRoom,
+      printer: printerRoom,
+      printer_note: null,
+      short: null,
+    },
+    run: run({ ...q2Run, step: 2, total_steps: 6, step_kind: "backup", task: "remove" }),
+  },
+  backup_short: {
+    event: {
+      event: "need_input",
+      prompt: "backup",
+      parts: backupParts,
+      computer: { ...computerRoom, free_bytes: 600 * MB, fits_all: false },
+      printer: { ...printerRoom, free_bytes: 900 * MB, fits_all: false },
+      printer_note: null,
+      short: "This backup needs 1.6 GB; the folder has 600 MB free",
+    },
+    run: run({ ...q2Run, step: 2, total_steps: 6, step_kind: "backup", task: "remove" }),
+  },
+  backup_wipe: {
+    event: {
+      event: "need_input",
+      prompt: "backup",
+      parts: backupParts,
+      computer: computerRoom,
+      printer: null,
+      printer_note: "the removal resets the printer, which would erase a backup kept there",
+      short: null,
+    },
+    run: run({ ...q2Run, step: 2, total_steps: 6, step_kind: "backup", task: "remove" }),
+  },
+  restore_choose: {
+    event: {
+      event: "need_input",
+      prompt: "ask",
+      question: "Which backup should be written back to the printer?",
+      choices: [
+        { value: "backup-0", label: "2026-12-12 19:02 UTC, 1.4 GB on this computer: print history and settings, printer config and print files, made by this run" },
+        { value: "backup-1", label: "2026-12-03 14:40 UTC, 50 MB on the printer: print history and settings and printer config" },
+      ],
+    },
+    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),
+  },
+  restore_conflict: {
+    event: {
+      event: "need_input",
+      prompt: "ask",
+      question:
+        "2 files on the printer are newer than in the backup: printer.cfg, macros.cfg. Keep the printer's copies?",
+      choices: [
+        { value: "keep_newer", label: "Keep the printer's newer files" },
+        { value: "replace_newer", label: "Replace them with the backup" },
+      ],
+    },
+    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),
+  },
+  restore_progress: {
+    event: {
+      event: "progress",
+      step: 1,
+      total: 2,
+      title: "Restoring your backup",
+      detail: "37 of 151 files, 50 MB of 1.3 GB",
+      fraction: 0.04,
+    },
+    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", committed: true, task: "restore_backup" }),
+  },
+  removed: {
+    event: { event: "done" },
+    run: run({
+      ...q2Run,
+      step: 6,
+      total_steps: 6,
+      step_kind: null,
+      committed: true,
+      task: "remove",
+      finish_notes: [
+        { step: 2, text: "A backup of the print history and settings, printer config and print files is in /home/sam/.local/share/helixscreen-installer/backups/q2-20261212T190200Z", warn: false },
+      ],
+    }),
+  },
   confirm: {
     event: {
       event: "need_input",
@@ -612,6 +744,7 @@ export function install(): void {
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));
       }
       case "start_run":
+      case "start_task":
         return "run-mock";
       case "advance": {
         // Continuing a saved run from the resume banner opens it where it failed.

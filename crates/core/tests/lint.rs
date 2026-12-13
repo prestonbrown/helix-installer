@@ -1049,3 +1049,135 @@ fn keep_gcodes_needs_an_absolute_dir_and_a_plain_folder_name() {
         );
     }
 }
+
+fn service() -> Value {
+    json!({"stop": "systemctl stop moonraker", "start": "systemctl start moonraker"})
+}
+
+fn backup_step() -> Value {
+    json!({"type": "backup", "parts": ["database", "config"], "targets": ["computer"],
+           "moonraker": service()})
+}
+
+/// `base()` with a removal recipe (backup, then the uninstall) and a restore-from-backup
+/// recipe, at app version `version`.
+fn with_backups(version: &str) -> Value {
+    let mut v = base();
+    v["min_app_version"] = json!(version);
+    v["printers"][0]["remove"] = json!("remove");
+    v["printers"][0]["restores_to"] = json!({"remove": "the stock screen"});
+    v["printers"][0]["restore_backup"] = json!("put_back");
+    v["recipes"]["remove"] = json!([
+        backup_step(),
+        {"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": true}
+    ]);
+    v["recipes"]["put_back"] = json!([
+        {"type": "restore_backup", "moonraker": service(), "commits": true}
+    ]);
+    v
+}
+
+#[test]
+fn backup_recipes_lint_clean_at_the_app_version_that_runs_them() {
+    assert_eq!(run(with_backups("0.2.0"), false), []);
+}
+
+#[test]
+fn a_list_using_backup_steps_must_raise_min_app_version() {
+    let errs = run(with_backups("0.1.0"), false);
+    let subjects: Vec<&str> = errs.iter().map(|e| e.subject.as_str()).collect();
+    assert!(subjects.contains(&"remove"), "{errs:?}");
+    assert!(subjects.contains(&"put_back"), "{errs:?}");
+    assert!(subjects.contains(&"p1"), "{errs:?}");
+    assert!(
+        errs.iter()
+            .all(|e| e.message.contains("raise min_app_version from 0.1.0")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn printer_fields_alone_need_the_new_app() {
+    let mut v = base();
+    v["printers"][0]["restores_to"] = json!({"restore": "the stock screen"});
+    only(v, "needs installer 0.2.0");
+}
+
+#[test]
+fn a_removal_recipe_backs_up_before_it_changes_anything() {
+    let mut v = with_backups("0.2.0");
+    v["recipes"]["remove"] = json!([
+        {"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": true},
+        backup_step()
+    ]);
+    let errs = run(v, false);
+    assert!(
+        errs.iter()
+            .any(|e| e.subject == "remove" && e.message.contains("takes a backup step before")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.subject == "remove"
+                && e.message.contains("at or after the point of no return")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn restore_backup_names_a_recipe_that_writes_one_back() {
+    let mut v = with_backups("0.2.0");
+    v["printers"][0]["restore_backup"] = json!("restore");
+    v["recipes"].as_object_mut().unwrap().remove("put_back");
+    only(v, "has no restore_backup step");
+}
+
+#[test]
+fn restores_to_names_only_removal_recipes() {
+    let mut v = with_backups("0.2.0");
+    v["printers"][0]["restores_to"] = json!({"install": "the stock screen"});
+    only(v, "not its restore or remove recipe");
+}
+
+#[test]
+fn writing_a_backup_back_is_a_change_that_needs_the_commit() {
+    let mut v = with_backups("0.2.0");
+    v["recipes"]["put_back"] = json!([{"type": "restore_backup", "moonraker": service()}]);
+    only(v, "changes the printer but no step has commits: true");
+}
+
+#[test]
+fn backup_shapes_are_checked() {
+    for (step, needle) in [
+        (
+            json!({"type": "backup", "parts": [], "targets": ["computer"], "moonraker": service()}),
+            "at least one part",
+        ),
+        (
+            json!({"type": "backup", "parts": ["config"], "targets": ["printer"]}),
+            "printer_dir exactly when printer is a target",
+        ),
+        (
+            json!({"type": "backup", "parts": ["config"], "targets": ["printer"],
+                   "printer_dir": "backups"}),
+            "one hidden folder name",
+        ),
+        (
+            json!({"type": "backup", "parts": ["database"], "targets": ["computer"]}),
+            "moonraker stop and start",
+        ),
+        (
+            json!({"type": "backup", "parts": ["database"], "targets": ["computer"],
+                   "moonraker": service(), "db_dir": "rel/db"}),
+            "absolute path",
+        ),
+    ] {
+        let mut v = with_backups("0.2.0");
+        v["recipes"]["remove"][0] = step;
+        let errs = run(v, false);
+        assert!(
+            errs.iter().any(|e| e.message.contains(needle)),
+            "{needle}: {errs:?}"
+        );
+    }
+}

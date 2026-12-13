@@ -231,6 +231,36 @@ async fn upload_of_5mb_round_trips_byte_exact_through_cat() {
 }
 
 #[tokio::test]
+async fn download_of_a_binary_file_round_trips_byte_exact_and_a_missing_one_fails() {
+    let srv = TestServer::start(ServerCfg::default()).await;
+    std::fs::create_dir_all(srv.path("/usr/data/db dir")).unwrap();
+    let data: Vec<u8> = (0..3 * 1024 * 1024 + 11)
+        .map(|i| (i * 7 % 251) as u8)
+        .collect();
+    std::fs::write(srv.path("/usr/data/db dir/data.mdb"), &data).unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("data.mdb");
+
+    let c = client();
+    let mut s = connect(&c, &srv).await;
+    let n = s
+        .download("/usr/data/db dir/data.mdb", &local)
+        .await
+        .unwrap();
+    assert_eq!(n, data.len() as u64);
+    assert!(
+        std::fs::read(&local).unwrap() == data,
+        "downloaded bytes differ"
+    );
+
+    let err = s
+        .download("/usr/data/missing.db", &local_dir.path().join("x"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("No such file"), "{err}");
+}
+
+#[tokio::test]
 async fn upload_reports_a_short_remote_file() {
     let srv = TestServer::start(ServerCfg {
         truncate_uploads: true,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, nameLines, noAnswerLines, readyLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -18,6 +18,8 @@ const candidate = (over: Partial<CandidateView>): CandidateView => ({
   choices: [],
   doc: null,
   reason: null,
+  remove: null,
+  restore_backup: false,
   ...over,
 });
 
@@ -211,5 +213,12 @@ describe("the manual address help", () => {
   });
   it("always says what an address looks like", () => {
     expect(addressHelp(model("Look at the label."))).toMatch(/four numbers with dots/);
+  });
+});
+
+describe("the removal line on a card", () => {
+  it("says what the printer goes back to when the printer list says", () => {
+    expect(removeLine("QIDI's own screen")).toBe("Removing it backs up the printer, then puts back QIDI's own screen.");
+    expect(removeLine(null)).toBe("Removing it backs up the printer first.");
   });
 });

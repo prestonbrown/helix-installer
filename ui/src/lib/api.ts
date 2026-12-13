@@ -7,6 +7,7 @@ import type {
   AppInfo,
   CandidateView,
   Input,
+  Task,
   PrinterView,
   RunSummary,
 } from "./types";
@@ -89,6 +90,9 @@ export const addManualHost = (ip: string) => call<CandidateView>("add_manual_hos
 export const searchNetwork = (text: string) => call<CandidateView[]>("search_network", { text });
 export const startRun = (candidateKey: string, printerId?: string | null) =>
   call<string>("start_run", { candidateKey, printerId: printerId ?? null });
+/** Starts the printer's removal or restore-from-backup run. */
+export const startTask = (candidateKey: string, task: Task) =>
+  call<string>("start_task", { candidateKey, printerId: null, task });
 export const advance = (runId: string, input?: Input | null) =>
   call<AdvanceView>("advance", { runId, input: input ?? null });
 export const unfinishedRuns = () => call<RunSummary[]>("unfinished_runs");

@@ -22,6 +22,8 @@ struct MoonrakerState {
     json_files: HashMap<(String, String), Value>,
     gcodes: Vec<(String, String)>,
     upgrades: Vec<String>,
+    /// `get_json` answers by (addr, path).
+    json: HashMap<(String, String), Value>,
     /// Answers `printer_info` gives in turn, the last one repeated; `None` is unreachable.
     printer_info_script: HashMap<String, std::collections::VecDeque<Option<Value>>>,
     printer_info_calls: HashMap<String, u32>,
@@ -89,6 +91,10 @@ impl FakeMoonraker {
     }
     pub fn upgrades(&self) -> Vec<String> {
         lock(&self.state).upgrades.clone()
+    }
+    /// What `get_json(path)` answers for `addr`; an unset path is a 404.
+    pub fn set_json(&self, addr: &str, path: &str, v: Value) {
+        lock(&self.state).json.insert((addr.into(), path.into()), v);
     }
 }
 
@@ -161,6 +167,18 @@ impl Moonraker for FakeMoonraker {
         lock(&self.state).upgrades.push(name.into());
         Ok(())
     }
+    async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
+        let st = lock(&self.state);
+        if !st.printer_info.contains_key(&host.addr)
+            && !st.json.keys().any(|(a, _)| *a == host.addr)
+        {
+            return Err(TransportError::Unreachable);
+        }
+        st.json
+            .get(&(host.addr.clone(), path.to_string()))
+            .cloned()
+            .ok_or(TransportError::Http(404))
+    }
 }
 
 struct JobScript {
@@ -186,6 +204,8 @@ struct SshState {
     on_spawn: Option<SpawnHook>,
     calls: Vec<(String, Option<Vec<u8>>)>,
     uploads: Vec<(String, Vec<u8>)>,
+    /// What `download` reads, by remote path; every upload lands here too.
+    files: HashMap<String, Vec<u8>>,
     queued_jobs: Vec<QueuedJob>,
     jobs: HashMap<String, JobScript>,
     next_job: u32,
@@ -292,6 +312,12 @@ impl FakeSsh {
     /// (remote path, bytes) for every upload.
     pub fn uploads(&self) -> Vec<(String, Vec<u8>)> {
         lock(&self.state).uploads.clone()
+    }
+    /// A file `download` can read at `remote`.
+    pub fn put_file(&self, remote: &str, bytes: &[u8]) {
+        lock(&self.state)
+            .files
+            .insert(remote.into(), bytes.to_vec());
     }
 }
 
@@ -402,8 +428,21 @@ impl SshSession for FakeSshSession {
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()> {
         self.tick()?;
         let bytes = std::fs::read(local).map_err(|e| TransportError::Io(e.to_string()))?;
-        lock(&self.state).uploads.push((remote.into(), bytes));
+        let mut st = lock(&self.state);
+        st.files.insert(remote.into(), bytes.clone());
+        st.uploads.push((remote.into(), bytes));
         Ok(())
+    }
+
+    async fn download(&mut self, remote: &str, local: &Path) -> Result<u64> {
+        self.tick()?;
+        let bytes = lock(&self.state)
+            .files
+            .get(remote)
+            .cloned()
+            .ok_or_else(|| TransportError::Io(format!("cat: {remote}: No such file")))?;
+        std::fs::write(local, &bytes).map_err(|e| TransportError::Io(e.to_string()))?;
+        Ok(bytes.len() as u64)
     }
 
     async fn spawn_detached(

@@ -9,14 +9,18 @@ Staging holds every printer and recipe. manifest/publish.json names what is publ
           "recipes": ["<recipe>", ...],        staging choices naming these are kept
           "route": {"<recipe>": "<recipe>"},   a staging choice naming the key is kept with the
                                                value as its recipe; the value must be published
-          "verified": {...}                    the printer's verified record: one run per
+          "verified": {...},                   the printer's verified record: one run per
                                                hardware run, each with the recipe_sha256 it ran
                                                (manifest-lint --digests), and awaiting_rerun for
                                                offered recipes changed since
+          "tasks": ["remove", "restore_backup"] the printer's removal (`remove`, `restores_to`)
+                                               and restore-from-backup runs to publish; left
+                                               out, the published printer has neither
       },
       "<printer id>": {"refuse": true},        published as refused: identified, installs nothing
       "<refused staging printer>": {}          copied as it is
   },
+  "min_app_version": "0.1.0",                  the published list's; staging's when left out
   "notes": ["..."]}                            for the people editing it; not published
 
 Every other staging choice is dropped, so identification refuses that state with the printer's
@@ -34,8 +38,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SPEC_KEYS = {"recipes", "route", "verified", "refuse"}
-TOP_KEYS = {"printers", "notes"}
+SPEC_KEYS = {"recipes", "route", "verified", "refuse", "tasks"}
+TOP_KEYS = {"printers", "notes", "min_app_version"}
+TASKS = {"remove", "restore_backup"}
 
 
 class SpecError(Exception):
@@ -76,6 +81,16 @@ def step_artifacts(s):
     return []
 
 
+def drop_tasks(out, tasks):
+    """Leaves only the printer's tasks the selection publishes."""
+    if "remove" not in tasks:
+        out.pop("remove", None)
+        out.pop("restores_to", None)
+    if "restore_backup" not in tasks:
+        out.pop("restore_backup", None)
+    return out
+
+
 def publish_printer(p, sel):
     unknown = set(sel) - SPEC_KEYS
     if unknown:
@@ -92,9 +107,15 @@ def publish_printer(p, sel):
         out["recipes"] = []
         out.pop("restore", None)
         out.pop("verified", None)
-        return out
+        return drop_tasks(out, set())
     keep = sel.get("recipes", [])
     route = sel.get("route", {})
+    tasks = set(sel.get("tasks", []))
+    if tasks - TASKS:
+        raise SpecError(f"{p['id']}: unknown tasks {sorted(tasks - TASKS)}")
+    for t in tasks:
+        if t not in p:
+            raise SpecError(f"{p['id']}: staging gives it no {t}")
     if not keep:
         raise SpecError(f"{p['id']}: name the recipes to publish, or publish it refused")
     if "verified" not in sel:
@@ -116,7 +137,7 @@ def publish_printer(p, sel):
         elif c["recipe"] in route:
             out["recipes"].append({"when": copy.deepcopy(c["when"]), "recipe": route[c["recipe"]]})
     out["verified"] = copy.deepcopy(sel["verified"])
-    return out
+    return drop_tasks(out, tasks)
 
 
 def build(staging, spec, img_root):
@@ -132,7 +153,8 @@ def build(staging, spec, img_root):
     printers = [publish_printer(p, sel[p["id"]]) for p in staging["printers"] if p["id"] in sel]
     reached = []
     for p in printers:
-        for r in [c["recipe"] for c in p["recipes"]] + restore_recipes(p.get("restore")):
+        tasks = restore_recipes(p.get("remove")) + restore_recipes(p.get("restore_backup"))
+        for r in [c["recipe"] for c in p["recipes"]] + restore_recipes(p.get("restore")) + tasks:
             if r not in reached:
                 reached.append(r)
     recipes = {
@@ -144,7 +166,7 @@ def build(staging, spec, img_root):
     artifacts = {k: copy.deepcopy(v) for k, v in staging["artifacts"].items() if k in used}
     return {
         "manifest_version": staging["manifest_version"],
-        "min_app_version": staging["min_app_version"],
+        "min_app_version": spec.get("min_app_version", staging["min_app_version"]),
         "printers": printers,
         "artifacts": artifacts,
         "recipes": recipes,
