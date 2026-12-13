@@ -798,6 +798,13 @@ async fn follow(
                 None => progress(run.title().into(), None),
             }
         }
+        // `install.sh --uninstall` replaces the exit trap that sends the result line, so a
+        // clean exit is the only success it reports.
+        Followed::Exited(0) if run.mode == Mode::Uninstall => {
+            job::ended(ctx, running, true).await;
+            remove_uploaded(ctx).await;
+            StepOutcome::Done
+        }
         Followed::Exited(code) => {
             job::ended(ctx, running, false).await;
             remove_uploaded(ctx).await;

@@ -689,6 +689,47 @@ async fn a_job_that_exits_without_a_result_fails() {
     assert!(reason.contains("syntax error"), "{reason}");
 }
 
+#[tokio::test]
+async fn an_uninstall_that_exits_cleanly_without_a_result_is_done_an_install_is_not() {
+    // `install.sh --uninstall` names its platform, removes HelixScreen and exits 0 without
+    // a result line (every released install.sh up to v1.1.3).
+    let uninstalled =
+        "HelixScreen uninstaller\n    Removed ~/helixscreen\nHelixScreen uninstalled.\n";
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (uninstalled, Some(0)),
+    ]);
+    let steps = json!([{ "type": "helix_install", "platform": "pi", "uninstall": true }]);
+    let mut r = f.runner("root", steps, json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (uninstalled, Some(0)),
+    ]);
+    let mut r = f.runner("root", install_step(json!("pi")), json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        failure(&ev).contains("without reporting a result"),
+        "{ev:?}"
+    );
+
+    // An uninstall that exits with an error still fails.
+    let f = Fakes::standard(&["pi"]);
+    f.ssh
+        .script_job(vec![(&pl(&["platform", "pi"]), None), ("boom\n", Some(1))]);
+    let steps = json!([{ "type": "helix_install", "platform": "pi", "uninstall": true }]);
+    let mut r = f.runner("root", steps, json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        failure(&ev).contains("without reporting a result"),
+        "{ev:?}"
+    );
+}
+
 fn out_ok() -> ExecOutput {
     ExecOutput {
         stdout: String::new(),
