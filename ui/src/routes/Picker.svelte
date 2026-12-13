@@ -198,6 +198,10 @@
               <p class="status ok">{readyLine(c)}</p>
               {#if c.remove}<p class="muted small">{removeLine(c.remove.restores_to)}</p>{/if}
             {:else if c.status === "choose"}
+              {#if c.helix_version !== null}
+                <p class="status ok">{readyLine(c)}</p>
+                {#if c.remove}<p class="muted small">{removeLine(c.remove.restores_to)}</p>{/if}
+              {/if}
               <p class="status">Which model is this?</p>
               <div class="choices">
                 {#each c.choices as p (p.id)}
@@ -221,10 +225,12 @@
             {/if}
           </div>
           <div class="go">
-            {#if c.status === "ready"}
-              <button class="primary" disabled={busy !== null} onclick={() => start(c.key)}>
-                {startLabel(c)}
-              </button>
+            {#if c.status === "ready" || c.status === "choose"}
+              {#if c.status === "ready"}
+                <button class="primary" disabled={busy !== null} onclick={() => start(c.key)}>
+                  {startLabel(c)}
+                </button>
+              {/if}
               {#if c.remove}
                 <button disabled={busy !== null} onclick={() => startTask(c.key, "remove")}>Remove HelixScreen</button>
               {/if}

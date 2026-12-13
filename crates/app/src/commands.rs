@@ -208,6 +208,33 @@ pub enum Task {
     RestoreBackup,
 }
 
+/// The recipe that does `task` on a printer that is any of `ids`, when they all name the same
+/// one, with the first model's id; `None` when one has none or they differ.
+fn shared_task(
+    m: &Manifest,
+    ids: &[String],
+    facts: &Facts,
+    task: Task,
+) -> Option<(String, String)> {
+    let recipe = |id: &str| {
+        match task {
+            Task::Remove => remove_for(m, id, facts),
+            Task::RestoreBackup => m
+                .printers
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.restore_backup.clone()),
+        }
+        .filter(|r| m.recipes.contains_key(r))
+    };
+    let first = ids.first()?;
+    let r = recipe(first)?;
+    ids[1..]
+        .iter()
+        .all(|id| recipe(id).as_ref() == Some(&r))
+        .then(|| (first.clone(), r))
+}
+
 /// Where a run stands, sent with every event.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunInfo {
@@ -715,24 +742,32 @@ impl AppCore {
                     view.name = p.name.clone();
                     view.photo = p.photo.clone();
                 }
-                view.restore_backup = printer(&printer_id).is_some_and(|p| {
-                    p.restore_backup
-                        .as_ref()
-                        .is_some_and(|r| m.recipes.contains_key(r))
-                });
+                let ids = [printer_id.clone()];
+                view.restore_backup = shared_task(m, &ids, &c.facts, Task::RestoreBackup).is_some();
                 if let StartState::Helix(v) = start_state(&c.facts) {
                     view.helix_version = Some(v);
-                    view.remove = remove_for(m, &printer_id, &c.facts)
-                        .filter(|r| m.recipes.contains_key(r))
-                        .map(|r| RemoveView {
-                            restores_to: printer(&printer_id)
-                                .and_then(|p| p.restores_to.get(&r).cloned()),
+                    view.remove =
+                        shared_task(m, &ids, &c.facts, Task::Remove).map(|(id, r)| RemoveView {
+                            restores_to: printer(&id).and_then(|p| p.restores_to.get(&r).cloned()),
                         });
                 }
                 view.printer_id = Some(printer_id);
                 view.status = CandidateStatus::Ready;
             }
             Identified::Ambiguous { candidates } => {
+                // What every model it could be does alike needs no answer from the user.
+                view.restore_backup =
+                    shared_task(m, &candidates, &c.facts, Task::RestoreBackup).is_some();
+                if let StartState::Helix(v) = start_state(&c.facts) {
+                    view.helix_version = Some(v);
+                    view.remove =
+                        shared_task(m, &candidates, &c.facts, Task::Remove).map(|(id, r)| {
+                            RemoveView {
+                                restores_to: printer(&id)
+                                    .and_then(|p| p.restores_to.get(&r).cloned()),
+                            }
+                        });
+                }
                 view.status = CandidateStatus::Choose;
                 view.choices = candidates
                     .iter()
@@ -898,9 +933,18 @@ impl AppCore {
     ) -> Result<String, CommandError> {
         let m = self.manifest().await?;
         let c = self.candidate(candidate_key)?;
-        let printer_id = match (printer_id, identify(&m.manifest, &c.facts)) {
-            (Some(id), _) => id.to_string(),
-            (None, Identified::Recipe { printer_id, .. }) => printer_id,
+        let ids = match (printer_id, identify(&m.manifest, &c.facts)) {
+            (Some(id), _) => vec![id.to_string()],
+            (None, Identified::Recipe { printer_id, .. }) => vec![printer_id],
+            (None, Identified::Ambiguous { candidates }) => {
+                if shared_task(&m.manifest, &candidates, &c.facts, task).is_none() {
+                    return Err(CommandError::new(
+                        ErrorKind::ChooseModel,
+                        "the models this printer could be do this differently",
+                    ));
+                }
+                candidates
+            }
             (None, _) => {
                 return Err(CommandError::new(
                     ErrorKind::ChooseModel,
@@ -908,13 +952,8 @@ impl AppCore {
                 ))
             }
         };
-        let printer = m.manifest.printers.iter().find(|p| p.id == printer_id);
-        let recipe = match task {
-            Task::Remove => remove_for(&m.manifest, &printer_id, &c.facts),
-            Task::RestoreBackup => printer.and_then(|p| p.restore_backup.clone()),
-        }
-        .filter(|r| m.manifest.recipes.contains_key(r));
-        let Some(recipe_id) = recipe else {
+        let printer = m.manifest.printers.iter().find(|p| p.id == ids[0]);
+        let Some((printer_id, recipe_id)) = shared_task(&m.manifest, &ids, &c.facts, task) else {
             return Err(CommandError {
                 kind: ErrorKind::Unsupported,
                 message: "the printer list has no way to do this on this printer".into(),

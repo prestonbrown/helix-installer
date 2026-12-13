@@ -1079,6 +1079,75 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
     );
 }
 
+/// `write_manifest_with_tasks` plus a second model, `pi_pro`, that identifies like `pi`, with
+/// `remove` as its removal recipe.
+fn tasks_core_two_models(f: &Fakes, data: &Path, src: &Path, remove: &str) -> AppCore {
+    let path = write_manifest_with_tasks(src);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut pro = v["printers"][2].clone();
+    pro["id"] = json!("pi_pro");
+    pro["name"] = json!("Pi Pro");
+    pro["remove"] = json!(remove);
+    pro["restores_to"] = json!({ remove: "the screen it had before" });
+    v["printers"].as_array_mut().unwrap().push(pro);
+    v["recipes"]["remove_other"] = v["recipes"]["remove"].clone();
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                          "helix_installed": true, "helix_version": "1.1.0" })),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(f, data, Some(path))
+    })
+}
+
+#[tokio::test]
+async fn a_printer_of_either_model_shows_helixscreen_and_offers_the_removal_both_share() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core_two_models(&f, data.path(), src.path(), "remove");
+    let views = c.discover().await.unwrap();
+    let v = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(v["status"], "choose", "{v}");
+    assert_eq!(v["helix_version"], "1.1.0", "{v}");
+    assert_eq!(
+        v["remove"]["restores_to"], "the screen it had before",
+        "{v}"
+    );
+    assert_eq!(v["restore_backup"], true, "{v}");
+    let run = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("remove")).unwrap(),
+        )
+        .await
+        .unwrap();
+    let view = c.advance(&run, None).await.unwrap();
+    assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
+
+    // Models that remove it differently: the card cannot pick one for the user.
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = tasks_core_two_models(&f, data.path(), src.path(), "remove_other");
+    let views = c.discover().await.unwrap();
+    let v = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(v["helix_version"], "1.1.0", "{v}");
+    assert!(v["remove"].is_null(), "{v}");
+    let err = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("remove")).unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::ChooseModel);
+}
+
 #[tokio::test]
 async fn a_printer_with_only_a_restore_recipe_offers_no_removal_and_refuses_one() {
     let f = Fakes::new();
