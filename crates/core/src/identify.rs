@@ -254,7 +254,18 @@ pub fn identify(m: &Manifest, f: &Facts) -> Identified {
 /// printer is unknown, refused or no choice matches.
 pub fn restore_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<String> {
     let printer = m.printers.iter().find(|p| p.id == printer_id)?;
-    match printer.restore.as_ref()? {
+    pick(printer.restore.as_ref()?, f)
+}
+
+/// The recipe "Remove HelixScreen" runs on this printer: its `remove` choice, else its
+/// `restore`.
+pub fn remove_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<String> {
+    let printer = m.printers.iter().find(|p| p.id == printer_id)?;
+    pick(printer.remove.as_ref().or(printer.restore.as_ref())?, f)
+}
+
+fn pick(sel: &RestoreSel, f: &Facts) -> Option<String> {
+    match sel {
         RestoreSel::Recipe(r) => Some(r.clone()),
         RestoreSel::ByFacts(choices) => {
             let facts = with_state(f);

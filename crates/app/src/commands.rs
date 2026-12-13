@@ -17,20 +17,24 @@
 
 use async_trait::async_trait;
 use helix_installer_core::app_log::AppLog;
+use helix_installer_core::backup::SystemDisk;
 use helix_installer_core::bundle::support_bundle_with_app_log;
 use helix_installer_core::discovery::{self, Candidate};
 use helix_installer_core::facts::Facts;
-use helix_installer_core::identify::{identify, identify_as, start_state, Identified, StartState};
+use helix_installer_core::identify::{
+    identify, identify_as, remove_for, start_state, Identified, StartState,
+};
 use helix_installer_core::manifest::{
     verify_and_parse, Channel, Manifest, ManifestCache, SignedManifest, Verified,
 };
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Runner};
+use helix_installer_core::steps::backup::BackupHost;
 use helix_installer_core::steps::keep_gcodes;
 use helix_installer_core::steps::UPDATED_TO_FACT;
 use helix_installer_core::transport::Env;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
@@ -173,6 +177,26 @@ pub struct CandidateView {
     pub choices: Vec<PrinterView>,
     pub doc: Option<String>,
     pub reason: Option<String>,
+    /// "Remove HelixScreen" is offered: HelixScreen is installed and the printer has a way back.
+    pub remove: Option<RemoveView>,
+    /// "Restore from a backup" is offered.
+    pub restore_backup: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoveView {
+    /// What the removal puts back in HelixScreen's place, when the printer list says.
+    pub restores_to: Option<String>,
+}
+
+/// A run on an identified printer other than its install or update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Task {
+    /// Uninstall HelixScreen, backing up first.
+    Remove,
+    /// Write a backup this app made back to the printer.
+    RestoreBackup,
 }
 
 /// Where a run stands, sent with every event.
@@ -201,6 +225,43 @@ pub struct RunInfo {
     pub finish_notes: Vec<FinishNote>,
     /// Print files this run set aside on the printer and has not put back yet.
     pub set_aside: Option<SetAside>,
+    /// What the run does.
+    pub task: RunKind,
+}
+
+/// What a run does, from the recipe it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunKind {
+    /// Installs or updates HelixScreen.
+    Install,
+    /// Takes HelixScreen off, back to what the printer ran before.
+    Remove,
+    /// Writes a backup back to the printer.
+    RestoreBackup,
+}
+
+fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
+    let Some(p) = m.printers.iter().find(|p| p.id == printer_id) else {
+        return RunKind::Install;
+    };
+    if p.recipes.iter().any(|c| c.recipe == recipe_id) {
+        return RunKind::Install;
+    }
+    if p.restore_backup.as_deref() == Some(recipe_id) {
+        return RunKind::RestoreBackup;
+    }
+    let removes = p
+        .remove
+        .iter()
+        .chain(p.restore.iter())
+        .flat_map(|r| r.recipes())
+        .any(|r| r == recipe_id);
+    if removes {
+        RunKind::Remove
+    } else {
+        RunKind::Install
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -377,6 +438,7 @@ fn run_info(r: &Runner) -> RunInfo {
         finish_notes: state.finish_notes.clone(),
         set_aside: keep_gcodes::set_aside_pending(&state.facts)
             .map(|(count, path)| SetAside { count, path }),
+        task: run_kind(m, &state.printer_id, &state.recipe_id),
     }
 }
 
@@ -457,6 +519,15 @@ impl AppCore {
 
     fn cache_dir(&self) -> PathBuf {
         self.cfg.data_dir.join("downloads")
+    }
+
+    /// Backups this app makes live in `backups/` under its data folder, unless the user picks
+    /// another folder for one.
+    fn backup_host(&self) -> BackupHost {
+        BackupHost {
+            dir: self.cfg.data_dir.join("backups"),
+            disk: Arc::new(SystemDisk),
+        }
     }
 
     fn manifest_cache(&self) -> ManifestCache {
@@ -589,6 +660,8 @@ impl AppCore {
             choices: Vec::new(),
             doc: None,
             reason: None,
+            remove: None,
+            restore_backup: false,
         };
         match identify(m, &c.facts) {
             Identified::Recipe { printer_id, .. } => {
@@ -596,11 +669,22 @@ impl AppCore {
                     view.name = p.name.clone();
                     view.photo = p.photo.clone();
                 }
-                view.printer_id = Some(printer_id);
-                view.status = CandidateStatus::Ready;
+                view.restore_backup = printer(&printer_id).is_some_and(|p| {
+                    p.restore_backup
+                        .as_ref()
+                        .is_some_and(|r| m.recipes.contains_key(r))
+                });
                 if let StartState::Helix(v) = start_state(&c.facts) {
                     view.helix_version = Some(v);
+                    view.remove = remove_for(m, &printer_id, &c.facts)
+                        .filter(|r| m.recipes.contains_key(r))
+                        .map(|r| RemoveView {
+                            restores_to: printer(&printer_id)
+                                .and_then(|p| p.restores_to.get(&r).cloned()),
+                        });
                 }
+                view.printer_id = Some(printer_id);
+                view.status = CandidateStatus::Ready;
             }
             Identified::Ambiguous { candidates } => {
                 view.status = CandidateStatus::Choose;
@@ -721,6 +805,52 @@ impl AppCore {
                 })
             }
         };
+        self.begin(&m, c, printer_id, recipe_id).await
+    }
+
+    /// Starts `task` on the candidate, which must be identified (or `printer_id` given): the
+    /// printer's removal recipe, or its restore-from-backup recipe.
+    pub async fn start_task(
+        &self,
+        candidate_key: &str,
+        printer_id: Option<&str>,
+        task: Task,
+    ) -> Result<String, CommandError> {
+        let m = self.manifest().await?;
+        let c = self.candidate(candidate_key)?;
+        let printer_id = match (printer_id, identify(&m.manifest, &c.facts)) {
+            (Some(id), _) => id.to_string(),
+            (None, Identified::Recipe { printer_id, .. }) => printer_id,
+            (None, _) => {
+                return Err(CommandError::new(
+                    ErrorKind::ChooseModel,
+                    "this printer is not identified",
+                ))
+            }
+        };
+        let printer = m.manifest.printers.iter().find(|p| p.id == printer_id);
+        let recipe = match task {
+            Task::Remove => remove_for(&m.manifest, &printer_id, &c.facts),
+            Task::RestoreBackup => printer.and_then(|p| p.restore_backup.clone()),
+        }
+        .filter(|r| m.manifest.recipes.contains_key(r));
+        let Some(recipe_id) = recipe else {
+            return Err(CommandError {
+                kind: ErrorKind::Unsupported,
+                message: "the printer list has no way to do this on this printer".into(),
+                doc: printer.map(|p| p.fallback.doc.clone()),
+            });
+        };
+        self.begin(&m, c, printer_id, recipe_id).await
+    }
+
+    async fn begin(
+        &self,
+        m: &SignedManifest,
+        c: Candidate,
+        printer_id: String,
+        recipe_id: String,
+    ) -> Result<String, CommandError> {
         let run_id = self.new_run_id();
         let state = RunState::new(&run_id, printer_id, recipe_id, c.host, c.facts);
         let runner = Runner::start(
@@ -733,7 +863,8 @@ impl AppCore {
             state,
         )
         .map_err(storage)?
-        .with_cache_dir(self.cache_dir());
+        .with_cache_dir(self.cache_dir())
+        .with_backups(self.backup_host());
         let runner = self.with_channel(runner);
         self.log(
             &format!(
@@ -778,7 +909,8 @@ impl AppCore {
             }
             _ => storage(e),
         })?
-        .with_cache_dir(self.cache_dir());
+        .with_cache_dir(self.cache_dir())
+        .with_backups(self.backup_host());
         let runner = self.with_channel(runner);
         let shared = Arc::new(Mutex::new(runner));
         runs.insert(run_id.to_string(), shared.clone());
@@ -940,6 +1072,17 @@ pub mod ipc {
         printer_id: Option<String>,
     ) -> Result<String, CommandError> {
         core.start_run(&candidate_key, printer_id.as_deref()).await
+    }
+
+    #[tauri::command]
+    pub async fn start_task(
+        core: Core<'_>,
+        candidate_key: String,
+        printer_id: Option<String>,
+        task: Task,
+    ) -> Result<String, CommandError> {
+        core.start_task(&candidate_key, printer_id.as_deref(), task)
+            .await
     }
 
     #[tauri::command]

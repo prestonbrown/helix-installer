@@ -65,15 +65,30 @@ pub struct Room {
     pub need_all: u64,
     /// What the database and config alone need there.
     pub need_small: u64,
+    /// A backup of every part fits.
+    pub fits_all: bool,
+    /// The database and config alone fit.
+    pub fits_small: bool,
 }
 
 impl Room {
+    fn new(location: String, free_bytes: Option<u64>, need_all: u64, need_small: u64) -> Room {
+        let fits = |need: u64| free_bytes.is_some_and(|f| f >= need);
+        Room {
+            fits_all: fits(need_all),
+            fits_small: fits(need_small),
+            location,
+            free_bytes,
+            need_all,
+            need_small,
+        }
+    }
+
     fn fits(&self, scope: Scope) -> bool {
-        let need = match scope {
-            Scope::All => self.need_all,
-            Scope::DatabaseAndConfig => self.need_small,
-        };
-        self.free_bytes.is_some_and(|f| f >= need)
+        match scope {
+            Scope::All => self.fits_all,
+            Scope::DatabaseAndConfig => self.fits_small,
+        }
     }
 }
 
@@ -615,12 +630,12 @@ async fn rooms(
     let all = survey.bytes(Scope::All);
     let small = survey.bytes(Scope::DatabaseAndConfig);
     let dir = folder.map_or_else(|| host.dir.clone(), PathBuf::from);
-    let computer = Room {
-        location: dir.display().to_string(),
-        free_bytes: host_free(host.disk.as_ref(), &dir).ok(),
-        need_all: host_need(all),
-        need_small: host_need(small),
-    };
+    let computer = Room::new(
+        dir.display().to_string(),
+        host_free(host.disk.as_ref(), &dir).ok(),
+        host_need(all),
+        host_need(small),
+    );
     let Some(pdir) = spec
         .printer_dir
         .filter(|_| spec.targets.contains(&Target::Printer))
@@ -648,12 +663,7 @@ async fn rooms(
             )
         }
     };
-    let room = Room {
-        location: place,
-        free_bytes: Some(free),
-        need_all: printer_need(all),
-        need_small: printer_need(small),
-    };
+    let room = Room::new(place, Some(free), printer_need(all), printer_need(small));
     if !room.fits(Scope::DatabaseAndConfig) {
         let note = short_text("backup", room.need_small, "the printer", free);
         return (computer, None, Some(note));
