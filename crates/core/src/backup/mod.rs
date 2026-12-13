@@ -1127,6 +1127,15 @@ pub async fn plan_restore(
         let (_, real_root) = &roots[&f.part];
         check_target(f.part, &to, &real, real_root, &mounts)?;
         if f.part != Part::Database {
+            // Same size and modification time as the backup's copy: the file is as it was
+            // backed up and is left alone, which also spares files the login cannot write
+            // (a root-owned MCU_ID.cfg on a QIDI).
+            if there
+                .as_ref()
+                .is_some_and(|now| now.size == f.size && now.modified == f.modified)
+            {
+                continue;
+            }
             if let Some(now) = there {
                 // Only a newer file is hashed: an older one is replaced whatever it holds.
                 let newer = now.modified > f.modified;

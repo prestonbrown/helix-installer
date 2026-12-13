@@ -630,6 +630,8 @@ async fn a_damaged_backup_file_stops_the_restore_and_moonraker_runs_again() {
         panic!()
     };
     std::fs::write(dir.join("config/printer.cfg"), b"tampered").unwrap();
+    // Older on the printer than the backup's copy, so the backup's copy is written back.
+    p.put(&format!("{CFG}/printer.cfg"), b"[printer]\n", 50);
     let err = restore_all(&mut p, &found, false).await.unwrap_err();
     assert!(err.contains("is damaged"), "{err}");
     assert!(p.m().running);
@@ -1307,6 +1309,43 @@ mod local_shell {
     }
 
     #[tokio::test]
+    async fn a_restore_leaves_files_that_match_the_backup_alone_even_when_it_cannot_write_them() {
+        // A QIDI keeps a root-owned MCU_ID.cfg in the config folder that its login cannot write.
+        use std::os::unix::fs::PermissionsExt;
+        let lab = Lab::new();
+        std::fs::write(lab.printer.join("config/mcu_id.cfg"), "[mcu]\n").unwrap();
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+
+        let locked = lab.printer.join("config/mcu_id.cfg");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::write(lab.printer.join("database/moonraker-sql.db"), "fresh").unwrap();
+        std::fs::remove_file(lab.printer.join("config/printer.cfg")).unwrap();
+
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = settle(&mut r, None).await else {
+            panic!("no backup listed")
+        };
+        let ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert_eq!(
+            std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
+            "[printer]\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(lab.printer.join("database/moonraker-sql.db")).unwrap(),
+            "history"
+        );
+    }
+
+    #[tokio::test]
     async fn a_backup_taken_earlier_in_the_run_says_so() {
         let lab = Lab::new();
         let mut steps = lab.backup_recipe(json!(["computer"]));
@@ -1598,10 +1637,16 @@ mod local_shell {
 
     /// A backup on the computer, then a runner at the start of a restore of it, its backup chosen.
     async fn restore_started(lab: &Lab, service: Value) -> Runner {
+        restore_started_after(lab, service, || {}).await
+    }
+
+    /// Backs up, runs `between`, then starts a restore of that backup.
+    async fn restore_started_after(lab: &Lab, service: Value, between: impl FnOnce()) -> Runner {
         let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
         backup_prompt(&settle(&mut r, None).await);
         let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
         assert!(matches!(ev, Event::Done), "{ev:?}");
+        between();
         let restore = json!([
             {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
             {"type": "restore_backup", "moonraker": service, "commits": true},
@@ -1682,7 +1727,18 @@ mod local_shell {
         let lab = Lab::new();
         // The config is written after the database, and this time it cannot be.
         let cfg = lab.printer.join("config/printer.cfg");
-        let mut r = restore_started(&lab, lab.service()).await;
+        let mut r = restore_started_after(&lab, lab.service(), || {
+            // Changed since the backup, but older, so it is written back without a question.
+            std::fs::write(&cfg, "[printer]\nchanged\n").unwrap();
+            let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+            std::fs::File::options()
+                .write(true)
+                .open(&cfg)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        })
+        .await;
         std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
         let ev = settle(&mut r, None).await;
         std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
