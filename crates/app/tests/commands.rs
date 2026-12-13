@@ -1035,6 +1035,52 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
 }
 
 #[tokio::test]
+async fn a_printer_with_only_a_restore_recipe_offers_no_removal_and_refuses_one() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut v = manifest_json();
+    v["min_app_version"] = json!("0.2.0");
+    let pi = &mut v["printers"][2];
+    pi["recipes"] = json!([
+        { "when": { "state": "modded:moonraker" }, "recipe": "shell" },
+        { "when": { "state": { "prefix": "helix" } }, "recipe": "shell" }
+    ]);
+    pi["restore"] = json!("reflash");
+    v["recipes"]["reflash"] = json!([
+        { "type": "helix_install", "platform": "pi", "uninstall": true, "commits": true }
+    ]);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(src.path().join("manifest.json"), &bytes).unwrap();
+    std::fs::write(src.path().join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    let c = AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                          "helix_installed": true, "helix_version": "1.1.0" })),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(
+            &f,
+            data.path(),
+            Some(src.path().join("manifest.json").to_string_lossy().into_owned()),
+        )
+    });
+    let views = c.discover().await.unwrap();
+    let view = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(view["status"], "ready", "{view}");
+    assert!(view["remove"].is_null(), "{view}");
+    let err = c
+        .start_task(
+            &views[0].key,
+            None,
+            serde_json::from_value(json!("remove")).unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+}
+
+#[tokio::test]
 async fn without_helixscreen_nothing_is_offered_for_removal() {
     let f = Fakes::new();
     let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

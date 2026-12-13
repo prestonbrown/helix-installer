@@ -269,11 +269,11 @@ pub fn restore_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<String> 
     pick(printer.restore.as_ref()?, f)
 }
 
-/// The recipe "Remove HelixScreen" runs on this printer: its `remove` choice, else its
-/// `restore`.
+/// The recipe "Remove HelixScreen" runs on this printer: its `remove` choice only. A
+/// `restore` recipe is never a removal: it skips the backup and may reflash the printer.
 pub fn remove_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<String> {
     let printer = m.printers.iter().find(|p| p.id == printer_id)?;
-    pick(printer.remove.as_ref().or(printer.restore.as_ref())?, f)
+    pick(printer.remove.as_ref()?, f)
 }
 
 fn pick(sel: &RestoreSel, f: &Facts) -> Option<String> {
