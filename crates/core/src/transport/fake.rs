@@ -32,6 +32,17 @@ struct MoonrakerState {
     down_for: HashMap<String, u32>,
     /// A G-code script that restarts the printer, and for how many `printer_info` calls.
     restart_gcode: Option<(String, u32)>,
+    /// The one port Moonraker serves on, per address; unlisted addresses answer on any port.
+    port: HashMap<String, u16>,
+}
+
+impl MoonrakerState {
+    /// The host's address and port reach no Moonraker: its address serves on another port.
+    fn shut(&self, host: &Host) -> bool {
+        self.port
+            .get(&host.addr)
+            .is_some_and(|p| *p != host.moonraker_port)
+    }
 }
 
 /// Canned JSON per host address; a host with nothing registered is unreachable.
@@ -43,6 +54,10 @@ pub struct FakeMoonraker {
 impl FakeMoonraker {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Moonraker at `addr` answers only on `port`.
+    pub fn serve_on_port(&self, addr: &str, port: u16) {
+        lock(&self.state).port.insert(addr.into(), port);
     }
     pub fn set_printer_info(&self, addr: &str, v: Value) {
         lock(&self.state).printer_info.insert(addr.into(), v);
@@ -110,6 +125,9 @@ impl FakeMoonraker {
 impl Moonraker for FakeMoonraker {
     async fn printer_info(&self, host: &Host) -> Result<Value> {
         let mut st = lock(&self.state);
+        if st.shut(host) {
+            return Err(TransportError::Unreachable);
+        }
         *st.printer_info_calls.entry(host.addr.clone()).or_default() += 1;
         if let Some(n) = st.down_for.get_mut(&host.addr).filter(|n| **n > 0) {
             *n -= 1;
@@ -129,22 +147,31 @@ impl Moonraker for FakeMoonraker {
             .ok_or(TransportError::Unreachable)
     }
     async fn system_info(&self, host: &Host) -> Result<Value> {
-        lock(&self.state)
-            .system_info
+        let st = lock(&self.state);
+        if st.shut(host) {
+            return Err(TransportError::Unreachable);
+        }
+        st.system_info
             .get(&host.addr)
             .cloned()
             .ok_or(TransportError::Unreachable)
     }
     async fn update_status(&self, host: &Host) -> Result<Value> {
-        lock(&self.state)
-            .update_status
+        let st = lock(&self.state);
+        if st.shut(host) {
+            return Err(TransportError::Unreachable);
+        }
+        st.update_status
             .get(&host.addr)
             .cloned()
             .ok_or(TransportError::Unreachable)
     }
     async fn objects_list(&self, host: &Host) -> Result<Value> {
-        lock(&self.state)
-            .objects_list
+        let st = lock(&self.state);
+        if st.shut(host) {
+            return Err(TransportError::Unreachable);
+        }
+        st.objects_list
             .get(&host.addr)
             .cloned()
             .ok_or(TransportError::Unreachable)

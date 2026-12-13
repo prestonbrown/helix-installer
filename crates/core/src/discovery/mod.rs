@@ -117,6 +117,23 @@ pub fn manual_host(ip: &str) -> Result<Host> {
         .map_err(|_| TransportError::Protocol(format!("not an IP address: {ip:?}")))
 }
 
+/// What Moonraker at the typed `host` says, asked on 7125 and then on the web port; the host
+/// comes back with the port that answered, or unchanged when neither did.
+pub async fn probe_typed_host(mr: &dyn Moonraker, mut host: Host) -> (Host, Option<Facts>) {
+    if let Some(f) = probe_host(mr, &host).await {
+        return (host, Some(f));
+    }
+    let usual = host.moonraker_port;
+    host.moonraker_port = sweep::WEB_PORT;
+    match probe_host(mr, &host).await {
+        Some(f) => (host, Some(f)),
+        None => {
+            host.moonraker_port = usual;
+            (host, None)
+        }
+    }
+}
+
 /// The printers answering on Moonraker's port in the one network the user typed.
 pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Vec<Candidate> {
     let hosts = sweep::sweep(env.net.as_ref(), &[net], window).await;

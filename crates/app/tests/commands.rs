@@ -317,6 +317,23 @@ async fn start_run_refuses_what_it_cannot_start() {
 }
 
 #[tokio::test]
+async fn a_typed_address_finds_moonraker_on_the_web_port_when_7125_is_shut() {
+    let f = Fakes::new();
+    f.moonraker.set_printer_info(
+        "10.0.0.9",
+        json!({ "hostname": "k1-printer", "state": "ready" }),
+    );
+    f.moonraker.serve_on_port("10.0.0.9", 80);
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+
+    let found = c.add_manual_host("10.0.0.9").await.unwrap();
+    assert!(found.answered);
+    assert_eq!(found.status, CandidateStatus::Ready);
+}
+
+#[tokio::test]
 async fn a_typed_address_is_probed_and_can_be_started_as_a_picked_model() {
     let f = Fakes::new();
     f.moonraker.set_printer_info(
@@ -977,12 +994,12 @@ async fn a_typed_network_is_searched_and_its_printers_can_be_started() {
     assert_eq!(views[0].status, CandidateStatus::Ready);
     c.start_run(&views[0].key, None).await.unwrap();
 
-    // Only the typed network was asked, and only on Moonraker's port.
+    // Only the typed network was asked, and only on Moonraker's two ports.
     let asked = f.net.asked();
-    assert_eq!(asked.len(), 254);
+    assert_eq!(asked.len(), 2 * 254);
     assert!(asked
         .iter()
-        .all(|(a, p)| a.starts_with("10.0.0.") && *p == 7125));
+        .all(|(a, p)| a.starts_with("10.0.0.") && (*p == 7125 || *p == 80)));
 }
 
 #[tokio::test]

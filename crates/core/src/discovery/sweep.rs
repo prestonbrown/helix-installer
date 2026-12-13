@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A /24 sweep for hosts listening on Moonraker's port, through the injectable `Net`.
+//! A /24 sweep for hosts listening on a Moonraker port, through the injectable `Net`.
 
 use crate::transport::{Host, Net};
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -10,6 +10,9 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 pub const MOONRAKER_PORT: u16 = 7125;
+/// Where Moonraker serves on firmwares that put it on the web port (COSMOS on the Centauri
+/// Carbon). Asked only where 7125 is shut, since a web UI's proxy answers here as well.
+pub const WEB_PORT: u16 = 80;
 const CONCURRENT_CONNECTS: usize = 64;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 
@@ -102,7 +105,8 @@ pub fn subnet_targets(iface: Iface) -> Vec<Ipv4Addr> {
 }
 
 /// Every other host on the interfaces' subnets (at most 4 of them) that accepts a connection
-/// on port 7125, among those answering within `window`.
+/// on port 7125, or else on port 80, among those answering within `window`. A port-80 host
+/// counts as a printer only once Moonraker answers there.
 pub async fn sweep(net: &dyn Net, ifaces: &[Iface], window: Duration) -> Vec<Host> {
     let permits = Semaphore::new(CONCURRENT_CONNECTS);
     let mut targets: Vec<Ipv4Addr> = ifaces
@@ -120,11 +124,17 @@ pub async fn sweep(net: &dyn Net, ifaces: &[Iface], window: Duration) -> Vec<Hos
             let permits = &permits;
             async move {
                 let _slot = permits.acquire().await.ok()?;
-                let host = Host::new(t.to_string());
-                net.tcp_banner(&host, MOONRAKER_PORT, CONNECT_TIMEOUT)
-                    .await
-                    .ok()
-                    .map(|_| host)
+                let mut host = Host::new(t.to_string());
+                let (usual, web) = tokio::join!(
+                    net.tcp_banner(&host, MOONRAKER_PORT, CONNECT_TIMEOUT),
+                    net.tcp_banner(&host, WEB_PORT, CONNECT_TIMEOUT),
+                );
+                if usual.is_ok() {
+                    return Some(host);
+                }
+                web.ok()?;
+                host.moonraker_port = WEB_PORT;
+                Some(host)
             }
         })
         .collect();

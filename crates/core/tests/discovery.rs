@@ -146,6 +146,25 @@ async fn the_sweep_finds_open_ports_on_the_subnet_and_skips_itself() {
 }
 
 #[tokio::test]
+async fn the_sweep_finds_moonraker_serving_on_port_80_where_7125_is_shut() {
+    let net = FakeNet::new();
+    net.answer("192.168.7.30", 80, None);
+    net.answer("192.168.7.40", 7125, None);
+    net.answer("192.168.7.40", 80, None);
+    let own = Iface {
+        ip: Ipv4Addr::new(192, 168, 7, 5),
+        mask: Ipv4Addr::new(255, 255, 255, 0),
+    };
+    let mut found = sweep(&net, &[own], std::time::Duration::from_secs(5)).await;
+    found.sort_by(|a, b| a.addr.cmp(&b.addr));
+    let got: Vec<_> = found
+        .iter()
+        .map(|h| (h.addr.as_str(), h.moonraker_port))
+        .collect();
+    assert_eq!(got, [("192.168.7.30", 80), ("192.168.7.40", 7125)]);
+}
+
+#[tokio::test]
 async fn moonraker_without_update_manager_still_has_moonraker() {
     let mr = FakeMoonraker::new();
     mr.set_printer_info("10.0.0.9", json!({"hostname": "voron", "state": "ready"}));

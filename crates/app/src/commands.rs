@@ -819,10 +819,9 @@ impl AppCore {
         let m = self.manifest().await?;
         let host = discovery::manual_host(ip)
             .map_err(|e| CommandError::new(ErrorKind::NotAnAddress, e.to_string()))?;
-        let facts = discovery::probe_host(self.cfg.env.moonraker.as_ref(), &host)
-            .await
-            .unwrap_or_default();
-        let candidate = Candidate::new(host, facts);
+        let (host, facts) =
+            discovery::probe_typed_host(self.cfg.env.moonraker.as_ref(), host).await;
+        let candidate = Candidate::new(host, facts.unwrap_or_default());
         let view = self.view(&m.manifest, &candidate);
         self.log(&format!("address typed in: {}", describe(&view)), &[]);
         let mut held = self.candidates.lock().unwrap_or_else(|e| e.into_inner());
