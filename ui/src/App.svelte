@@ -89,6 +89,7 @@
       const info = await api.appInfo();
       session.version = info.version;
       session.imageBase = info.image_base;
+      session.platform = info.platform;
     } catch {
       session.version = "";
     }

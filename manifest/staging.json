@@ -173,7 +173,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k2/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then Network."
     },
     {
       "id": "k1",
@@ -210,7 +211,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k1/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then Network."
     },
     {
       "id": "ad5x",
@@ -256,7 +258,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "ad5x_forgex",
@@ -285,7 +288,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "ad5m",
@@ -386,7 +390,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5m/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "ad5m_pro",
@@ -487,7 +492,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5m/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "snapmaker_u1",
@@ -1601,7 +1607,8 @@
         "target": "klipper_restart",
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/"
+        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       },
       {
         "type": "wait_for",
@@ -1733,7 +1740,8 @@
         "target": "klipper_restart",
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/"
+        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       },
       {
         "type": "wait_for",
@@ -1789,7 +1797,8 @@
         "target": "klipper_restart",
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/"
+        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       },
       {
         "type": "wait_for",
@@ -1854,7 +1863,8 @@
         "target": "klipper_restart",
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/"
+        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       },
       {
         "type": "wait_for",

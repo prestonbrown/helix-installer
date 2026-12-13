@@ -978,6 +978,20 @@ fn a_field_left_at_its_default_does_not_change_the_behavior_digest() {
     assert_ne!(steps(json!({})), steps(json!({"channel": "beta"})));
 }
 
+#[test]
+fn a_wait_s_usual_duration_is_display_only_and_keeps_the_behavior_digest() {
+    let steps = |extra: Value| {
+        let mut step =
+            json!({"type": "wait_for", "target": "moonraker", "timeout_s": 300, "message": "w"});
+        step.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        behavior_sha256(&serde_json::from_value::<Vec<_>>(json!([step])).unwrap())
+    };
+    assert_eq!(steps(json!({})), steps(json!({"expected_s": 240})));
+    assert_ne!(steps(json!({})), steps(json!({"timeout_s": 600})));
+}
+
 fn keep(restore: bool) -> Value {
     json!({"type": "keep_gcodes", "dir": "/g", "into": "Kept", "restore": restore})
 }

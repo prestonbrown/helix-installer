@@ -872,6 +872,17 @@ fn printer(identify: Value) -> helix_installer_core::manifest::Printer {
 }
 
 #[test]
+fn a_printer_view_carries_where_the_model_shows_its_address() {
+    let mut p = printer(json!([]));
+    assert_eq!(printer_view(&p).address_hint, None);
+    p.address_hint = Some("Settings, then About".into());
+    assert_eq!(
+        printer_view(&p).address_hint.as_deref(),
+        Some("Settings, then About")
+    );
+}
+
+#[test]
 fn a_printer_found_only_by_its_usb_id_is_marked_usb_only() {
     assert!(printer_view(&printer(json!([{ "usb": "1a86:7522" }]))).usb_only);
     assert!(!printer_view(&printer(json!([{ "cpu_arch": "mips" }]))).usb_only);

@@ -438,3 +438,19 @@ fn a_saved_runs_recipe_still_hashes_as_it_did_when_the_run_was_saved() {
         "ec453ef2b0ac65ae4325593ec680a918088563297adc1aa4998a1d54de7c16e2"
     );
 }
+
+#[test]
+fn a_wait_reports_how_long_it_usually_takes() {
+    let step = |extra: serde_json::Value| {
+        let mut v = serde_json::json!({"type": "wait_for", "target": "moonraker", "timeout_s": 900, "message": "w"});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<Step>(v).unwrap()
+    };
+    assert_eq!(
+        step(serde_json::json!({"expected_s": 240})).expected_s(),
+        Some(240)
+    );
+    assert_eq!(step(serde_json::json!({})).expected_s(), None);
+}

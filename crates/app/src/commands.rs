@@ -22,7 +22,7 @@ use helix_installer_core::discovery::{self, Candidate};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{identify, identify_as, start_state, Identified, StartState};
 use helix_installer_core::manifest::{
-    verify_and_parse, Channel, Manifest, ManifestCache, SignedManifest, Verified,
+    verify_and_parse, Channel, Manifest, ManifestCache, SignedManifest, Step, Verified,
 };
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
@@ -121,6 +121,9 @@ pub struct AppInfo {
     /// What relative image paths in the printer list are relative to, when it came from a URL:
     /// the `img/` directory published beside it.
     pub image_base: Option<String>,
+    /// The OS the app runs on (`macos`, `windows`, `linux`): what the screens say about
+    /// permissions and drivers depends on it.
+    pub platform: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,6 +134,8 @@ pub struct PrinterView {
     pub verified: Option<Verified>,
     /// Found only by its USB id: it cannot be reached by typing an address.
     pub usb_only: bool,
+    /// Where this model shows its network address, when the printer list says.
+    pub address_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -186,6 +191,8 @@ pub struct RunInfo {
     pub total_steps: usize,
     /// The current step's manifest `type`, `None` past the last step.
     pub step_kind: Option<String>,
+    /// How long the current step usually takes, in seconds, when the recipe says.
+    pub expected_s: Option<u64>,
     pub committed: bool,
     /// The printer's install guide.
     pub guide: String,
@@ -253,6 +260,7 @@ pub fn printer_view(p: &helix_installer_core::manifest::Printer) -> PrinterView 
         photo: p.photo.clone(),
         verified: p.verified.clone(),
         usb_only: !p.identify.is_empty() && p.identify.iter().all(|r| r.contains_key("usb")),
+        address_hint: p.address_hint.clone(),
     }
 }
 
@@ -368,6 +376,9 @@ fn run_info(r: &Runner) -> RunInfo {
         step_kind: steps
             .and_then(|s| s.get(state.step_index))
             .map(|s| s.type_name().to_string()),
+        expected_s: steps
+            .and_then(|s| s.get(state.step_index))
+            .and_then(Step::expected_s),
         committed: state.committed,
         guide: r.guide(),
         done_note: state.done_note.clone(),
@@ -477,6 +488,7 @@ impl AppCore {
         AppInfo {
             version: self.cfg.app_version.clone(),
             image_base,
+            platform: std::env::consts::OS,
         }
     }
 

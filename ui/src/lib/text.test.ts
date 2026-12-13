@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { confirmHeading, finishScreen, setAsideText, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
+import { clockText, usuallyText, confirmHeading, finishScreen, setAsideText, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
 
 describe("a K-Touch flashed over USB", () => {
   it("names the step", () => {
@@ -119,5 +119,22 @@ describe("a run that stopped before its point of no return", () => {
     const s = finishScreen("up_to_date", "1.1.0 is installed", "Creality K1", null, [putBack]);
     expect(s.lines).toContain("Nothing else on your printer was changed.");
     expect(s.lines.join(" ")).toMatch(/put back/);
+  });
+});
+
+describe("a long wait", () => {
+  it("shows the elapsed time as a clock", () => {
+    expect(clockText(0)).toBe("0:00");
+    expect(clockText(95.9)).toBe("1:35");
+    expect(clockText(600)).toBe("10:00");
+    expect(clockText(3725)).toBe("1:02:05");
+    expect(clockText(-3)).toBe("0:00");
+  });
+  it("says how long it usually takes, in whole minutes", () => {
+    expect(usuallyText(240)).toBe("Usually about 4 minutes.");
+    expect(usuallyText(60)).toBe("Usually about 1 minute.");
+    expect(usuallyText(150)).toBe("Usually about 3 minutes.");
+    expect(usuallyText(20)).toBe("Usually about 1 minute.");
+    expect(usuallyText(2400)).toBe("Usually about 40 minutes.");
   });
 });

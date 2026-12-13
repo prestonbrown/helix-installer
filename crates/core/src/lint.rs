@@ -202,6 +202,8 @@ const PROSE: &[&str] = &[
     "password_hint",
     "question",
     "label",
+    "expected_s",
+    "address_hint",
 ];
 
 /// The sha256 of what a recipe does: its steps with the user-facing words left out, and with

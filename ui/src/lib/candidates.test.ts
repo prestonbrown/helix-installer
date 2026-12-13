@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { cardSubtitle, cardTitle, manualModels, nameLines, readyLine, startLabel, unsupportedLines, whereLine } from "./candidates";
+import manifestText from "../../../manifest/manifest.json?raw";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, nameLines, noAnswerLines, readyLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -58,7 +59,7 @@ describe("startLabel", () => {
 const klipperHost = (host: string | null) =>
   candidate({ name: "Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)", host_name: host, helix_version: "v1.1.0" });
 
-const model = (id: string, name: string) => ({ id, name, photo: null, verified: null, usb_only: false });
+const model = (id: string, name: string) => ({ id, name, photo: null, verified: null, usb_only: false, address_hint: null });
 
 describe("the card's title and subtitle", () => {
   it("titles a printer by its own host name, with what the installer takes it for underneath", () => {
@@ -142,10 +143,73 @@ describe("a printer the installer turns away", () => {
 });
 
 describe("the models to type an address for", () => {
-  const p = (id: string, name: string, usb_only = false): PrinterView => ({ id, name, photo: null, verified: null, usb_only });
+  const p = (id: string, name: string, usb_only = false): PrinterView => ({ id, name, photo: null, verified: null, usb_only, address_hint: null });
   it("keeps every printer reached by network, refused ones too, and points USB ones at the cable", () => {
     const m = manualModels([p("k1", "Creality K1"), p("forgex", "AD5X with Forge-X"), p("ktouch", "BTT K-Touch", true)]);
     expect(m.models.map((x) => x.id)).toEqual(["k1", "forgex"]);
     expect(m.usbLines).toEqual(["BTT K-Touch? Plug it in by USB instead."]);
+  });
+});
+
+describe("the empty result", () => {
+  const say = (os: string) => emptyLines(os).join(" ");
+  it("tells only a Windows user about the CH340 driver", () => {
+    expect(say("windows")).toMatch(/CH340/);
+    expect(say("macos")).not.toMatch(/CH340/);
+    expect(say("linux")).not.toMatch(/CH340/);
+  });
+  it("tells only a Mac user where to allow Local Network access", () => {
+    expect(say("macos")).toContain("System Settings > Privacy & Security > Local Network");
+    expect(say("windows")).not.toMatch(/Local Network/);
+    expect(say("linux")).not.toMatch(/Local Network/);
+  });
+  it("always says to check the printer is on and on the same network", () => {
+    for (const os of ["windows", "macos", "linux", ""]) expect(say(os)).toMatch(/switched on and on the same network/);
+  });
+});
+
+describe("a printer that did not answer", () => {
+  it("says what to check and points at choosing the model and address", () => {
+    const text = noAnswerLines.checks.join(" ");
+    expect(text).toMatch(/switched on and on the same network/);
+    expect(text).toMatch(/stock software/);
+    expect(text).toMatch(/model and address/);
+    expect(noAnswerLines.action).toMatch(/model and address/i);
+  });
+});
+
+describe("what works instead for a refused printer", () => {
+  const guide = (anchor: string) => `https://helixscreen.org/guide/easy-installer-unsupported/#${anchor}`;
+  it("is named for the guide section the printer's link points at", () => {
+    expect(worksInstead(guide("snapmaker-u1"))).toMatch(/root access/);
+    expect(worksInstead(guide("elegoo-neptune-4"))).toMatch(/remote screen/);
+    expect(worksInstead(guide("flashforge-creator-5"))).toMatch(/Z-Mod/);
+  });
+  it("is absent for a link to any other guide", () => {
+    expect(worksInstead(null)).toBeNull();
+    expect(worksInstead("https://helixscreen.org/guide/install-ad5x/")).toBeNull();
+    expect(worksInstead(guide("not-a-section"))).toBeNull();
+  });
+  it("covers every refused printer the printer list sends to the unsupported-printers guide", () => {
+    const list = JSON.parse(manifestText);
+    const docs: string[] = list.printers
+      .map((p: { fallback: { doc?: string } }) => p.fallback.doc ?? "")
+      .filter((d: string) => d.includes("/easy-installer-unsupported/"));
+    expect(docs.length).toBeGreaterThan(0);
+    for (const d of docs) expect(worksInstead(d), d).not.toBeNull();
+  });
+});
+
+describe("the manual address help", () => {
+  const model = (hint: string | null): PrinterView => ({ id: "m", name: "M", photo: null, verified: null, usb_only: false, address_hint: hint });
+  it("gives the picked model's own hint from the printer list", () => {
+    expect(addressHelp(model("On the printer's screen, open Settings, then About."))).toMatch(/^On the printer's screen, open Settings, then About\./);
+  });
+  it("falls back to where printers usually show it when no model is picked or the model has no hint", () => {
+    expect(addressHelp(undefined)).toMatch(/usually under Settings/);
+    expect(addressHelp(model(null))).toMatch(/usually under Settings/);
+  });
+  it("always says what an address looks like", () => {
+    expect(addressHelp(model("Look at the label."))).toMatch(/four numbers with dots/);
   });
 });

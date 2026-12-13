@@ -76,6 +76,9 @@ pub struct Printer {
     /// little to be told apart from a vendor's printer.
     #[serde(default)]
     pub last_resort: bool,
+    /// Where this model shows its network address, said under the manual address field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_hint: Option<String>,
 }
 
 /// One restore recipe, or a list chosen by the facts (first match), for a printer whose way
@@ -540,6 +543,10 @@ pub enum Step {
         message: String,
         #[serde(default)]
         help: String,
+        /// How long the wait usually takes, in seconds. Display only: the run screen says
+        /// "usually N minutes" beside the elapsed clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_s: Option<u64>,
         #[serde(default)]
         commits: bool,
     },
@@ -629,6 +636,14 @@ pub enum Step {
 
 impl Step {
     /// The `type` tag this step has in the manifest.
+    /// How long the step usually takes, for the few that say so.
+    pub fn expected_s(&self) -> Option<u64> {
+        match self {
+            Step::WaitFor { expected_s, .. } => *expected_s,
+            _ => None,
+        }
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             Step::Info { .. } => "info",

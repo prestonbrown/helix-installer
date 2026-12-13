@@ -31,24 +31,34 @@ const printers: PrinterView[] = [
     photo: picture("K1", 200, 200, 200),
     verified: { by: "helixscreen", date: "2026-10-01", firmware: "1.3.3.46" },
     usb_only: false,
+    address_hint: "On the printer's screen, open Settings, then Network.",
   },
-  { id: "k2", name: "Creality K2", photo: picture("K2", 200, 200, 20), verified: null, usb_only: false },
+  {
+    id: "k2",
+    name: "Creality K2",
+    photo: picture("K2", 200, 200, 20),
+    verified: null,
+    usb_only: false,
+    address_hint: "On the printer's screen, open Settings, then Network.",
+  },
   {
     id: "ad5m",
     name: "FlashForge Adventurer 5M",
     photo: picture("AD5M", 200, 200, 150),
     verified: { by: "community", date: "", firmware: "" },
     usb_only: false,
+    address_hint: "On the printer's screen, open Settings, then About.",
   },
-  { id: "ad5x", name: "FlashForge Adventurer 5X", photo: "img/missing-ad5x.jpg", verified: null, usb_only: false },
+  { id: "ad5x", name: "FlashForge Adventurer 5X", photo: "img/missing-ad5x.jpg", verified: null, usb_only: false, address_hint: null },
   {
     id: "q2",
     name: "QIDI Q2",
     photo: picture("Q2", 200, 200, 280),
     verified: { by: "helixscreen", date: "", firmware: "1.0.4" },
     usb_only: false,
+    address_hint: null,
   },
-  { id: "pi", name: "Raspberry Pi with Klipper", photo: null, verified: null, usb_only: false },
+  { id: "pi", name: "Raspberry Pi with Klipper", photo: null, verified: null, usb_only: false, address_hint: null },
 ];
 
 const found: CandidateView[] = [
@@ -130,6 +140,37 @@ const forgex: CandidateView = {
   reason: "this installer cannot put HelixScreen on a FlashForge Adventurer 5X with Forge-X",
 };
 
+const silent: CandidateView = {
+  key: "192.168.1.88",
+  address: "192.168.1.88",
+  connection: "network",
+  name: "Unknown printer",
+  photo: null,
+  printer_id: null,
+  status: "no_answer",
+  answered: false,
+  helix_version: null,
+  host_name: null,
+  choices: [],
+  doc: null,
+  reason: null,
+};
+
+/** Printers the installer turns away, one per guide section it can send the user to. */
+const turnedAway: CandidateView[] = [
+  ["snapmaker-u1", "Snapmaker U1", "192.168.1.71"],
+  ["elegoo-neptune-4", "Elegoo Neptune 4", "192.168.1.72"],
+  ["flashforge-creator-5", "FlashForge Creator 5", "192.168.1.73"],
+].map(([anchor, name, address]) => ({
+  ...forgex,
+  key: address,
+  address,
+  name,
+  host_name: null,
+  doc: `https://helixscreen.org/guide/easy-installer-unsupported/#${anchor}`,
+  reason: `${name} has no recipe`,
+}));
+
 const klipperHost = {
   printer_name: "Raspberry Pi with Klipper",
   address: "192.168.1.163",
@@ -151,6 +192,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   step: 2,
   total_steps: 9,
   step_kind: "info",
+  expected_s: null,
   committed: false,
   guide: "https://helixscreen.org/guide/install-k1/",
   done_note: null,
@@ -317,6 +359,25 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     },
     run: run({ printer_name: "FlashForge Adventurer 5M", step: 4, total_steps: 10, step_kind: "write_stick" }),
   },
+  progress_wait: {
+    event: {
+      event: "progress",
+      step: 8,
+      total: 9,
+      title: "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
+      detail: null,
+      fraction: null,
+    },
+    run: run({
+      printer_name: "FlashForge Adventurer 5M",
+      address: "192.168.1.62",
+      host_name: "ad5m",
+      step: 8,
+      step_kind: "wait_for",
+      expected_s: 240,
+      committed: true,
+    }),
+  },
   progress: {
     event: {
       event: "progress",
@@ -479,6 +540,7 @@ async function stagingPrinters(): Promise<PrinterView[]> {
     photo: p.photo ?? null,
     verified: p.verified ?? null,
     usb_only: p.identify.length > 0 && p.identify.every((r) => "usb" in r),
+    address_hint: p.address_hint ?? null,
   }));
 }
 
@@ -493,14 +555,20 @@ export function install(): void {
       case "pending_update":
         return null;
       case "app_info":
-        return { version: "0.1.0", image_base: `${location.origin}/img/` };
+        return { version: "0.1.0", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
       case "printers":
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
         }
         return staging ? stagingPrinters() : printers;
       case "discover": {
-        const list = screen === "picker_forgex" ? [found[0], forgex, found[3]] : found;
+        const lists: Record<string, CandidateView[]> = {
+          picker_forgex: [found[0], forgex, found[3]],
+          picker_empty: [],
+          picker_silent: [found[0], silent],
+          picker_unsupported: turnedAway,
+        };
+        const list = lists[screen] ?? found;
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));
       }
       case "unfinished_runs":

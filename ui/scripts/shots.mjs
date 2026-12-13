@@ -9,6 +9,8 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 
 const out = process.argv[2];
+// An optional second argument keeps only the shots whose name matches it (a regular expression).
+const only = process.argv[3] ? new RegExp(process.argv[3]) : null;
 if (!out) {
   console.error("usage: node scripts/shots.mjs <output dir>");
   process.exit(2);
@@ -71,6 +73,41 @@ const shots = [
   ["recovery-kept", "recovery_kept", async (p) => (await install(p), p.getByText("safe on the printer").waitFor())],
   ["recovery", "recovery", async (p) => (await install(p), p.getByText("Get help").waitFor())],
   ["resume-banner", "resume", async (p) => (await p.waitForSelector(".banner"), p.waitForSelector(".candidate"))],
+  ["picker-empty-linux", "picker_empty", async (p) => p.getByText("No printers found").waitFor()],
+  ["picker-empty-macos", "picker_empty&os=macos", async (p) => p.getByText("No printers found").waitFor()],
+  ["picker-empty-windows", "picker_empty&os=windows", async (p) => p.getByText("No printers found").waitFor()],
+  ["picker-silent", "picker_silent", async (p) => p.waitForSelector(".candidate >> nth=1")],
+  ["picker-unsupported", "picker_unsupported", async (p) => p.waitForSelector(".candidate >> nth=2")],
+  [
+    "progress-wait",
+    "progress_wait",
+    async (p) => {
+      await install(p);
+      await p.waitForSelector(".bar");
+      await p.evaluate(() => {
+        const now = Date.now.bind(Date);
+        Date.now = () => now() + 95_000;
+      });
+      await p.waitForTimeout(1300);
+    },
+  ],
+  [
+    "recovery-help-open",
+    "recovery",
+    async (p) => {
+      await install(p);
+      await p.getByText("Get help").click();
+    },
+  ],
+  [
+    "picker-manual-hint-ad5m",
+    "picker",
+    async (p) => {
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByRole("radio", { name: /FlashForge Adventurer 5M/ }).click();
+    },
+  ],
   ["no-printer-list", "no_list", async (p) => p.getByText("Can't load the printer list").waitFor()],
 ];
 
@@ -86,7 +123,7 @@ try {
   ]) {
     for (const theme of ["light", "dark"]) {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
-      for (const [name, screen, ready] of shots) {
+      for (const [name, screen, ready] of shots.filter(([n]) => !only || only.test(n))) {
         const page = await ctx.newPage();
         await page.goto(`${base}?screen=${screen}`);
         await ready(page);

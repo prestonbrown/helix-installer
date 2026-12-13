@@ -228,7 +228,8 @@
             "behavior_sha256": "917ece5834eb28b0b5787c6580aabcbf8073f86200edac5a53558884e4d9b32f"
           }
         ]
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then Network."
     },
     {
       "id": "k1",
@@ -284,7 +285,8 @@
             "behavior_sha256": "14be83245c4af00c44d1f610c44d70586a14defecb1bee672f14abc43aacf6a2"
           }
         ]
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then Network."
     },
     {
       "id": "ad5x",
@@ -304,7 +306,8 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
-      "refused": true
+      "refused": true,
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "ad5x_forgex",
@@ -333,7 +336,8 @@
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "ad5m",
@@ -423,7 +427,8 @@
             "behavior_sha256": "c176956a5f4efd439328fdbf38c1469a5192a871e44dcbaf67c69290900877ab"
           }
         ]
-      }
+      },
+      "address_hint": "On the printer's screen, open Settings, then About."
     },
     {
       "id": "snapmaker_u1",
@@ -956,7 +961,8 @@
         "target": "klipper_restart",
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/"
+        "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
       },
       {
         "type": "wait_for",
