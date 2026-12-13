@@ -778,6 +778,12 @@ impl PrinterFs for SshFs<'_, '_> {
         if !run {
             check_not_printing(self.ctx).await?;
         }
+        // Known before the stop: finding it later asks Moonraker, which is gone by then.
+        let db_dir = if run {
+            None
+        } else {
+            self.part_dir(Part::Database).await.ok()
+        };
         let cmd = if run { &service.start } else { &service.stop };
         // With no password to give, sudo needs none; a login that is not root still needs it
         // to stop a system service.
@@ -804,7 +810,10 @@ impl PrinterFs for SshFs<'_, '_> {
             }
         }
         if !run {
-            return Ok(());
+            return match db_dir {
+                Some(d) => self.database_released(&d).await,
+                None => Ok(()),
+            };
         }
         for _ in 0..MOONRAKER_START_TRIES {
             if self
@@ -821,6 +830,44 @@ impl PrinterFs for SshFs<'_, '_> {
         }
         Err("Moonraker did not answer after it was started".into())
     }
+}
+
+impl SshFs<'_, '_> {
+    /// Waits on the printer until no process holds a file in Moonraker's database folder open.
+    /// A stop command may return while Moonraker still writes its database on the way out
+    /// (start-stop-daemon -K returns once the signal is sent).
+    async fn database_released(&mut self, db_dir: &str) -> Result<(), String> {
+        let ran = match self.ctx.ssh().await {
+            Ok(s) => s.exec(&database_released_script(db_dir), None, LONG).await,
+            Err(e) => Err(e),
+        };
+        match ran {
+            Ok(out) if out.exit == 0 => Ok(()),
+            Ok(_) => Err(format!(
+                "Moonraker still had its database open {DB_RELEASE_WAIT_S} seconds after it was \
+                 stopped"
+            )),
+            Err(e) => {
+                self.ctx.drop_ssh();
+                Err(e.to_string())
+            }
+        }
+    }
+}
+
+/// How long `database_released_script` waits for the database to be let go.
+const DB_RELEASE_WAIT_S: u32 = 45;
+
+/// Exits 0 once no open file descriptor points into `db_dir`, 1 after `DB_RELEASE_WAIT_S`
+/// seconds. Seen from the host, a chrooted Moonraker's descriptors carry the host path.
+fn database_released_script(db_dir: &str) -> String {
+    format!(
+        "db={}; held() {{ for f in /proc/[0-9]*/fd/*; do \
+         case \"$(readlink \"$f\" 2>/dev/null)\" in \"$db\"/*) return 0;; esac; done; \
+         return 1; }}; n=0; while held; do n=$((n+1)); \
+         [ $n -ge {DB_RELEASE_WAIT_S} ] && exit 1; sleep 1; done; exit 0",
+        sh_quote(db_dir.trim_end_matches('/'))
+    )
 }
 
 /// Records in the run whether Moonraker is stopped (or about to be), so a run reopened later

@@ -1484,6 +1484,34 @@ mod local_shell {
         assert!(through_sudo.contains("echo start"), "{through_sudo:?}");
     }
 
+    #[tokio::test]
+    async fn the_database_is_copied_only_after_moonraker_has_exited() {
+        // A stop command that returns at once (start-stop-daemon -K on a K1) while Moonraker
+        // still holds its database open and writes it on the way out.
+        let lab = Lab::new();
+        let db = lab.printer.join("database/moonraker-sql.db");
+        let mut recipe = lab.backup_recipe(json!(["computer"]));
+        recipe[1]["moonraker"]["stop"] = json!(format!(
+            "sh -c 'exec 3>>\"$1\"; sleep 1; echo last-write >&3' moonraker '{}' >/dev/null 2>&1 &",
+            db.display()
+        ));
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let kept = std::fs::read_dir(&lab.backups)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .collect::<Vec<_>>();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let copy = kept[0].join("database/moonraker-sql.db");
+        assert_eq!(
+            std::fs::read_to_string(copy).unwrap(),
+            "historylast-write\n"
+        );
+    }
+
     /// Advances past the backup prompt until the step has said it is about to stop Moonraker.
     async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
         backup_prompt(&settle(r, None).await);
