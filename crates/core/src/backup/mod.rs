@@ -158,6 +158,8 @@ pub trait PrinterFs: Send {
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String>;
     /// Removes the backup folder `path`, which must be one still under its `.partial` name.
     async fn remove_partial(&mut self, path: &str) -> Result<(), String>;
+    /// Removes the file at `path`; nothing to do when there is none. Refuses a folder.
+    async fn remove_file(&mut self, path: &str) -> Result<(), String>;
     /// For each of `paths`: the path with its symlinks resolved (as `resolve`) and the file
     /// there (as `stat`), in order. A printer reached over a network answers in one round trip.
     async fn inspect(
@@ -1149,13 +1151,44 @@ pub async fn plan_restore(
     })
 }
 
+/// How to put the printer's database folder back as a restore found it. Running it again
+/// after it ran, or after the restore stopped anywhere before the database was finished, does
+/// no harm.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbUndo {
+    /// The files the restore moves aside, and the names it keeps them under.
+    pub moves: Vec<(String, String)>,
+    /// Files the restore writes into the database folder under a name nothing was moved from.
+    pub new_files: Vec<String>,
+}
+
+/// Puts the database folder back: removes what the restore wrote there and renames each file
+/// it moved aside to its own name again. A move that never happened left its file in place.
+pub async fn undo_db(fs: &mut dyn PrinterFs, undo: &DbUndo) -> Result<(), String> {
+    for p in &undo.new_files {
+        fs.remove_file(p).await?;
+    }
+    for (from, to) in &undo.moves {
+        if fs.stat(to).await?.is_some() {
+            fs.remove_file(from).await?;
+            fs.rename(to, from).await?;
+        }
+    }
+    Ok(())
+}
+
 /// A restore being written, one batch of files per `tick`. The database goes first, with
-/// Moonraker stopped only until it is written and checked.
+/// Moonraker stopped only until it is written and checked; a restore that stops before then
+/// puts the database back as it was before Moonraker starts again.
 pub struct RestoreJob {
     plan: RestorePlan,
     /// Same-name files newer on the printer stay as they are.
     keep_newer: bool,
     moved_db: bool,
+    /// Every database file is written and checked: there is nothing left to undo.
+    db_done: bool,
+    /// The database was put back as it was after the restore failed.
+    rolled_back: bool,
     next: usize,
     pub bytes_done: u64,
     pub bytes_total: u64,
@@ -1172,6 +1205,8 @@ impl RestoreJob {
             plan,
             keep_newer,
             moved_db: false,
+            db_done: false,
+            rolled_back: false,
             next: 0,
             bytes_done: 0,
             bytes_total,
@@ -1195,13 +1230,53 @@ impl RestoreJob {
         !self.plan.db_moves.is_empty() || self.plan.writes.iter().any(|w| w.part == Part::Database)
     }
 
-    /// Writes files until `TICK_BYTES` or `TICK_FILES` have moved. An error starts Moonraker
-    /// again if the restore stopped it.
-    pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Option<(f32, String)>, String> {
-        match self.tick_inner(fs).await {
-            Ok(t) => Ok(t),
-            Err(e) => Err(release_after_error(fs, &mut self.moonraker, e).await),
+    /// How to put the database back, while the restore may have changed it and has not
+    /// finished writing it.
+    pub fn db_undo(&self) -> Option<DbUndo> {
+        if self.db_done || self.rolled_back || !self.touches_db() {
+            return None;
         }
+        let moves = self.plan.db_moves.clone();
+        let new_files = self
+            .plan
+            .writes
+            .iter()
+            .filter(|w| w.part == Part::Database && !moves.iter().any(|(from, _)| *from == w.to))
+            .map(|w| w.to.clone())
+            .collect();
+        Some(DbUndo { moves, new_files })
+    }
+
+    /// The printer's database files are moved aside.
+    pub fn moved_db(&self) -> bool {
+        self.moved_db && !self.plan.db_moves.is_empty()
+    }
+
+    /// The restore failed and the database is as it was before it.
+    pub fn rolled_back(&self) -> bool {
+        self.rolled_back
+    }
+
+    /// Writes files until `TICK_BYTES` or `TICK_FILES` have moved. An error before the
+    /// database is finished puts it back first; then Moonraker starts again if the restore
+    /// stopped it. A database that cannot be put back keeps Moonraker stopped.
+    pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Option<(f32, String)>, String> {
+        let e = match self.tick_inner(fs).await {
+            Ok(t) => return Ok(t),
+            Err(e) => e,
+        };
+        if self.moonraker == Hold::Stopped {
+            if let Some(undo) = self.db_undo() {
+                if let Err(u) = undo_db(fs, &undo).await {
+                    return Err(format!(
+                        "{e}; the database could not be put back as it was either ({u}), so \
+                         Moonraker stays stopped"
+                    ));
+                }
+                self.rolled_back = true;
+            }
+        }
+        Err(release_after_error(fs, &mut self.moonraker, e).await)
     }
 
     fn progress(&self) -> (f32, String) {
@@ -1231,6 +1306,11 @@ impl RestoreJob {
             }
         }
         self.moved_db = true;
+        self.db_done |= self
+            .plan
+            .writes
+            .get(self.next)
+            .is_none_or(|n| n.part != Part::Database);
         let mut moved = 0u64;
         let mut files = 0usize;
         while self.next < self.plan.writes.len() && moved < TICK_BYTES && files < TICK_FILES {
@@ -1250,6 +1330,7 @@ impl RestoreJob {
                 .writes
                 .get(self.next)
                 .is_none_or(|n| n.part != Part::Database);
+            self.db_done |= db_done;
             if self.moonraker == Hold::Stopped && db_done {
                 fs.moonraker(true).await.map_err(|e| {
                     format!("Moonraker did not start again after the database was written: {e}")

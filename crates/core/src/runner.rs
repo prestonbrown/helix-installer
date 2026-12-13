@@ -692,6 +692,7 @@ impl Runner {
                 .map_or(&[], Vec::as_slice),
             session: &mut self.session,
             moonraker_stopped: &mut self.state.moonraker_stopped,
+            kept_db: &mut self.state.kept_db,
         }
     }
 

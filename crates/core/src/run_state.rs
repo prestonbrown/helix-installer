@@ -103,6 +103,10 @@ pub struct RunState {
     /// reopened with this set starts Moonraker again before anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moonraker_stopped: Option<MoonrakerHold>,
+    /// The names this run's first restore kept the printer's database files under. A retry
+    /// moves aside what the earlier attempt wrote, and the user is pointed at these instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_db: Vec<String>,
 }
 
 /// Moonraker stopped by a backup or restore, and how to start it again.
@@ -113,6 +117,10 @@ pub struct MoonrakerHold {
     /// The printer's database files a restore moved aside, under the names they are kept as.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_db: Vec<String>,
+    /// Set while a restore has not finished writing the database: Moonraker starts only once
+    /// the database is put back as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_undo: Option<crate::backup::DbUndo>,
 }
 
 /// One line for the finish screen, from the step that wrote it: a step run again replaces its
@@ -177,6 +185,7 @@ impl RunState {
             finish_notes: Vec::new(),
             done_kind: None,
             moonraker_stopped: None,
+            kept_db: Vec::new(),
         }
     }
 }

@@ -212,6 +212,8 @@ pub struct StepCtx<'a> {
     pub(crate) session: &'a mut Session,
     /// Moonraker as a backup or restore left it (`RunState::moonraker_stopped`).
     pub(crate) moonraker_stopped: &'a mut Option<crate::run_state::MoonrakerHold>,
+    /// The database names this run's first restore kept (`RunState::kept_db`).
+    pub(crate) kept_db: &'a mut Vec<String>,
 }
 
 impl StepCtx<'_> {

@@ -7,9 +7,9 @@ use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
     self, host_backups, host_free, host_need, human_bytes, plan_restore, printer_backups,
-    printer_need, short_text, utc_stamp, BackupJob, BackupRecord, FileEntry, Found, FreeSpace,
-    HostDisk, Origin, Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, Scope, Service,
-    Survey, Target, Tick,
+    printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord, DbUndo, FileEntry,
+    Found, FreeSpace, HostDisk, Origin, Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan,
+    Scope, Service, Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -525,6 +525,15 @@ pub fn remove_partial_script(path: &str) -> String {
     )
 }
 
+/// Removes the file at `path`; a missing one is fine, a folder is refused.
+pub fn remove_file_script(path: &str) -> String {
+    format!(
+        "p={}; [ -d \"$p\" ] && [ ! -L \"$p\" ] && {{ echo \"$p is a folder\" >&2; exit 1; }}; \
+         rm -f -- \"$p\"",
+        sh_quote(path)
+    )
+}
+
 pub fn list_dirs_script(dir: &str) -> String {
     format!(
         "cd {} 2>/dev/null || exit 0; for d in */; do [ -d \"$d\" ] && echo \"${{d%/}}\"; done; true",
@@ -707,6 +716,13 @@ impl PrinterFs for SshFs<'_, '_> {
         self.sh(&remove_partial_script(path), LONG).await.map(drop)
     }
 
+    async fn remove_file(&mut self, path: &str) -> Result<(), String> {
+        self.sh(&remove_file_script(path), SHORT)
+            .await
+            .map(drop)
+            .map_err(|e| format!("could not remove {path}: {e}"))
+    }
+
     async fn moonraker(&mut self, run: bool) -> Result<(), String> {
         let Some(service) = self.service.clone() else {
             return Err("the recipe does not say how to stop and start Moonraker".into());
@@ -754,11 +770,18 @@ impl PrinterFs for SshFs<'_, '_> {
 
 /// Records in the run whether Moonraker is stopped (or about to be), so a run reopened later
 /// starts it again.
-fn hold_moonraker(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, held: bool, kept_db: Vec<String>) {
+fn hold_moonraker(
+    ctx: &mut StepCtx<'_>,
+    spec: &Spec<'_>,
+    held: bool,
+    kept_db: Vec<String>,
+    db_undo: Option<DbUndo>,
+) {
     *ctx.moonraker_stopped = match spec.moonraker {
         Some(service) if held => Some(MoonrakerHold {
             start: service.start.clone(),
             kept_db,
+            db_undo,
         }),
         _ => None,
     };
@@ -775,11 +798,13 @@ pub(crate) async fn restart_held_moonraker(
     if let Some(ask) = ctx.need_login(input).await {
         return Some(ask);
     }
-    let kept = hold
-        .kept_db
-        .first()
-        .map(|k| format!(" The printer's database from before the restore is kept as {k}."))
-        .unwrap_or_default();
+    let kept_note = |kept_db: &[String]| {
+        kept_db
+            .first()
+            .map(|k| format!(" The printer's database from before the restore is kept as {k}."))
+            .unwrap_or_default()
+    };
+    let kept = kept_note(&hold.kept_db);
     if ctx
         .env
         .moonraker
@@ -810,6 +835,41 @@ pub(crate) async fn restart_held_moonraker(
         moonraker: Some(&service),
         db_dir: None,
     };
+    let mut fs = SshFs::new(ctx, &spec, sudo_password.clone());
+    let undone = match &hold.db_undo {
+        Some(undo) => Some(undo_db(&mut fs, undo).await),
+        None => None,
+    };
+    drop(fs);
+    let kept = match undone {
+        None => kept,
+        Some(Ok(())) => {
+            let undo = hold.db_undo.as_ref().map(|u| &u.moves);
+            ctx.kept_db
+                .retain(|k| !undo.is_some_and(|m| m.iter().any(|(_, to)| to == k)));
+            if let Some(h) = ctx.moonraker_stopped.as_mut() {
+                h.db_undo = None;
+                h.kept_db.clone_from(ctx.kept_db);
+            }
+            ctx.log("the database a stopped restore left half written was put back as it was");
+            match kept_note(ctx.kept_db) {
+                k if k.is_empty() => PUT_BACK.to_string(),
+                k => k,
+            }
+        }
+        Some(Err(e)) => {
+            return Some(StepOutcome::Failed {
+                reason: format!(
+                    "Moonraker is stopped on the printer, and the database a restore left half \
+                     written could not be put back as it was: {e}"
+                ),
+                help: Some(format!(
+                    "Moonraker stays stopped so it does not start on a damaged database.{kept} \
+                     Then try again."
+                )),
+            })
+        }
+    };
     let started = SshFs::new(ctx, &spec, sudo_password).moonraker(true).await;
     match started {
         Ok(()) => {
@@ -830,6 +890,9 @@ pub(crate) async fn restart_held_moonraker(
         }),
     }
 }
+
+/// What the user is told when a restore that stopped part way put the database back.
+const PUT_BACK: &str = " The printer's database was put back as it was before the restore.";
 
 fn origin(ctx: &StepCtx<'_>) -> Origin {
     Origin {
@@ -1109,7 +1172,7 @@ async fn copy(
 ) -> StepOutcome {
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let ticked = job.tick(&mut fs).await;
-    hold_moonraker(ctx, spec, job.holds_moonraker(), Vec::new());
+    hold_moonraker(ctx, spec, job.holds_moonraker(), Vec::new(), None);
     match ticked {
         Ok(Tick::Working { fraction, detail }) => {
             ctx.session.backup = Some(State::Copying(job));
@@ -1441,8 +1504,24 @@ async fn write_back(
 ) -> StepOutcome {
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let ticked = job.tick(&mut fs).await;
-    let kept_db: Vec<String> = job.db_moves().iter().map(|(_, to)| to.clone()).collect();
-    hold_moonraker(ctx, spec, job.holds_moonraker(), kept_db.clone());
+    let mine: Vec<String> = job.db_moves().iter().map(|(_, to)| to.clone()).collect();
+    if job.rolled_back() {
+        ctx.kept_db.retain(|k| !mine.contains(k));
+    } else if job.moved_db() && ctx.kept_db.is_empty() {
+        ctx.kept_db.clone_from(&mine);
+    }
+    let kept_db = if ctx.kept_db.is_empty() && !job.rolled_back() {
+        mine
+    } else {
+        ctx.kept_db.clone()
+    };
+    hold_moonraker(
+        ctx,
+        spec,
+        job.holds_moonraker(),
+        kept_db.clone(),
+        job.db_undo(),
+    );
     match ticked {
         Ok(Some((fraction, detail))) => {
             ctx.session.backup = Some(State::Restoring(Box::new(job)));
@@ -1479,9 +1558,13 @@ async fn write_back(
         }
         Err(e) => {
             ctx.log(format!("restore failed: {e}"));
-            let help = kept_db
-                .first()
-                .map(|k| format!("The printer's database from before the restore is kept as {k}."));
+            let help = match kept_db.first() {
+                Some(k) => Some(format!(
+                    "The printer's database from before the restore is kept as {k}."
+                )),
+                None if job.rolled_back() => Some(PUT_BACK.trim().to_string()),
+                None => None,
+            };
             StepOutcome::Failed {
                 reason: format!("the restore did not finish: {e}"),
                 help,

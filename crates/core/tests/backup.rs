@@ -64,6 +64,8 @@ struct Mem {
     corrupt: Option<String>,
     /// A file Moonraker removes as it stops (a journal it closes).
     gone_on_stop: Option<String>,
+    /// A path whose write fails.
+    fail_write: Option<String>,
 }
 
 #[derive(Clone)]
@@ -207,6 +209,9 @@ impl PrinterFs for MemPrinter {
     async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let mut m = self.m();
+        if m.fail_write.as_deref() == Some(path) {
+            return Err("connection reset".into());
+        }
         let running = m.running;
         m.log.push(format!(
             "write {path}{}",
@@ -239,6 +244,7 @@ impl PrinterFs for MemPrinter {
             let f = m.files.remove(&p).unwrap();
             m.files.insert(format!("{to}{}", &p[from.len()..]), f);
         }
+        m.log.push(format!("rename {from} {to}"));
         Ok(())
     }
     async fn list_dirs(&mut self, dir: &str) -> Result<Vec<String>, String> {
@@ -255,6 +261,13 @@ impl PrinterFs for MemPrinter {
             .collect();
         out.dedup();
         Ok(out)
+    }
+    async fn remove_file(&mut self, path: &str) -> Result<(), String> {
+        let mut m = self.m();
+        if m.files.remove(path).is_some() {
+            m.log.push(format!("remove {path}"));
+        }
+        Ok(())
     }
     async fn remove_partial(&mut self, path: &str) -> Result<(), String> {
         assert!(path.ends_with(".partial"), "{path}");
@@ -453,16 +466,17 @@ async fn a_restore_keeps_the_fresh_database_and_starts_moonraker_once_the_databa
     );
     let log = p.m().log.clone();
     assert_eq!(
-        log[..3],
+        log[..4],
         [
             "stop".to_string(),
+            format!("rename {DB}/moonraker-sql.db {DB}/moonraker-sql.db{BEFORE_RESTORE}"),
             format!("write {DB}/moonraker-sql.db"),
             "start".to_string()
         ],
         "{log:?}"
     );
     assert!(
-        log[3..].iter().all(|l| l.ends_with("(moonraker running)")),
+        log[4..].iter().all(|l| l.ends_with("(moonraker running)")),
         "the print files and config are written with Moonraker back up: {log:?}"
     );
 }
@@ -1262,6 +1276,159 @@ async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
             }
         ),
         "with Moonraker running the run may stop: {ev:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_restore_that_fails_inside_the_database_puts_it_back_before_moonraker_starts() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    p.put(&format!("{DB}/extra.db"), b"extra", 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    // Since the backup: the database moved on, and the extra file went.
+    p.put(&format!("{DB}/moonraker-sql.db"), b"current", 200);
+    p.m().files.remove(&format!("{DB}/extra.db"));
+    p.m().fail_write = Some(format!("{DB}/moonraker-sql.db"));
+    p.m().log.clear();
+
+    let err = restore_all(&mut p, &found, false).await.unwrap_err();
+    assert!(err.contains("connection reset"), "{err}");
+    let db: Vec<(String, Vec<u8>)> = p
+        .m()
+        .files
+        .iter()
+        .filter(|(k, _)| k.starts_with(DB))
+        .map(|(k, (b, _))| (k.clone(), b.clone()))
+        .collect();
+    assert_eq!(
+        db,
+        vec![(format!("{DB}/moonraker-sql.db"), b"current".to_vec())]
+    );
+    let log = p.m().log.clone();
+    let start = log
+        .iter()
+        .position(|l| l == "start")
+        .expect("Moonraker started");
+    let undone = log
+        .iter()
+        .rposition(|l| l.starts_with("rename") || l.starts_with("remove"))
+        .unwrap();
+    assert!(undone < start, "{log:?}");
+}
+
+/// A backup on the computer, then a runner at the start of a restore of it, its backup chosen.
+async fn restore_started(lab: &Lab, service: Value) -> Runner {
+    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
+    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    let restore = json!([
+        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+        {"type": "restore_backup", "moonraker": service, "commits": true},
+    ]);
+    let mut r = lab.runner(restore, Disk(vec![]));
+    let ev = settle(&mut r, None).await;
+    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+        panic!("{ev:?}")
+    };
+    let ev = r
+        .advance(Some(Input::Choice(backups[0].value.clone())))
+        .await;
+    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+    r
+}
+
+#[tokio::test]
+async fn a_restore_reopened_after_a_crash_inside_the_database_puts_it_back_before_the_start() {
+    let lab = Lab::new();
+    let db = lab.printer.join("database");
+    let log = lab.printer.join("service.log");
+    let service = json!({
+        "stop": format!("echo stop >> '{}'", log.display()),
+        "start": format!(
+            "cat '{}' > '{}'; echo start >> '{}'",
+            db.join("moonraker-sql.db").display(),
+            lab.printer.join("started-on.db").display(),
+            log.display()
+        ),
+    });
+    let mut r = restore_started(&lab, service.clone()).await;
+    for _ in 0..10 {
+        if r.state().moonraker_stopped.is_some() {
+            break;
+        }
+        r.advance(None).await;
+    }
+    let saved = serde_json::to_string(r.state()).unwrap();
+    drop(r);
+    // The app died with the database moved aside and the backup's copy half written.
+    std::fs::rename(
+        db.join("moonraker-sql.db"),
+        db.join(format!("moonraker-sql.db{BEFORE_RESTORE}")),
+    )
+    .unwrap();
+    std::fs::write(db.join("moonraker-sql.db"), "hal").unwrap();
+
+    let state: RunState = serde_json::from_str(&saved).unwrap();
+    lab.moonraker.script_json(
+        ADDR,
+        "/server/info",
+        vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
+    );
+    let restore = json!([
+        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+        {"type": "restore_backup", "moonraker": service, "commits": true},
+    ]);
+    let mut r = lab.runner_from(restore, Disk(vec![]), state);
+    let ev = r.advance(None).await;
+    assert!(
+        matches!(&ev, Event::Progress { detail: Some(d), .. } if d.contains("put back")),
+        "{ev:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(lab.printer.join("started-on.db")).unwrap(),
+        "history",
+        "Moonraker started on the database from before the restore"
+    );
+    assert!(!db
+        .join(format!("moonraker-sql.db{BEFORE_RESTORE}"))
+        .exists());
+    assert!(r.state().moonraker_stopped.is_none());
+}
+
+#[tokio::test]
+async fn a_retried_restore_points_at_the_database_from_before_the_first_attempt() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new();
+    // The config is written after the database, and this time it cannot be.
+    let cfg = lab.printer.join("config/printer.cfg");
+    let mut r = restore_started(&lab, lab.service()).await;
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let ev = settle(&mut r, None).await;
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
+
+    let mut ev = settle(&mut r, None).await;
+    if let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev {
+        ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
+    }
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    let kept: Vec<String> = std::fs::read_dir(lab.printer.join("database"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains(BEFORE_RESTORE))
+        .collect();
+    assert_eq!(
+        kept.len(),
+        2,
+        "the retry kept what the first attempt wrote: {kept:?}"
+    );
+    let note = &r.state().finish_notes.last().unwrap().text;
+    assert!(
+        note.ends_with(&format!("moonraker-sql.db{BEFORE_RESTORE}")),
+        "{note}"
     );
 }
 
