@@ -2184,13 +2184,18 @@ fn run_version_probe_with(
     let pid = if running.name == "helix-screen" && running.exe_readable {
         4242
     } else {
-        // A link, not a copy: a file this process just wrote can still be open for writing in
-        // a child another test is forking, and exec refuses it (ETXTBSY).
-        std::os::unix::fs::symlink("/bin/sleep", &exe).unwrap();
-        let child = std::process::Command::new(&exe).arg("30").spawn().unwrap();
+        // A shell whose argv[0] names the binary, so `/proc/<pid>/cmdline` points at it. Not a
+        // link to sleep: a multi-call coreutils (uutils) picks its tool by argv[0] and exits.
+        // Not a copy: a file this process just wrote can still be open for writing in a child
+        // another test is forking, and exec refuses it (ETXTBSY).
+        use std::os::unix::process::CommandExt;
+        let child = std::process::Command::new("/bin/sh")
+            .arg0(&exe)
+            .args(["-c", "while :; do /bin/sleep 1; done"])
+            .spawn()
+            .unwrap();
         let pid = child.id();
         process = Some(child);
-        std::fs::remove_file(&exe).unwrap();
         pid
     };
     script(
