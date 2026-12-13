@@ -1,15 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Drives the built app through one update run on a real printer, over WebDriver (tauri-driver on
-// E2E_DRIVER, default http://127.0.0.1:4444). It stops at the first screen it does not know how to
-// answer safely, so it never confirms anything a recipe asks the user to agree to.
+// Drives the built app through one run on a real printer, over WebDriver (tauri-driver on
+// E2E_DRIVER, default http://127.0.0.1:4444): an install or update, a removal, or a restore from
+// a backup. It stops at the first screen it does not know how to answer safely, so it confirms
+// only what E2E_CONFIRM and E2E_ACTIONS name.
 //
 //   E2E_APP      the app binary (target/debug/helix_installer_app)
 //   E2E_HOST     the printer's address, found by discovery or typed in by hand
+//   E2E_TASK     install (default: the card's Install or Update button), remove, restore_backup
 //   E2E_MODEL    the start of the model's name to pick when typing the address in (default
 //                "Klipper host")
+//   E2E_MODEL_ID the model to answer "Which model is this?" or "Which printer is this?" with
+//                (the button's text)
 //   E2E_USER     the SSH user name
+//   E2E_KEY      1: sign in with the SSH key instead of a password
 //   E2E_PW_VAR   the name of the environment variable holding the password; its value is typed
-//                into the password fields and never printed
+//                into the password fields and never printed. Needed unless E2E_KEY is 1
+//   E2E_BACKUP   computer (default) or printer: where the backup screen keeps the copy. There is
+//                no way to skip the backup from here
+//   E2E_BACKUP_SCOPE  all (default) or database_and_config
+//   E2E_PICK     text in the backup to restore (default: the first one listed, the newest)
+//   E2E_ANSWERS  JSON [[question text, answer text], ...] for the screens that ask a question
+//   E2E_CONFIRM  JSON [text, ...]: a confirm screen whose text holds one of these is accepted
+//   E2E_ACTIONS  JSON [text, ...]: an "On your printer" screen whose text holds one of these is
+//                answered "I've done this"
+//   E2E_RESUME   1: continue the unfinished run the banner lists first instead of starting from
+//                a card, and answer its "part-way" screen with Try this step again, once
 //   E2E_SHOTS    the directory screenshots go to, as NN-<screen>.png
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,11 +34,24 @@ const APP = need("E2E_APP");
 const HOST = need("E2E_HOST");
 const MODEL = process.env.E2E_MODEL ?? "Klipper host";
 const USER = need("E2E_USER");
-const PASSWORD = process.env[need("E2E_PW_VAR")];
+const USE_KEY = process.env.E2E_KEY === "1";
+const PASSWORD = process.env.E2E_PW_VAR ? process.env[process.env.E2E_PW_VAR] : "";
 const SHOTS = need("E2E_SHOTS");
+const TASK = process.env.E2E_TASK ?? "install";
+const MODEL_ID = process.env.E2E_MODEL_ID ?? "";
+const BACKUP = process.env.E2E_BACKUP ?? "computer";
+const SCOPE = process.env.E2E_BACKUP_SCOPE ?? "all";
+const PICK = process.env.E2E_PICK ?? "";
+const ANSWERS = JSON.parse(process.env.E2E_ANSWERS ?? "[]");
+const CONFIRM = JSON.parse(process.env.E2E_CONFIRM ?? "[]");
+const ACTIONS = JSON.parse(process.env.E2E_ACTIONS ?? "[]");
+const RESUME = process.env.E2E_RESUME === "1";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
-if (!PASSWORD) fail(`${process.env.E2E_PW_VAR} is empty`);
+if (!USE_KEY && !PASSWORD) fail("no password: set E2E_PW_VAR, or E2E_KEY=1");
+if (!["install", "remove", "restore_backup"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
+if (!["computer", "printer"].includes(BACKUP)) fail(`unknown E2E_BACKUP ${BACKUP}`);
+if (!["all", "database_and_config"].includes(SCOPE)) fail(`unknown E2E_BACKUP_SCOPE ${SCOPE}`);
 mkdirSync(SHOTS, { recursive: true });
 
 function need(name) {
@@ -116,24 +144,36 @@ function slug(text) {
 }
 
 async function pickPrinter() {
-  const text = await waitFor("the printer search to finish", (t) => !t.includes("Looking for printers"), 90_000);
+  const text = await waitFor(
+    "the printer search to finish",
+    (t) => t.includes("Choose your printer") && !t.includes("Looking for printers"),
+    90_000,
+  );
   if (text.includes(HOST)) {
     await shot("picker-found");
     // The cards below the fold, so every printer found is on a screenshot.
     await exec("document.querySelector('li.candidate:last-of-type')?.scrollIntoView({ block: 'end' });");
     await shot("picker-found-rest");
     await exec("window.scrollTo(0, 0);");
-    const cards = await find(`//li[contains(@class,'candidate')][.//*[contains(text(),'${HOST}')]]`);
+    const card = `//li[contains(@class,'candidate')][.//*[contains(text(),'${HOST}')]]`;
+    const cards = await find(card);
     if (cards.length !== 1) fail(`expected one card for ${HOST}, found ${cards.length}`);
-    const buttons = await find(
-      `//li[contains(@class,'candidate')][.//*[contains(text(),'${HOST}')]]//div[contains(@class,'go')]//button`,
-    );
-    if (buttons.length !== 1) fail(`the card for ${HOST} has no start button:\n${text}`);
-    log(`discovery found ${HOST}; starting from its card`);
+    const label = {
+      install: "contains(@class,'primary')",
+      remove: "normalize-space(.)='Remove HelixScreen'",
+      restore_backup: "normalize-space(.)='Restore from a backup'",
+    }[TASK];
+    let buttons = await find(`${card}//div[contains(@class,'go')]//button[${label}]`);
+    if (buttons.length === 0 && TASK === "install" && MODEL_ID) {
+      buttons = await find(`${card}//div[contains(@class,'choices')]//button[normalize-space(.)='${MODEL_ID}']`);
+    }
+    if (buttons.length !== 1) fail(`the card for ${HOST} has no button for ${TASK}:\n${text}`);
+    log(`discovery found ${HOST}; starting ${TASK} from its card`);
     await click(buttons[0]);
     return;
   }
   await shot("picker-not-found");
+  if (TASK !== "install") fail(`discovery did not list ${HOST}, and only an install starts from a typed address`);
   log(`discovery did not list ${HOST}; typing it in`);
   await click((await find("//button[contains(.,\"My printer isn't listed\")]"))[0]);
   await waitFor("the manual screen", (t) => t.includes("Find your printer"), 5_000);
@@ -147,6 +187,17 @@ async function pickPrinter() {
 
 async function signIn() {
   await type((await find("//label[span='User name']/input"))[0], USER);
+  if (USE_KEY) {
+    const box = await find("//label[contains(.,'Use my SSH key')]/input");
+    if (box.length !== 1) fail("the sign-in screen offers no SSH key");
+    if (!(await exec("return arguments[0].checked;", { [ELEMENT]: box[0] }))) await click(box[0]);
+    await shot("login");
+    const phrase = await find("//label[span='Key passphrase']/input");
+    if (phrase.length) await type(phrase[0], "");
+    log(`signing in as ${USER} with the SSH key`);
+    await click((await find("//button[@type='submit']"))[0]);
+    return;
+  }
   await shot("login");
   await type((await find("//label[span='Password']/input"))[0], PASSWORD);
   log(`signing in as ${USER}`);
@@ -155,18 +206,102 @@ async function signIn() {
 
 async function sudo() {
   await shot("sudo");
+  if (!PASSWORD) fail("the printer asks for the sudo password and E2E_PW_VAR is not set");
   await type((await find("//form//input[@type='password' or @type='text']"))[0], PASSWORD);
   log("giving the sudo password");
   await click((await find("//button[@type='submit']"))[0]);
 }
 
-const FINAL = [
-  "HelixScreen is up to date",
-  "HelixScreen is installed",
-  "Install stopped",
-  "This printer can't be set up automatically",
-  "The install stopped",
-];
+/** The first entry of a JSON list of [text, value] pairs (or plain texts) the screen holds. */
+function matching(list, text) {
+  return list.find((e) => text.includes(Array.isArray(e) ? e[0] : e));
+}
+
+async function backup(text) {
+  if (!text.includes("Where to keep it")) fail(`a backup screen without targets:\n${text}`);
+  const radio = await find(`//input[@name='target'][@value='${BACKUP}']`);
+  if (radio.length !== 1) fail(`the backup screen offers no ${BACKUP} target:\n${text}`);
+  await click(radio[0]);
+  const only = await find("//label[contains(.,'Only print history, settings and config')]/input");
+  if (only.length) {
+    const checked = await exec("return arguments[0].checked;", { [ELEMENT]: only[0] });
+    if (checked !== (SCOPE === "database_and_config")) await click(only[0]);
+  } else if (SCOPE === "database_and_config") {
+    log("the backup screen offers no smaller scope; it keeps everything it lists");
+  }
+  const skip = await exec("const s = document.querySelector('label.skip input'); return s ? s.checked : false;");
+  if (skip) fail("the backup screen has Continue without a backup ticked");
+  await shot("backup");
+  const go = await find("//form//button[@type='submit'][normalize-space(.)='Back up']");
+  if (go.length !== 1) fail(`the Back up button is missing:\n${text}`);
+  if (!(await exec("return !arguments[0].disabled;", { [ELEMENT]: go[0] }))) {
+    fail(`the Back up button is disabled:\n${await mainText()}`);
+  }
+  log(`backing up to the ${BACKUP}, ${SCOPE}`);
+  await click(go[0]);
+}
+
+async function chooseBackup(text) {
+  const buttons = await find("//div[contains(@class,'answers')]//button[contains(@class,'answer')]");
+  if (buttons.length === 0) fail(`no backups listed:\n${text}`);
+  let pick = buttons[0];
+  if (PICK) {
+    const hit = await find(
+      `//div[contains(@class,'answers')]//button[contains(@class,'answer')][contains(.,${JSON.stringify(PICK)})]`,
+    );
+    if (hit.length !== 1) fail(`expected one backup holding "${PICK}", found ${hit.length}:\n${text}`);
+    pick = hit[0];
+  }
+  await shot("choose-backup");
+  log(`restoring: ${(await exec("return arguments[0].innerText;", { [ELEMENT]: pick })).replace(/\n/g, " / ")}`);
+  await click(pick);
+}
+
+async function answer(heading, text) {
+  const pair = matching(ANSWERS, heading) ?? (MODEL_ID && /Which (model|printer) is this/.test(heading) ? [heading, MODEL_ID] : null);
+  if (!pair) {
+    await shot(`stopped-at-${slug(heading)}`);
+    fail(`a question this script has no answer for:\n${text}`);
+  }
+  const b = await find(`//div[contains(@class,'answers')]//button[contains(normalize-space(.),${JSON.stringify(pair[1])})]`);
+  if (b.length !== 1) fail(`expected one answer "${pair[1]}" to "${heading}", found ${b.length}:\n${text}`);
+  await shot(`ask-${slug(heading)}`);
+  log(`answering "${heading}" with "${pair[1]}"`);
+  await click(b[0]);
+}
+
+async function pressPrimary(name, text) {
+  const b = await find("//main//div[contains(@class,'actions')]//button[contains(@class,'primary')]");
+  if (b.length !== 1) fail(`no single primary button on the ${name} screen:\n${text}`);
+  await shot(`${name}-${slug(text)}`);
+  log(`pressing ${await exec("return arguments[0].innerText;", { [ELEMENT]: b[0] })}`);
+  await click(b[0]);
+}
+
+let done = false;
+
+/** Which kind of prompt the run screen shows, from the buttons it carries. */
+async function promptKind() {
+  return exec(`
+    const r = document.querySelector('main .run');
+    if (!r) return null;
+    if (r.querySelector('.eyebrow')?.innerText.trim() === 'On your printer') return 'user_action';
+    if (r.querySelector('.answers')) return 'ask';
+    const p = r.querySelector('.actions button.primary');
+    if (!p) return null;
+    const t = p.innerText.trim();
+    if (t === 'Next') return 'info';
+    if (r.querySelector('form')) return 'form';
+    if (r.querySelector('.bar')) return null;
+    return 'confirm';`);
+}
+
+/** Presses Finish on the done screen, so the run closes the way a user closes it. */
+async function finish() {
+  done = true;
+  const b = await find("//main//section[contains(@class,'done')]//button[normalize-space(.)='Finish']");
+  if (b.length === 1) await click(b[0]);
+}
 
 async function main() {
   const created = await wd("POST", "/session", {
@@ -175,6 +310,7 @@ async function main() {
   session = created.sessionId;
   log(`session ${session}`);
   let outcome = "unknown";
+  done = false;
   try {
     await waitFor("the printer list", (t) => !t.includes("Loading the list of printers"), 30_000);
     const first = await mainText();
@@ -183,14 +319,27 @@ async function main() {
       fail(`the printer list did not load:\n${first}`);
     }
     await shot("picker-searching");
-    await pickPrinter();
+    if (RESUME) {
+      const xp = "//aside[contains(@class,'banner')]//button[normalize-space(.)='Continue the install']";
+      let go = [];
+      for (let i = 0; go.length === 0 && i < 60; i++) {
+        go = await find(xp);
+        if (go.length === 0) await sleep(500);
+      }
+      if (go.length === 0) fail("no unfinished run to continue");
+      log("continuing the unfinished run");
+      await click(go[0]);
+    } else {
+      await pickPrinter();
+    }
     for (let i = 0; !(await runScreen()); i++) {
       if (i > 120) fail(`the run screen never opened; the screen shows:\n${await mainText()}`);
       await sleep(250);
     }
 
     let last = "";
-    const end = Date.now() + 15 * 60_000;
+    let retried = false;
+    const end = Date.now() + Number(process.env.E2E_TIMEOUT_MIN ?? 40) * 60_000;
     while (Date.now() < end) {
       const screen = await runScreen();
       if (!screen) fail(`the run screen closed; the screen shows:\n${await mainText()}`);
@@ -198,21 +347,55 @@ async function main() {
       if (text !== last && text.trim()) {
         last = text;
         log(`screen:\n${text.replace(/^/gm, "  | ")}`);
-        const final = FINAL.find((f) => heading === f);
-        if (final) {
-          await shot(slug(final));
-          outcome = final;
+        if (await find("//main//section[contains(@class,'done')]").then((d) => d.length > 0)) {
+          await shot(`done-${slug(heading)}`);
+          outcome = heading;
+          await finish();
           break;
         }
+        if (RESUME && !retried && /part-way through/.test(heading)) {
+          retried = true;
+          await shot(`resume-${slug(heading)}`);
+          log("trying the step again");
+          await click((await find("//main//button[normalize-space(.)='Try this step again']"))[0]);
+          await sleep(250);
+          continue;
+        }
+        if (/stopped$|can't be set up automatically|part-way through/.test(heading)) {
+          await shot(slug(heading));
+          outcome = heading;
+          break;
+        }
+        const prompt = await promptKind();
         if (heading === "Sign in to your printer") {
           if (text.includes("didn't accept")) {
             await shot("login-refused");
-            fail("the printer refused the password");
+            fail("the printer refused the login");
           }
           await signIn();
         } else if (heading === "Your printer needs your password") {
           if (text.includes("didn't accept")) fail("the printer refused the sudo password");
           await sudo();
+        } else if (heading === "Back up your printer first") {
+          await backup(text);
+        } else if (heading === "Which backup should go back on the printer?") {
+          await chooseBackup(text);
+        } else if (prompt === "info") {
+          await pressPrimary("info", text);
+        } else if (prompt === "user_action") {
+          if (!matching(ACTIONS, text)) {
+            await shot(`stopped-at-${slug(text)}`);
+            fail(`an "On your printer" step not listed in E2E_ACTIONS:\n${text}`);
+          }
+          await pressPrimary("action", text);
+        } else if (prompt === "confirm") {
+          if (!matching(CONFIRM, text)) {
+            await shot(`stopped-at-${slug(text)}`);
+            fail(`a confirm not listed in E2E_CONFIRM:\n${text}`);
+          }
+          await pressPrimary("confirm", text);
+        } else if (prompt === "ask") {
+          await answer(heading, text);
         } else if (text.includes("Getting the install ready")) {
           await shot("getting-ready");
         } else if (await find("//section//div[contains(@class,'bar')]").then((b) => b.length > 0)) {
@@ -225,7 +408,7 @@ async function main() {
       await sleep(250);
     }
     log(`outcome: ${outcome}`);
-    if (outcome !== "HelixScreen is up to date" && outcome !== "HelixScreen is installed") process.exitCode = 2;
+    if (!done) process.exitCode = 2;
   } finally {
     await wd("DELETE", s("")).catch(() => {});
   }
