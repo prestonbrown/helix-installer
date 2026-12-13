@@ -1100,6 +1100,11 @@ async fn without_helixscreen_nothing_is_offered_for_removal() {
 async fn restore_from_a_backup_starts_the_printers_own_recipe_and_finds_none_yet() {
     let f = Fakes::new();
     f.ssh.accept(ADDR, "root", PASSWORD);
+    f.moonraker.set_json(
+        ADDR,
+        "/printer/objects/query?print_stats",
+        json!({ "status": { "print_stats": { "state": "standby" } } }),
+    );
     let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let c = tasks_core(
         &f,

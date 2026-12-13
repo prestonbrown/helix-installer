@@ -15,6 +15,7 @@ use crate::manifest::Choice;
 use crate::run_state::FinishNote;
 use crate::runner::{unix_secs, Input, Prompt};
 use crate::transport::ssh_russh::sh_quote;
+use crate::transport::{Env, Host};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,6 +38,56 @@ pub const BACKUP_FACT: &str = "backup_location";
 
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(600);
+/// Klipper's `print_stats.state` values in which nothing is printing, so Moonraker may stop.
+const IDLE_PRINT_STATES: [&str; 4] = ["standby", "complete", "cancelled", "error"];
+
+/// Why Moonraker must not be stopped now, from its `print_stats` query answer and, when that
+/// failed, its `/server/info`. Klipper that is not `ready` runs no print; a state this cannot
+/// read refuses.
+pub fn print_blocks_stop(stats: Option<&Value>, info: Option<&Value>) -> Option<String> {
+    if let Some(state) = stats
+        .and_then(|v| v.pointer("/status/print_stats/state"))
+        .and_then(Value::as_str)
+    {
+        return (!IDLE_PRINT_STATES.contains(&state)).then(|| {
+            format!(
+                "the printer is {state}: a backup or restore stops Moonraker, so it waits until \
+                 the printer is not printing"
+            )
+        });
+    }
+    match info
+        .and_then(|v| v.get("klippy_state"))
+        .and_then(Value::as_str)
+    {
+        Some(k) if k != "ready" => None,
+        _ => Some(
+            "the installer could not read whether the printer is printing, so it does not stop \
+             Moonraker"
+                .into(),
+        ),
+    }
+}
+
+/// `Err` with the reason when the printer may be printing (`print_blocks_stop`).
+async fn check_not_printing(env: &Env, host: &Host) -> Result<(), String> {
+    let stats = env
+        .moonraker
+        .get_json(host, "/printer/objects/query?print_stats")
+        .await
+        .ok();
+    let info = match stats {
+        Some(_) => None,
+        None => env.moonraker.get_json(host, "/server/info").await.ok(),
+    };
+    match print_blocks_stop(stats.as_ref(), info.as_ref()) {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
+}
+
+const PRINTING_HELP: &str = "Let the print finish or cancel it, then try again.";
+
 /// How long Moonraker may take to answer after it is started.
 const MOONRAKER_START_TRIES: u32 = 45;
 const MOONRAKER_START_POLL: Duration = Duration::from_secs(2);
@@ -496,6 +547,9 @@ impl PrinterFs for SshFs<'_, '_> {
         let Some(service) = self.service.clone() else {
             return Err("the recipe does not say how to stop and start Moonraker".into());
         };
+        if !run {
+            check_not_printing(self.ctx.env, self.ctx.host).await?;
+        }
         let cmd = if run { &service.start } else { &service.stop };
         let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
             (Ok(s), None) => s.exec(cmd, None, SHORT).await,
@@ -594,6 +648,15 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
     let Some(host) = ctx.backups.cloned() else {
         return StepOutcome::failed("this app has no folder to keep backups in");
     };
+    if ctx.session.backup.is_none() && spec.parts.contains(&Part::Database) {
+        if let Err(reason) = check_not_printing(ctx.env, ctx.host).await {
+            ctx.log(format!("backup refused: {reason}"));
+            return StepOutcome::Failed {
+                reason,
+                help: Some(PRINTING_HELP.into()),
+            };
+        }
+    }
     match ctx.session.backup.take() {
         Some(State::Copying(job)) => return copy(ctx, spec, job, sudo_password).await,
         Some(State::Asked(survey)) => {
@@ -883,6 +946,15 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
     let Some(host) = ctx.backups.cloned() else {
         return StepOutcome::failed("this app has no folder to keep backups in");
     };
+    if ctx.session.backup.is_none() {
+        if let Err(reason) = check_not_printing(ctx.env, ctx.host).await {
+            ctx.log(format!("restore refused: {reason}"));
+            return StepOutcome::Failed {
+                reason,
+                help: Some(PRINTING_HELP.into()),
+            };
+        }
+    }
     match (ctx.session.backup.take(), input) {
         (Some(State::Restoring(job)), _) => {
             return write_back(ctx, spec, *job, sudo_password).await
@@ -1244,6 +1316,18 @@ mod tests {
         let c = json!({"config": {"database": {"database_path": "/usr/data/db/"}}});
         assert_eq!(configured_db_dir(&c, None).as_deref(), Some("/usr/data/db"));
         assert_eq!(configured_db_dir(&json!({"config": {}}), None), None);
+    }
+
+    #[test]
+    fn moonraker_stops_only_when_nothing_is_printing_or_unknown() {
+        let stats = |s: &str| json!({"status": {"print_stats": {"state": s}}});
+        assert!(print_blocks_stop(Some(&stats("standby")), None).is_none());
+        assert!(print_blocks_stop(Some(&stats("printing")), None).is_some());
+        let not_ready = json!({"klippy_state": "error"});
+        assert!(print_blocks_stop(None, Some(&not_ready)).is_none());
+        let ready = json!({"klippy_state": "ready"});
+        assert!(print_blocks_stop(None, Some(&ready)).is_some());
+        assert!(print_blocks_stop(None, None).is_some());
     }
 
     #[test]

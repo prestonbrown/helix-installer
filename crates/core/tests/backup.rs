@@ -759,7 +759,7 @@ impl Lab {
         ]);
         moonraker.set_json(ADDR, "/server/files/roots", roots);
         moonraker.set_json(ADDR, "/server/info", json!({"moonraker_version": "v0.9.3"}));
-        Lab {
+        let lab = Lab {
             backups: tmp.path().join("app/backups"),
             other: tmp.path().join("external"),
             printer,
@@ -770,7 +770,18 @@ impl Lab {
                 bin,
                 commands: Arc::default(),
             },
-        }
+        };
+        lab.print_state("standby");
+        lab
+    }
+
+    /// What Moonraker's `print_stats` query says the printer is doing.
+    fn print_state(&self, state: &str) {
+        self.moonraker.set_json(
+            ADDR,
+            "/printer/objects/query?print_stats",
+            json!({"status": {"print_stats": {"state": state}}}),
+        );
     }
 
     /// The printer's `df` reports `free_kb` available for every folder.
@@ -1084,4 +1095,58 @@ async fn a_restore_with_no_backup_is_refused_and_changes_nothing() {
     );
     assert!(!r.state().committed);
     assert!(!lab.printer.join("service.log").exists());
+}
+
+#[tokio::test]
+async fn a_printing_or_paused_printer_is_refused_before_moonraker_is_touched() {
+    for state in ["printing", "paused"] {
+        let lab = Lab::new();
+        lab.print_state(state);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        assert!(
+            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+            "{state}: {ev:?}"
+        );
+        assert!(!lab.printer.join("service.log").exists(), "{state}");
+
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        assert!(
+            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+            "{state}: {ev:?}"
+        );
+        assert!(!r.state().committed);
+    }
+}
+
+#[tokio::test]
+async fn a_print_started_while_the_user_chose_stops_the_backup_before_moonraker_stops() {
+    let lab = Lab::new();
+    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+    backup_prompt(&settle(&mut r, None).await);
+    lab.print_state("printing");
+    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+    assert!(
+        matches!(&ev, Event::Failed { reason, .. } if reason.contains("printing")),
+        "{ev:?}"
+    );
+    assert!(!lab.printer.join("service.log").exists());
+    assert!(host_backups(&lab.backups, "k1").is_empty());
+}
+
+#[tokio::test]
+async fn an_idle_printer_backs_up_in_every_state_that_is_not_a_print() {
+    for state in ["standby", "complete", "cancelled", "error"] {
+        let lab = Lab::new();
+        lab.print_state(state);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{state}: {ev:?}");
+    }
 }
