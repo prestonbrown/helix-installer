@@ -1455,6 +1455,35 @@ mod local_shell {
         }
     }
 
+    #[tokio::test]
+    async fn a_login_with_passwordless_sudo_stops_and_starts_moonraker_through_sudo() {
+        // `systemctl stop` as a plain user is refused, so the service commands go through
+        // `sudo -n` whenever sudo needs no password and the login is not root.
+        let lab = Lab::new();
+        let sudo_log = lab.printer.join("sudo.log");
+        let sudo = lab.bin.join("sudo");
+        std::fs::write(
+            &sudo,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = -n ] || exit 1\nshift\n[ \"$1\" = true ] && exit 0\n\
+                 echo \"$*\" >> '{}'\nexec \"$@\"\n",
+                sudo_log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut recipe = lab.backup_recipe(json!(["computer"]));
+        recipe[0]["logins"] = json!([{"user": "pi", "password": "pw"}]);
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let through_sudo = std::fs::read_to_string(&sudo_log).unwrap_or_default();
+        assert!(through_sudo.contains("echo stop"), "{through_sudo:?}");
+        assert!(through_sudo.contains("echo start"), "{through_sudo:?}");
+    }
+
     /// Advances past the backup prompt until the step has said it is about to stop Moonraker.
     async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
         backup_prompt(&settle(r, None).await);

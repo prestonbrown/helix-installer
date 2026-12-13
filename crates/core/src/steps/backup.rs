@@ -779,8 +779,15 @@ impl PrinterFs for SshFs<'_, '_> {
             check_not_printing(self.ctx).await?;
         }
         let cmd = if run { &service.start } else { &service.stop };
+        // With no password to give, sudo needs none; a login that is not root still needs it
+        // to stop a system service.
+        let as_root = self.ctx.login().is_some_and(|l| l.user == "root");
         let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
-            (Ok(s), None) => s.exec(cmd, None, SHORT).await,
+            (Ok(s), None) if as_root => s.exec(cmd, None, SHORT).await,
+            (Ok(s), None) => {
+                let line = format!("sudo -n sh -c {}", sh_quote(cmd));
+                s.exec(&line, None, SHORT).await
+            }
             (Ok(s), Some(pw)) => {
                 let line = format!("sudo -S -p '' sh -c {}", sh_quote(cmd));
                 s.exec(&line, Some(format!("{pw}\n").as_bytes()), SHORT)
