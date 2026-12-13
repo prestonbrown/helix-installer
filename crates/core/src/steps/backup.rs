@@ -1617,8 +1617,99 @@ async fn write_back(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn df_lines_parse_with_spaces_in_the_mount() {
+        let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                   /dev/sda1 1000 400 600 40% /mnt/my disk\n";
+        assert_eq!(
+            parse_df(out),
+            Some(FreeSpace {
+                mount: "/mnt/my disk".into(),
+                free: 600 * 1024
+            })
+        );
+        assert_eq!(parse_df("garbage"), None);
+    }
+
+    #[test]
+    fn mounts_decode_escaped_spaces() {
+        let out = "/dev/root / ext4 rw 0 0\n/dev/sda1 /mnt/usb\\040stick vfat rw 0 0\n";
+        assert_eq!(parse_mounts(out), ["/", "/mnt/usb stick"]);
+    }
+
+    #[test]
+    fn a_backup_is_of_another_printer_by_name_when_both_are_known_else_by_address() {
+        let record = |host: Option<&str>, addr: &str| BackupRecord {
+            format: 1,
+            printer_id: "k1".into(),
+            printer_name: "Creality K1".into(),
+            address: addr.into(),
+            host_name: host.map(str::to_string),
+            moonraker_version: None,
+            created_unix: 0,
+            parts: vec![],
+            left_out: vec![],
+            roots: BTreeMap::new(),
+            db_format: None,
+            files: vec![],
+            complete: true,
+        };
+        let here = "10.0.0.5";
+        // Same name, new address (DHCP): the same printer.
+        assert_eq!(
+            other_printer(&record(Some("k1-a"), "10.0.0.9"), here, Some("k1-a")),
+            None
+        );
+        let w = other_printer(&record(Some("k1-b"), here), here, Some("k1-a")).unwrap();
+        assert!(
+            w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"),
+            "{w}"
+        );
+        assert_eq!(other_printer(&record(None, here), here, Some("k1-a")), None);
+        assert!(other_printer(&record(None, "10.0.0.9"), here, None).is_some());
+    }
+
+    #[test]
+    fn the_deprecated_database_path_is_read_as_written() {
+        let c = json!({"config": {"database": {"database_path": "~/.moonraker_database/"}}});
+        assert_eq!(
+            configured_db_path(&c).as_deref(),
+            Some("~/.moonraker_database")
+        );
+        assert_eq!(configured_db_path(&json!({"config": {}})), None);
+    }
+
+    #[test]
+    fn moonraker_stops_only_when_nothing_is_printing_or_unknown() {
+        let stats = |s: &str| json!({"status": {"print_stats": {"state": s}}});
+        assert!(print_blocks_stop(Some(&stats("standby")), None).is_none());
+        assert!(print_blocks_stop(Some(&stats("printing")), None).is_some());
+        let not_ready = json!({"klippy_state": "error"});
+        assert!(print_blocks_stop(None, Some(&not_ready)).is_none());
+        let ready = json!({"klippy_state": "ready"});
+        assert!(print_blocks_stop(None, Some(&ready)).is_some());
+        assert!(print_blocks_stop(None, None).is_some());
+    }
+
+    #[test]
+    fn roots_parse_to_names_and_paths() {
+        let v = json!([{"name": "gcodes", "path": "/home/pi/printer_data/gcodes/"},
+                       {"name": "config", "path": "/home/pi/printer_data/config"}]);
+        let r = parse_roots(&v);
+        assert_eq!(r["gcodes"], "/home/pi/printer_data/gcodes");
+        assert_eq!(r["config"], "/home/pi/printer_data/config");
+    }
+}
+
+/// The printer-side scripts, run in this computer's shell. They are written for the printers'
+/// Linux userland (busybox or GNU `stat`, `df`, `sha256sum`), so they run only where this
+/// computer's shell is Linux too.
+#[cfg(all(test, target_os = "linux"))]
+mod printer_shell {
     use super::*;
     use std::fs;
     use std::process::Command;
@@ -1672,26 +1763,6 @@ mod tests {
     }
 
     #[test]
-    fn df_lines_parse_with_spaces_in_the_mount() {
-        let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
-                   /dev/sda1 1000 400 600 40% /mnt/my disk\n";
-        assert_eq!(
-            parse_df(out),
-            Some(FreeSpace {
-                mount: "/mnt/my disk".into(),
-                free: 600 * 1024
-            })
-        );
-        assert_eq!(parse_df("garbage"), None);
-    }
-
-    #[test]
-    fn mounts_decode_escaped_spaces() {
-        let out = "/dev/root / ext4 rw 0 0\n/dev/sda1 /mnt/usb\\040stick vfat rw 0 0\n";
-        assert_eq!(parse_mounts(out), ["/", "/mnt/usb stick"]);
-    }
-
-    #[test]
     fn resolve_follows_links_and_keeps_the_part_not_made_yet() {
         let t = tempfile::tempdir().unwrap();
         let real = t.path().join("real");
@@ -1704,38 +1775,6 @@ mod tests {
             fs::canonicalize(&real).unwrap().display()
         );
         assert_eq!(got.trim_end(), want);
-    }
-
-    #[test]
-    fn a_backup_is_of_another_printer_by_name_when_both_are_known_else_by_address() {
-        let record = |host: Option<&str>, addr: &str| BackupRecord {
-            format: 1,
-            printer_id: "k1".into(),
-            printer_name: "Creality K1".into(),
-            address: addr.into(),
-            host_name: host.map(str::to_string),
-            moonraker_version: None,
-            created_unix: 0,
-            parts: vec![],
-            left_out: vec![],
-            roots: BTreeMap::new(),
-            db_format: None,
-            files: vec![],
-            complete: true,
-        };
-        let here = "10.0.0.5";
-        // Same name, new address (DHCP): the same printer.
-        assert_eq!(
-            other_printer(&record(Some("k1-a"), "10.0.0.9"), here, Some("k1-a")),
-            None
-        );
-        let w = other_printer(&record(Some("k1-b"), here), here, Some("k1-a")).unwrap();
-        assert!(
-            w.contains("k1-b at 10.0.0.5") && w.contains("k1-a at 10.0.0.5"),
-            "{w}"
-        );
-        assert_eq!(other_printer(&record(None, here), here, Some("k1-a")), None);
-        assert!(other_printer(&record(None, "10.0.0.9"), here, None).is_some());
     }
 
     #[test]
@@ -1849,16 +1888,6 @@ mod tests {
         assert_eq!(fs::read_to_string(t.path().join("a")).unwrap(), "abc");
     }
 
-    #[test]
-    fn the_deprecated_database_path_is_read_as_written() {
-        let c = json!({"config": {"database": {"database_path": "~/.moonraker_database/"}}});
-        assert_eq!(
-            configured_db_path(&c).as_deref(),
-            Some("~/.moonraker_database")
-        );
-        assert_eq!(configured_db_path(&json!({"config": {}})), None);
-    }
-
     /// A data folder, a legacy folder holding `data.mdb`, and an empty process list.
     fn db_layout(sqlite: bool) -> (tempfile::TempDir, String, String, String) {
         let t = tempfile::tempdir().unwrap();
@@ -1902,26 +1931,5 @@ mod tests {
         let (_t, data, _, proc) = db_layout(false);
         let got = sh(&db_dir_script(&data, Some("/nonexistent/db"), &proc));
         assert_eq!(got.trim_end(), format!("{data}/database"));
-    }
-
-    #[test]
-    fn moonraker_stops_only_when_nothing_is_printing_or_unknown() {
-        let stats = |s: &str| json!({"status": {"print_stats": {"state": s}}});
-        assert!(print_blocks_stop(Some(&stats("standby")), None).is_none());
-        assert!(print_blocks_stop(Some(&stats("printing")), None).is_some());
-        let not_ready = json!({"klippy_state": "error"});
-        assert!(print_blocks_stop(None, Some(&not_ready)).is_none());
-        let ready = json!({"klippy_state": "ready"});
-        assert!(print_blocks_stop(None, Some(&ready)).is_some());
-        assert!(print_blocks_stop(None, None).is_some());
-    }
-
-    #[test]
-    fn roots_parse_to_names_and_paths() {
-        let v = json!([{"name": "gcodes", "path": "/home/pi/printer_data/gcodes/"},
-                       {"name": "config", "path": "/home/pi/printer_data/config"}]);
-        let r = parse_roots(&v);
-        assert_eq!(r["gcodes"], "/home/pi/printer_data/gcodes");
-        assert_eq!(r["config"], "/home/pi/printer_data/config");
     }
 }

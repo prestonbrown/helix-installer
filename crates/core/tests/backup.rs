@@ -6,26 +6,14 @@
 
 use async_trait::async_trait;
 use helix_installer_core::backup::{
-    host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace, HostDisk,
-    Origin, Part, Place, PrinterFs, RestoreJob, Scope, Survey, Tick, BEFORE_RESTORE, RECORD_NAME,
+    host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace, Origin,
+    Part, Place, PrinterFs, RestoreJob, Scope, Survey, Tick, BEFORE_RESTORE, RECORD_NAME,
 };
-use helix_installer_core::facts::Facts;
-use helix_installer_core::manifest::{Login, Manifest};
-use helix_installer_core::run_state::RunState;
-use helix_installer_core::runner::{Event, Input, Prompt, Runner};
-use helix_installer_core::steps::backup::{BackupAnswer, BackupHost, BACKUP_FACT, SKIPPED_FACT};
-use helix_installer_core::transport::fake::{
-    FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial,
-};
-use helix_installer_core::transport::{
-    Env, ExecOutput, Host, JobChunk, RemoteJob, Ssh, SshSession, TransportError,
-};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 fn sha(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -670,660 +658,6 @@ async fn a_backup_kept_on_the_printer_is_listed_there_and_restores() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// The steps through the runner, the printer a folder on this computer.
-
-/// Runs every command with `sh` on this computer, with `bin` first on the PATH (where a test
-/// puts a `df` that reports what it is told).
-#[derive(Clone)]
-struct LocalSsh {
-    bin: PathBuf,
-    commands: Arc<Mutex<Vec<String>>>,
-}
-
-struct LocalSession(LocalSsh);
-
-#[async_trait]
-impl Ssh for LocalSsh {
-    async fn connect(
-        &self,
-        _host: &Host,
-        _login: &Login,
-    ) -> Result<Box<dyn SshSession>, TransportError> {
-        Ok(Box::new(LocalSession(self.clone())))
-    }
-}
-
-#[async_trait]
-impl SshSession for LocalSession {
-    async fn exec(
-        &mut self,
-        cmd: &str,
-        stdin: Option<&[u8]>,
-        _timeout: Duration,
-    ) -> Result<ExecOutput, TransportError> {
-        use std::io::Write;
-        lock(&self.0.commands).push(cmd.into());
-        let path = format!(
-            "{}:{}",
-            self.0.bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let mut child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .env("PATH", path)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| TransportError::Io(e.to_string()))?;
-        if let Some(b) = stdin {
-            let _ = child.stdin.take().unwrap().write_all(b);
-        }
-        let out = child
-            .wait_with_output()
-            .map_err(|e| TransportError::Io(e.to_string()))?;
-        Ok(ExecOutput {
-            stdout: String::from_utf8_lossy(&out.stdout).into(),
-            stderr: String::from_utf8_lossy(&out.stderr).into(),
-            exit: out.status.code().unwrap_or(-1),
-        })
-    }
-    async fn upload(&mut self, local: &Path, remote: &str) -> Result<(), TransportError> {
-        std::fs::copy(local, remote)
-            .map(drop)
-            .map_err(|e| TransportError::Io(e.to_string()))
-    }
-    async fn download(&mut self, remote: &str, local: &Path) -> Result<u64, TransportError> {
-        std::fs::copy(remote, local).map_err(|e| TransportError::Io(e.to_string()))
-    }
-    async fn spawn_detached(
-        &mut self,
-        cmd: &str,
-        _sudo: Option<&str>,
-    ) -> Result<RemoteJob, TransportError> {
-        Err(TransportError::Protocol(format!("no jobs here: {cmd}")))
-    }
-    async fn read_job(&mut self, _j: &RemoteJob, _o: u64) -> Result<JobChunk, TransportError> {
-        Err(TransportError::Protocol("no jobs here".into()))
-    }
-}
-
-/// Free space by folder: the longest matching prefix wins, else plenty.
-struct Disk(Vec<(PathBuf, u64)>);
-
-impl HostDisk for Disk {
-    fn free_bytes(&self, dir: &Path) -> std::io::Result<u64> {
-        Ok(self
-            .0
-            .iter()
-            .filter(|(p, _)| dir.starts_with(p))
-            .max_by_key(|(p, _)| p.as_os_str().len())
-            .map_or(1_000_000_000_000, |(_, f)| *f))
-    }
-}
-
-struct Lab {
-    _tmp: tempfile::TempDir,
-    printer: PathBuf,
-    backups: PathBuf,
-    other: PathBuf,
-    bin: PathBuf,
-    moonraker: Arc<FakeMoonraker>,
-    ssh: LocalSsh,
-}
-
-const ADDR: &str = "192.168.1.50";
-
-impl Lab {
-    fn new() -> Lab {
-        let tmp = tempfile::tempdir().unwrap();
-        let printer = tmp.path().join("printer_data");
-        for d in ["config", "gcodes/sub", "database"] {
-            std::fs::create_dir_all(printer.join(d)).unwrap();
-        }
-        std::fs::write(printer.join("config/printer.cfg"), "[printer]\n").unwrap();
-        std::fs::write(printer.join("gcodes/sub/cube.gcode"), "G28\n").unwrap();
-        std::fs::write(printer.join("database/moonraker-sql.db"), "history").unwrap();
-        let bin = tmp.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::create_dir_all(tmp.path().join("app/backups")).unwrap();
-        let moonraker = Arc::new(FakeMoonraker::new());
-        let roots = json!([
-            {"name": "config", "path": printer.join("config")},
-            {"name": "gcodes", "path": printer.join("gcodes")},
-        ]);
-        moonraker.set_json(ADDR, "/server/files/roots", roots);
-        moonraker.set_json(ADDR, "/server/info", json!({"moonraker_version": "v0.9.3"}));
-        let lab = Lab {
-            backups: tmp.path().join("app/backups"),
-            other: tmp.path().join("external"),
-            printer,
-            bin: bin.clone(),
-            _tmp: tmp,
-            moonraker,
-            ssh: LocalSsh {
-                bin,
-                commands: Arc::default(),
-            },
-        };
-        lab.print_state("standby");
-        lab.local_query(None, None);
-        lab
-    }
-
-    /// What curl and wget on the printer get from Moonraker's `print_stats` query; `None`
-    /// fails, as when the tool is missing or Moonraker refuses this host.
-    fn local_query(&self, curl: Option<&str>, wget: Option<&str>) {
-        use std::os::unix::fs::PermissionsExt;
-        for (tool, state) in [("curl", curl), ("wget", wget)] {
-            let body = match state {
-                Some(s) => format!(
-                    "#!/bin/sh\necho '{{\"result\": {{\"status\": {{\"print_stats\": {{\"state\": \"{s}\"}}}}}}}}'\n"
-                ),
-                None => "#!/bin/sh\nexit 7\n".into(),
-            };
-            let path = self.bin.join(tool);
-            std::fs::write(&path, body).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
-
-    /// What Moonraker's `print_stats` query says the printer is doing.
-    fn print_state(&self, state: &str) {
-        self.moonraker.set_json(
-            ADDR,
-            "/printer/objects/query?print_stats",
-            json!({"status": {"print_stats": {"state": state}}}),
-        );
-    }
-
-    /// The printer's `df` reports `free_kb` available for every folder.
-    fn printer_free_kb(&self, free_kb: u64) {
-        let df = self.bin.join("df");
-        std::fs::write(
-            &df,
-            format!(
-                "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
-                 echo \"/dev/mmcblk0p7 9999999 1 {free_kb} 1% /\"\n"
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    fn env(&self) -> Env {
-        Env {
-            moonraker: self.moonraker.clone(),
-            ssh: Arc::new(self.ssh.clone()),
-            drives: Arc::new(FakeDrives::new()),
-            fetch: Arc::new(FakeFetch::new()),
-            clock: Arc::new(FakeClock::new()),
-            net: Arc::new(FakeNet::new()),
-            serial: Arc::new(FakeSerial::new()),
-        }
-    }
-
-    fn service(&self) -> Value {
-        let log = self.printer.join("service.log");
-        json!({
-            "stop": format!("echo stop >> '{}'", log.display()),
-            "start": format!("echo start >> '{}'", log.display()),
-        })
-    }
-
-    fn runner(&self, recipe: Value, disk: Disk) -> Runner {
-        let state = RunState::new("run-1", "k1", "r", Host::new(ADDR), Facts::new());
-        self.runner_from(recipe, disk, state)
-    }
-
-    /// A runner for a saved run, as the app makes when it is opened again: nothing of the
-    /// earlier session is held.
-    fn runner_from(&self, recipe: Value, disk: Disk, state: RunState) -> Runner {
-        let m: Manifest = serde_json::from_value(json!({
-            "manifest_version": 1,
-            "min_app_version": "0.2.0",
-            "printers": [{
-                "id": "k1",
-                "name": "Creality K1",
-                "identify": [{ "model": "K1" }],
-                "recipes": [{ "when": { "state": "stock" }, "recipe": "r" }],
-                "restore": "r",
-                "fallback": { "refuse": true, "doc": "https://helixscreen.org/guide/" }
-            }],
-            "artifacts": {},
-            "recipes": { "r": recipe }
-        }))
-        .unwrap();
-        Runner::new(self.env(), Arc::new(m), state).with_backups(BackupHost {
-            dir: self.backups.clone(),
-            disk: Arc::new(disk),
-            folders_file: Some(self.backups.with_file_name("backup-folders.json")),
-        })
-    }
-
-    fn backup_recipe(&self, targets: Value) -> Value {
-        let printer_dir = if targets.to_string().contains("printer") {
-            json!(".helix-backups")
-        } else {
-            Value::Null
-        };
-        json!([
-            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-            {"type": "backup", "parts": ["database", "config", "gcodes"], "targets": targets,
-             "printer_dir": printer_dir, "moonraker": self.service()},
-        ])
-    }
-}
-
-async fn settle(r: &mut Runner, input: Option<Input>) -> Event {
-    let mut ev = r.advance(input).await;
-    for _ in 0..200 {
-        match ev {
-            Event::Progress { .. } => ev = r.advance(None).await,
-            other => return other,
-        }
-    }
-    panic!("runner kept reporting progress");
-}
-
-fn answer(target: &str, scope: &str, folder: Option<&Path>, skip: bool) -> Input {
-    let a: BackupAnswer = serde_json::from_value(json!({
-        "target": target, "scope": scope, "skip": skip,
-        "folder": folder.map(|f| f.display().to_string()),
-    }))
-    .unwrap();
-    Input::Backup(a)
-}
-
-fn backup_prompt(ev: &Event) -> Value {
-    match ev {
-        Event::NeedInput(p @ Prompt::Backup(_)) => serde_json::to_value(p).unwrap(),
-        other => panic!("expected the backup prompt, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn short_on_this_computer_refuses_with_the_numbers_then_another_folder_works() {
-    let lab = Lab::new();
-    let disk = Disk(vec![(lab.backups.clone(), 100_000_000)]);
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), disk);
-
-    let p = backup_prompt(&settle(&mut r, None).await);
-    assert_eq!(p["computer"]["free_bytes"], 100_000_000);
-    assert!(p["printer"].is_null() && p["printer_note"].is_null(), "{p}");
-
-    let p = backup_prompt(&settle(&mut r, Some(answer("computer", "all", None, false))).await);
-    assert_eq!(
-        p["short"],
-        "This backup needs 200 MB; the folder has 100 MB free"
-    );
-    assert_eq!(
-        std::fs::read_dir(&lab.backups).unwrap().count(),
-        0,
-        "nothing was copied"
-    );
-
-    let ev = settle(
-        &mut r,
-        Some(answer("computer", "all", Some(&lab.other), false)),
-    )
-    .await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    let found = host_backups(&lab.other, "k1");
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].record.files.len(), 3);
-    assert_eq!(
-        r.state().facts[BACKUP_FACT],
-        json!(found[0].place.describe())
-    );
-    let service = std::fs::read_to_string(lab.printer.join("service.log")).unwrap();
-    assert_eq!(service, "stop\nstart\n");
-}
-
-#[tokio::test]
-async fn continuing_without_a_backup_takes_the_checkbox_and_is_logged() {
-    let lab = Lab::new();
-    let disk = Disk(vec![(lab.backups.clone(), 1)]);
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), disk);
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(&mut r, Some(answer("computer", "all", None, true))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    assert_eq!(r.state().facts[SKIPPED_FACT], json!(true));
-    assert!(r
-        .state()
-        .log
-        .iter()
-        .any(|e| e.text.contains("went on without a backup")));
-    assert!(r.state().finish_notes.iter().any(|n| n.warn));
-    assert_eq!(std::fs::read_dir(&lab.backups).unwrap().count(), 0);
-}
-
-#[tokio::test]
-async fn a_recipe_that_wipes_the_printer_never_offers_a_copy_on_it() {
-    let lab = Lab::new();
-    lab.printer_free_kb(50_000_000);
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    let p = backup_prompt(&settle(&mut r, None).await);
-    assert!(p["printer"].is_null(), "{p}");
-    let p = backup_prompt(&settle(&mut r, Some(answer("printer", "all", None, false))).await);
-    assert!(p["short"].as_str().unwrap().contains("no room"), "{p}");
-    assert!(!lab.printer.join("gcodes/.helix-backups").exists());
-}
-
-#[tokio::test]
-async fn short_on_the_printer_is_not_offered_and_says_why() {
-    let lab = Lab::new();
-    lab.printer_free_kb(1_000);
-    let mut r = lab.runner(
-        lab.backup_recipe(json!(["computer", "printer"])),
-        Disk(vec![]),
-    );
-    let p = backup_prompt(&settle(&mut r, None).await);
-    assert!(p["printer"].is_null(), "{p}");
-    assert_eq!(
-        p["printer_note"],
-        "This backup needs 200 MB; the printer has 1.0 MB free"
-    );
-}
-
-#[tokio::test]
-async fn with_room_on_the_printer_the_backup_can_stay_there() {
-    let lab = Lab::new();
-    lab.printer_free_kb(50_000_000);
-    let mut r = lab.runner(
-        lab.backup_recipe(json!(["computer", "printer"])),
-        Disk(vec![]),
-    );
-    let p = backup_prompt(&settle(&mut r, None).await);
-    assert_eq!(
-        p["printer"]["location"],
-        json!(format!(
-            "{}/.helix-backups",
-            lab.printer.join("gcodes").display()
-        ))
-    );
-    let ev = settle(&mut r, Some(answer("printer", "all", None, false))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    let kept = std::fs::read_dir(lab.printer.join("gcodes/.helix-backups"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert!(!kept[0].ends_with(".partial"));
-    assert!(lab
-        .printer
-        .join("gcodes/.helix-backups")
-        .join(&kept[0])
-        .join("database/moonraker-sql.db")
-        .is_file());
-}
-
-#[tokio::test]
-async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
-    let lab = Lab::new();
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    let note = &r.state().finish_notes[0];
-    let folder = note.path.as_deref().expect("the backup folder");
-    assert!(std::path::Path::new(folder).is_dir(), "{note:?}");
-    assert!(
-        !note.text.contains(folder),
-        "the folder is shown on its own: {note:?}"
-    );
-
-    // A reset: fresh database, config gone.
-    std::fs::write(lab.printer.join("database/moonraker-sql.db"), "fresh").unwrap();
-    std::fs::remove_file(lab.printer.join("config/printer.cfg")).unwrap();
-
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
-    ]);
-    let mut r = lab.runner(restore, Disk(vec![]));
-    let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
-    };
-    assert_eq!(backups.len(), 1);
-    assert!(
-        backups[0]
-            .detail
-            .contains(" on this computer: print history and settings"),
-        "{:?}",
-        backups[0]
-    );
-    assert!(
-        !backups[0].detail.contains("this run"),
-        "made by an earlier run"
-    );
-    assert!(!r.state().committed, "choosing a backup changes nothing");
-    let ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    assert!(r.state().committed);
-    let db = lab.printer.join("database");
-    assert_eq!(
-        std::fs::read_to_string(db.join("moonraker-sql.db")).unwrap(),
-        "history"
-    );
-    assert_eq!(
-        std::fs::read_to_string(db.join(format!("moonraker-sql.db{BEFORE_RESTORE}"))).unwrap(),
-        "fresh"
-    );
-    assert_eq!(
-        std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
-        "[printer]\n"
-    );
-}
-
-#[tokio::test]
-async fn a_backup_taken_earlier_in_the_run_says_so() {
-    let lab = Lab::new();
-    let mut steps = lab.backup_recipe(json!(["computer"]));
-    steps
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"type": "restore_backup", "moonraker": lab.service(), "commits": true}));
-    let mut r = lab.runner(steps, Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
-    };
-    assert_eq!(backups.len(), 1, "{backups:?}");
-    assert!(
-        backups[0].detail.ends_with(". Taken earlier in this run"),
-        "{backups:?}"
-    );
-    assert_eq!(backups[0].printer_name, "Creality K1");
-}
-
-#[tokio::test]
-async fn a_restore_with_no_backup_is_refused_and_changes_nothing() {
-    let lab = Lab::new();
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
-    ]);
-    let mut r = lab.runner(restore, Disk(vec![]));
-    let ev = settle(&mut r, None).await;
-    assert!(
-        matches!(&ev, Event::Refused { reason, .. } if reason.contains("no backup")),
-        "{ev:?}"
-    );
-    assert!(!r.state().committed);
-    assert!(!lab.printer.join("service.log").exists());
-}
-
-#[tokio::test]
-async fn a_printing_or_paused_printer_is_refused_before_moonraker_is_touched() {
-    for state in ["printing", "paused"] {
-        let lab = Lab::new();
-        lab.print_state(state);
-        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-        let ev = settle(&mut r, None).await;
-        assert!(
-            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
-            "{state}: {ev:?}"
-        );
-        assert!(!lab.printer.join("service.log").exists(), "{state}");
-
-        let restore = json!([
-            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
-        ]);
-        let mut r = lab.runner(restore, Disk(vec![]));
-        let ev = settle(&mut r, None).await;
-        assert!(
-            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
-            "{state}: {ev:?}"
-        );
-        assert!(!r.state().committed);
-    }
-}
-
-#[tokio::test]
-async fn the_print_state_is_read_on_the_printer_first_with_curl_or_wget() {
-    // This computer is told the printer is idle; the printer itself says otherwise.
-    for (curl, wget) in [(Some("printing"), None), (None, Some("paused"))] {
-        let lab = Lab::new();
-        lab.local_query(curl, wget);
-        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-        let ev = settle(&mut r, None).await;
-        let state = curl.or(wget).unwrap();
-        assert!(
-            matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
-            "{state}: {ev:?}"
-        );
-        assert!(!lab.printer.join("service.log").exists());
-    }
-
-    // Read on the printer, an idle answer is enough when this computer cannot ask.
-    let lab = Lab::new();
-    lab.local_query(Some("standby"), None);
-    lab.moonraker
-        .script_json(ADDR, "/printer/objects/query?print_stats", vec![None; 10]);
-    lab.moonraker
-        .script_json(ADDR, "/server/info", vec![None; 10]);
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-}
-
-#[tokio::test]
-async fn a_print_started_while_the_user_chose_stops_the_backup_before_moonraker_stops() {
-    let lab = Lab::new();
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    lab.print_state("printing");
-    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-    assert!(
-        matches!(&ev, Event::Failed { reason, .. } if reason.contains("printing")),
-        "{ev:?}"
-    );
-    assert!(!lab.printer.join("service.log").exists());
-    assert!(host_backups(&lab.backups, "k1").is_empty());
-}
-
-#[tokio::test]
-async fn an_idle_printer_backs_up_in_every_state_that_is_not_a_print() {
-    for state in ["standby", "complete", "cancelled", "error"] {
-        let lab = Lab::new();
-        lab.print_state(state);
-        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-        backup_prompt(&settle(&mut r, None).await);
-        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-        assert!(matches!(ev, Event::Done), "{state}: {ev:?}");
-    }
-}
-
-/// Advances past the backup prompt until the step has said it is about to stop Moonraker.
-async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
-    backup_prompt(&settle(r, None).await);
-    let mut ev = r
-        .advance(Some(answer("computer", "all", None, false)))
-        .await;
-    for _ in 0..10 {
-        if r.state().moonraker_stopped.is_some() {
-            return;
-        }
-        assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
-        ev = r.advance(None).await;
-    }
-    panic!(
-        "the backup never held Moonraker; service log: {:?}",
-        lab.service_log()
-    );
-}
-
-impl Lab {
-    fn service_log(&self) -> String {
-        std::fs::read_to_string(self.printer.join("service.log")).unwrap_or_default()
-    }
-}
-
-#[tokio::test]
-async fn cancel_is_ignored_while_a_backup_holds_moonraker() {
-    let lab = Lab::new();
-    let recipe = lab.backup_recipe(json!(["computer"]));
-    let mut r = lab.runner(recipe, Disk(vec![]));
-    until_moonraker_held(&lab, &mut r).await;
-    let ev = settle(&mut r, Some(Input::Cancel)).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    assert_eq!(lab.service_log(), "stop\nstart\n");
-    assert!(r.state().moonraker_stopped.is_none());
-    assert!(r
-        .state()
-        .log
-        .iter()
-        .any(|e| e.text.starts_with("cancel ignored")));
-}
-
-#[tokio::test]
-async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
-    let lab = Lab::new();
-    let recipe = lab.backup_recipe(json!(["computer"]));
-    let mut r = lab.runner(recipe.clone(), Disk(vec![]));
-    until_moonraker_held(&lab, &mut r).await;
-    let saved = serde_json::to_string(r.state()).unwrap();
-    drop(r);
-
-    let state: RunState = serde_json::from_str(&saved).unwrap();
-    assert!(state.moonraker_stopped.is_some(), "{saved}");
-    lab.moonraker.script_json(
-        ADDR,
-        "/server/info",
-        vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
-    );
-    let mut r = lab.runner_from(recipe, Disk(vec![]), state);
-    // Even a cancel starts Moonraker first.
-    let ev = r.advance(Some(Input::Cancel)).await;
-    assert!(
-        matches!(&ev, Event::Progress { title, .. } if title.contains("running again")),
-        "{ev:?}"
-    );
-    assert!(
-        lab.service_log().ends_with("start\n"),
-        "{}",
-        lab.service_log()
-    );
-    assert!(r.state().moonraker_stopped.is_none());
-    let ev = r.advance(Some(Input::Cancel)).await;
-    assert!(
-        matches!(
-            ev,
-            Event::Refused {
-                cancelled: true,
-                ..
-            }
-        ),
-        "with Moonraker running the run may stop: {ev:?}"
-    );
-}
-
 #[tokio::test]
 async fn a_restore_that_fails_inside_the_database_puts_it_back_before_moonraker_starts() {
     let t = tempfile::tempdir().unwrap();
@@ -1361,120 +695,6 @@ async fn a_restore_that_fails_inside_the_database_puts_it_back_before_moonraker_
         .rposition(|l| l.starts_with("rename") || l.starts_with("remove"))
         .unwrap();
     assert!(undone < start, "{log:?}");
-}
-
-/// A backup on the computer, then a runner at the start of a restore of it, its backup chosen.
-async fn restore_started(lab: &Lab, service: Value) -> Runner {
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": service, "commits": true},
-    ]);
-    let mut r = lab.runner(restore, Disk(vec![]));
-    let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
-    };
-    let ev = r
-        .advance(Some(Input::Choice(backups[0].value.clone())))
-        .await;
-    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
-    r
-}
-
-#[tokio::test]
-async fn a_restore_reopened_after_a_crash_inside_the_database_puts_it_back_before_the_start() {
-    let lab = Lab::new();
-    let db = lab.printer.join("database");
-    let log = lab.printer.join("service.log");
-    let service = json!({
-        "stop": format!("echo stop >> '{}'", log.display()),
-        "start": format!(
-            "cat '{}' > '{}'; echo start >> '{}'",
-            db.join("moonraker-sql.db").display(),
-            lab.printer.join("started-on.db").display(),
-            log.display()
-        ),
-    });
-    let mut r = restore_started(&lab, service.clone()).await;
-    for _ in 0..10 {
-        if r.state().moonraker_stopped.is_some() {
-            break;
-        }
-        r.advance(None).await;
-    }
-    let saved = serde_json::to_string(r.state()).unwrap();
-    drop(r);
-    // The app died with the database moved aside and the backup's copy half written.
-    std::fs::rename(
-        db.join("moonraker-sql.db"),
-        db.join(format!("moonraker-sql.db{BEFORE_RESTORE}")),
-    )
-    .unwrap();
-    std::fs::write(db.join("moonraker-sql.db"), "hal").unwrap();
-
-    let state: RunState = serde_json::from_str(&saved).unwrap();
-    lab.moonraker.script_json(
-        ADDR,
-        "/server/info",
-        vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
-    );
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": service, "commits": true},
-    ]);
-    let mut r = lab.runner_from(restore, Disk(vec![]), state);
-    let ev = r.advance(None).await;
-    assert!(
-        matches!(&ev, Event::Progress { detail: Some(d), .. } if d.contains("put back")),
-        "{ev:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(lab.printer.join("started-on.db")).unwrap(),
-        "history",
-        "Moonraker started on the database from before the restore"
-    );
-    assert!(!db
-        .join(format!("moonraker-sql.db{BEFORE_RESTORE}"))
-        .exists());
-    assert!(r.state().moonraker_stopped.is_none());
-}
-
-#[tokio::test]
-async fn a_retried_restore_points_at_the_database_from_before_the_first_attempt() {
-    use std::os::unix::fs::PermissionsExt;
-    let lab = Lab::new();
-    // The config is written after the database, and this time it cannot be.
-    let cfg = lab.printer.join("config/printer.cfg");
-    let mut r = restore_started(&lab, lab.service()).await;
-    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
-    let ev = settle(&mut r, None).await;
-    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
-
-    let mut ev = settle(&mut r, None).await;
-    if let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev {
-        ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
-    }
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    let kept: Vec<String> = std::fs::read_dir(lab.printer.join("database"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.contains(BEFORE_RESTORE))
-        .collect();
-    assert_eq!(
-        kept.len(),
-        2,
-        "the retry kept what the first attempt wrote: {kept:?}"
-    );
-    let note = &r.state().finish_notes.last().unwrap().text;
-    assert!(
-        note.ends_with(&format!("moonraker-sql.db{BEFORE_RESTORE}")),
-        "{note}"
-    );
 }
 
 #[tokio::test]
@@ -1524,51 +744,6 @@ async fn a_damaged_file_in_a_backup_on_the_printer_never_replaces_the_printers_c
 }
 
 #[tokio::test]
-async fn a_restore_lists_backups_saved_to_another_folder_titled_by_where_they_came_from() {
-    let lab = Lab::new();
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(
-        &mut r,
-        Some(answer("computer", "all", Some(&lab.other), false)),
-    )
-    .await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    assert!(host_backups(&lab.backups, "k1").is_empty());
-
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
-    ]);
-    let mut r = lab.runner(restore.clone(), Disk(vec![]));
-    let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
-    };
-    assert_eq!(backups.len(), 1, "{backups:?}");
-    assert_eq!(backups[0].address, ADDR);
-    assert_eq!(backups[0].other_printer, None, "same address: {backups:?}");
-
-    // The same backup offered to a printer at another address carries a warning.
-    let state = RunState::new("run-2", "k1", "r", Host::new("192.168.1.77"), Facts::new());
-    lab.moonraker.set_json(
-        "192.168.1.77",
-        "/printer/objects/query?print_stats",
-        json!({"status": {"print_stats": {"state": "standby"}}}),
-    );
-    let mut r = lab.runner_from(restore, Disk(vec![]), state);
-    let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
-    };
-    let warn = backups[0].other_printer.as_deref().unwrap_or_default();
-    assert!(
-        warn.contains(ADDR) && warn.contains("192.168.1.77"),
-        "{backups:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_backup_on_the_printer_that_fails_leaves_no_unfinished_folder() {
     let mut p = MemPrinter::new();
     let into = format!("{GC}/.helix-backups");
@@ -1598,39 +773,6 @@ async fn a_backup_on_the_printer_that_fails_leaves_no_unfinished_folder() {
         .cloned()
         .collect();
     assert!(left.is_empty(), "{left:?}");
-}
-
-#[tokio::test]
-async fn the_next_backup_sweeps_only_old_unfinished_folders_of_other_runs_off_the_printer() {
-    let lab = Lab::new();
-    lab.printer_free_kb(50_000_000);
-    let kept = lab.printer.join("gcodes/.helix-backups");
-    // The lab's clock reads 2023-11-14T22:13:20Z, and the runner's run is run-1.
-    let old = "k1-20231112T000000Z.partial";
-    let old_run = "k1-20231113T120000Z-run-7.partial";
-    let recent = "k1-20231114T120000Z-run-9.partial";
-    let own = "k1-20231101T000000Z-run-1.partial";
-    for name in [old, old_run, recent, own] {
-        std::fs::create_dir_all(kept.join(name).join("database")).unwrap();
-        std::fs::write(kept.join(name).join("database/x"), "half").unwrap();
-    }
-    std::fs::create_dir_all(kept.join("k1-20231001T000000Z/database")).unwrap();
-    let mut r = lab.runner(
-        lab.backup_recipe(json!(["computer", "printer"])),
-        Disk(vec![]),
-    );
-    backup_prompt(&settle(&mut r, None).await);
-    assert!(!kept.join(old).exists());
-    assert!(!kept.join(old_run).exists());
-    assert!(
-        kept.join(recent).is_dir(),
-        "under a day old, it may still be written"
-    );
-    assert!(kept.join(own).is_dir(), "this run's own");
-    assert!(
-        kept.join("k1-20231001T000000Z").is_dir(),
-        "a finished backup stays"
-    );
 }
 
 #[tokio::test]
@@ -1690,33 +832,904 @@ async fn a_database_in_another_format_than_the_printers_is_refused_before_anythi
     assert!(p.read(&format!("{DB}/data.mdb")).is_some());
 }
 
-#[tokio::test]
-async fn planning_a_restore_of_many_files_takes_a_few_round_trips_not_one_per_file() {
-    let lab = Lab::new();
-    for i in 0..150 {
-        std::fs::write(lab.printer.join(format!("gcodes/part{i}.gcode")), "G28\n").unwrap();
-    }
-    let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
-    backup_prompt(&settle(&mut r, None).await);
-    let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-
-    let restore = json!([
-        {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
-        {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
-    ]);
-    let mut r = lab.runner(restore, Disk(vec![]));
-    let ev = settle(&mut r, None).await;
-    let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
-        panic!("{ev:?}")
+/// The tests that run the step's own shell scripts in this computer's shell. Those scripts are for
+/// the printers' Linux userland (busybox or GNU `stat`, `df`, `sha256sum`), so they run only where
+/// this computer's shell is Linux too.
+#[cfg(target_os = "linux")]
+mod local_shell {
+    use super::*;
+    use helix_installer_core::backup::HostDisk;
+    use helix_installer_core::facts::Facts;
+    use helix_installer_core::manifest::{Login, Manifest};
+    use helix_installer_core::run_state::RunState;
+    use helix_installer_core::runner::{Event, Input, Prompt, Runner};
+    use helix_installer_core::steps::backup::{
+        BackupAnswer, BackupHost, BACKUP_FACT, SKIPPED_FACT,
     };
-    let before = lock(&lab.ssh.commands).len();
-    let ev = r
-        .advance(Some(Input::Choice(backups[0].value.clone())))
+    use helix_installer_core::transport::fake::{
+        FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial,
+    };
+    use helix_installer_core::transport::{
+        Env, ExecOutput, Host, JobChunk, RemoteJob, Ssh, SshSession, TransportError,
+    };
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    // ---------------------------------------------------------------------------------------------
+    // The steps through the runner, the printer a folder on this computer.
+
+    /// Runs every command with `sh` on this computer, with `bin` first on the PATH (where a test
+    /// puts a `df` that reports what it is told).
+    #[derive(Clone)]
+    struct LocalSsh {
+        bin: PathBuf,
+        commands: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct LocalSession(LocalSsh);
+
+    #[async_trait]
+    impl Ssh for LocalSsh {
+        async fn connect(
+            &self,
+            _host: &Host,
+            _login: &Login,
+        ) -> Result<Box<dyn SshSession>, TransportError> {
+            Ok(Box::new(LocalSession(self.clone())))
+        }
+    }
+
+    #[async_trait]
+    impl SshSession for LocalSession {
+        async fn exec(
+            &mut self,
+            cmd: &str,
+            stdin: Option<&[u8]>,
+            _timeout: Duration,
+        ) -> Result<ExecOutput, TransportError> {
+            use std::io::Write;
+            lock(&self.0.commands).push(cmd.into());
+            let path = format!(
+                "{}:{}",
+                self.0.bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let mut child = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .env("PATH", path)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| TransportError::Io(e.to_string()))?;
+            if let Some(b) = stdin {
+                let _ = child.stdin.take().unwrap().write_all(b);
+            }
+            let out = child
+                .wait_with_output()
+                .map_err(|e| TransportError::Io(e.to_string()))?;
+            Ok(ExecOutput {
+                stdout: String::from_utf8_lossy(&out.stdout).into(),
+                stderr: String::from_utf8_lossy(&out.stderr).into(),
+                exit: out.status.code().unwrap_or(-1),
+            })
+        }
+        async fn upload(&mut self, local: &Path, remote: &str) -> Result<(), TransportError> {
+            std::fs::copy(local, remote)
+                .map(drop)
+                .map_err(|e| TransportError::Io(e.to_string()))
+        }
+        async fn download(&mut self, remote: &str, local: &Path) -> Result<u64, TransportError> {
+            std::fs::copy(remote, local).map_err(|e| TransportError::Io(e.to_string()))
+        }
+        async fn spawn_detached(
+            &mut self,
+            cmd: &str,
+            _sudo: Option<&str>,
+        ) -> Result<RemoteJob, TransportError> {
+            Err(TransportError::Protocol(format!("no jobs here: {cmd}")))
+        }
+        async fn read_job(&mut self, _j: &RemoteJob, _o: u64) -> Result<JobChunk, TransportError> {
+            Err(TransportError::Protocol("no jobs here".into()))
+        }
+    }
+
+    /// Free space by folder: the longest matching prefix wins, else plenty.
+    struct Disk(Vec<(PathBuf, u64)>);
+
+    impl HostDisk for Disk {
+        fn free_bytes(&self, dir: &Path) -> std::io::Result<u64> {
+            Ok(self
+                .0
+                .iter()
+                .filter(|(p, _)| dir.starts_with(p))
+                .max_by_key(|(p, _)| p.as_os_str().len())
+                .map_or(1_000_000_000_000, |(_, f)| *f))
+        }
+    }
+
+    struct Lab {
+        _tmp: tempfile::TempDir,
+        printer: PathBuf,
+        backups: PathBuf,
+        other: PathBuf,
+        bin: PathBuf,
+        moonraker: Arc<FakeMoonraker>,
+        ssh: LocalSsh,
+    }
+
+    const ADDR: &str = "192.168.1.50";
+
+    impl Lab {
+        fn new() -> Lab {
+            let tmp = tempfile::tempdir().unwrap();
+            let printer = tmp.path().join("printer_data");
+            for d in ["config", "gcodes/sub", "database"] {
+                std::fs::create_dir_all(printer.join(d)).unwrap();
+            }
+            std::fs::write(printer.join("config/printer.cfg"), "[printer]\n").unwrap();
+            std::fs::write(printer.join("gcodes/sub/cube.gcode"), "G28\n").unwrap();
+            std::fs::write(printer.join("database/moonraker-sql.db"), "history").unwrap();
+            let bin = tmp.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            std::fs::create_dir_all(tmp.path().join("app/backups")).unwrap();
+            let moonraker = Arc::new(FakeMoonraker::new());
+            let roots = json!([
+                {"name": "config", "path": printer.join("config")},
+                {"name": "gcodes", "path": printer.join("gcodes")},
+            ]);
+            moonraker.set_json(ADDR, "/server/files/roots", roots);
+            moonraker.set_json(ADDR, "/server/info", json!({"moonraker_version": "v0.9.3"}));
+            let lab = Lab {
+                backups: tmp.path().join("app/backups"),
+                other: tmp.path().join("external"),
+                printer,
+                bin: bin.clone(),
+                _tmp: tmp,
+                moonraker,
+                ssh: LocalSsh {
+                    bin,
+                    commands: Arc::default(),
+                },
+            };
+            lab.print_state("standby");
+            lab.local_query(None, None);
+            lab
+        }
+
+        /// What curl and wget on the printer get from Moonraker's `print_stats` query; `None`
+        /// fails, as when the tool is missing or Moonraker refuses this host.
+        fn local_query(&self, curl: Option<&str>, wget: Option<&str>) {
+            use std::os::unix::fs::PermissionsExt;
+            for (tool, state) in [("curl", curl), ("wget", wget)] {
+                let body = match state {
+                Some(s) => format!(
+                    "#!/bin/sh\necho '{{\"result\": {{\"status\": {{\"print_stats\": {{\"state\": \"{s}\"}}}}}}}}'\n"
+                ),
+                None => "#!/bin/sh\nexit 7\n".into(),
+            };
+                let path = self.bin.join(tool);
+                std::fs::write(&path, body).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+
+        /// What Moonraker's `print_stats` query says the printer is doing.
+        fn print_state(&self, state: &str) {
+            self.moonraker.set_json(
+                ADDR,
+                "/printer/objects/query?print_stats",
+                json!({"status": {"print_stats": {"state": state}}}),
+            );
+        }
+
+        /// The printer's `df` reports `free_kb` available for every folder.
+        fn printer_free_kb(&self, free_kb: u64) {
+            let df = self.bin.join("df");
+            std::fs::write(
+                &df,
+                format!(
+                    "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
+                 echo \"/dev/mmcblk0p7 9999999 1 {free_kb} 1% /\"\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        fn env(&self) -> Env {
+            Env {
+                moonraker: self.moonraker.clone(),
+                ssh: Arc::new(self.ssh.clone()),
+                drives: Arc::new(FakeDrives::new()),
+                fetch: Arc::new(FakeFetch::new()),
+                clock: Arc::new(FakeClock::new()),
+                net: Arc::new(FakeNet::new()),
+                serial: Arc::new(FakeSerial::new()),
+            }
+        }
+
+        fn service(&self) -> Value {
+            let log = self.printer.join("service.log");
+            json!({
+                "stop": format!("echo stop >> '{}'", log.display()),
+                "start": format!("echo start >> '{}'", log.display()),
+            })
+        }
+
+        fn runner(&self, recipe: Value, disk: Disk) -> Runner {
+            let state = RunState::new("run-1", "k1", "r", Host::new(ADDR), Facts::new());
+            self.runner_from(recipe, disk, state)
+        }
+
+        /// A runner for a saved run, as the app makes when it is opened again: nothing of the
+        /// earlier session is held.
+        fn runner_from(&self, recipe: Value, disk: Disk, state: RunState) -> Runner {
+            let m: Manifest = serde_json::from_value(json!({
+                "manifest_version": 1,
+                "min_app_version": "0.2.0",
+                "printers": [{
+                    "id": "k1",
+                    "name": "Creality K1",
+                    "identify": [{ "model": "K1" }],
+                    "recipes": [{ "when": { "state": "stock" }, "recipe": "r" }],
+                    "restore": "r",
+                    "fallback": { "refuse": true, "doc": "https://helixscreen.org/guide/" }
+                }],
+                "artifacts": {},
+                "recipes": { "r": recipe }
+            }))
+            .unwrap();
+            Runner::new(self.env(), Arc::new(m), state).with_backups(BackupHost {
+                dir: self.backups.clone(),
+                disk: Arc::new(disk),
+                folders_file: Some(self.backups.with_file_name("backup-folders.json")),
+            })
+        }
+
+        fn backup_recipe(&self, targets: Value) -> Value {
+            let printer_dir = if targets.to_string().contains("printer") {
+                json!(".helix-backups")
+            } else {
+                Value::Null
+            };
+            json!([
+                {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+                {"type": "backup", "parts": ["database", "config", "gcodes"], "targets": targets,
+                 "printer_dir": printer_dir, "moonraker": self.service()},
+            ])
+        }
+    }
+
+    async fn settle(r: &mut Runner, input: Option<Input>) -> Event {
+        let mut ev = r.advance(input).await;
+        for _ in 0..200 {
+            match ev {
+                Event::Progress { .. } => ev = r.advance(None).await,
+                other => return other,
+            }
+        }
+        panic!("runner kept reporting progress");
+    }
+
+    fn answer(target: &str, scope: &str, folder: Option<&Path>, skip: bool) -> Input {
+        let a: BackupAnswer = serde_json::from_value(json!({
+            "target": target, "scope": scope, "skip": skip,
+            "folder": folder.map(|f| f.display().to_string()),
+        }))
+        .unwrap();
+        Input::Backup(a)
+    }
+
+    fn backup_prompt(ev: &Event) -> Value {
+        match ev {
+            Event::NeedInput(p @ Prompt::Backup(_)) => serde_json::to_value(p).unwrap(),
+            other => panic!("expected the backup prompt, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn short_on_this_computer_refuses_with_the_numbers_then_another_folder_works() {
+        let lab = Lab::new();
+        let disk = Disk(vec![(lab.backups.clone(), 100_000_000)]);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), disk);
+
+        let p = backup_prompt(&settle(&mut r, None).await);
+        assert_eq!(p["computer"]["free_bytes"], 100_000_000);
+        assert!(p["printer"].is_null() && p["printer_note"].is_null(), "{p}");
+
+        let p = backup_prompt(&settle(&mut r, Some(answer("computer", "all", None, false))).await);
+        assert_eq!(
+            p["short"],
+            "This backup needs 200 MB; the folder has 100 MB free"
+        );
+        assert_eq!(
+            std::fs::read_dir(&lab.backups).unwrap().count(),
+            0,
+            "nothing was copied"
+        );
+
+        let ev = settle(
+            &mut r,
+            Some(answer("computer", "all", Some(&lab.other), false)),
+        )
         .await;
-    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
-    let planned = lock(&lab.ssh.commands).len() - before;
-    assert!(planned < 20, "{planned} commands to plan 153 files");
-    let ev = settle(&mut r, None).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let found = host_backups(&lab.other, "k1");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].record.files.len(), 3);
+        assert_eq!(
+            r.state().facts[BACKUP_FACT],
+            json!(found[0].place.describe())
+        );
+        let service = std::fs::read_to_string(lab.printer.join("service.log")).unwrap();
+        assert_eq!(service, "stop\nstart\n");
+    }
+
+    #[tokio::test]
+    async fn continuing_without_a_backup_takes_the_checkbox_and_is_logged() {
+        let lab = Lab::new();
+        let disk = Disk(vec![(lab.backups.clone(), 1)]);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), disk);
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, true))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert_eq!(r.state().facts[SKIPPED_FACT], json!(true));
+        assert!(r
+            .state()
+            .log
+            .iter()
+            .any(|e| e.text.contains("went on without a backup")));
+        assert!(r.state().finish_notes.iter().any(|n| n.warn));
+        assert_eq!(std::fs::read_dir(&lab.backups).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_recipe_that_wipes_the_printer_never_offers_a_copy_on_it() {
+        let lab = Lab::new();
+        lab.printer_free_kb(50_000_000);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        let p = backup_prompt(&settle(&mut r, None).await);
+        assert!(p["printer"].is_null(), "{p}");
+        let p = backup_prompt(&settle(&mut r, Some(answer("printer", "all", None, false))).await);
+        assert!(p["short"].as_str().unwrap().contains("no room"), "{p}");
+        assert!(!lab.printer.join("gcodes/.helix-backups").exists());
+    }
+
+    #[tokio::test]
+    async fn short_on_the_printer_is_not_offered_and_says_why() {
+        let lab = Lab::new();
+        lab.printer_free_kb(1_000);
+        let mut r = lab.runner(
+            lab.backup_recipe(json!(["computer", "printer"])),
+            Disk(vec![]),
+        );
+        let p = backup_prompt(&settle(&mut r, None).await);
+        assert!(p["printer"].is_null(), "{p}");
+        assert_eq!(
+            p["printer_note"],
+            "This backup needs 200 MB; the printer has 1.0 MB free"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_room_on_the_printer_the_backup_can_stay_there() {
+        let lab = Lab::new();
+        lab.printer_free_kb(50_000_000);
+        let mut r = lab.runner(
+            lab.backup_recipe(json!(["computer", "printer"])),
+            Disk(vec![]),
+        );
+        let p = backup_prompt(&settle(&mut r, None).await);
+        assert_eq!(
+            p["printer"]["location"],
+            json!(format!(
+                "{}/.helix-backups",
+                lab.printer.join("gcodes").display()
+            ))
+        );
+        let ev = settle(&mut r, Some(answer("printer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let kept = std::fs::read_dir(lab.printer.join("gcodes/.helix-backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(!kept[0].ends_with(".partial"));
+        assert!(lab
+            .printer
+            .join("gcodes/.helix-backups")
+            .join(&kept[0])
+            .join("database/moonraker-sql.db")
+            .is_file());
+    }
+
+    #[tokio::test]
+    async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
+        let lab = Lab::new();
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let note = &r.state().finish_notes[0];
+        let folder = note.path.as_deref().expect("the backup folder");
+        assert!(std::path::Path::new(folder).is_dir(), "{note:?}");
+        assert!(
+            !note.text.contains(folder),
+            "the folder is shown on its own: {note:?}"
+        );
+
+        // A reset: fresh database, config gone.
+        std::fs::write(lab.printer.join("database/moonraker-sql.db"), "fresh").unwrap();
+        std::fs::remove_file(lab.printer.join("config/printer.cfg")).unwrap();
+
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(backups.len(), 1);
+        assert!(
+            backups[0]
+                .detail
+                .contains(" on this computer: print history and settings"),
+            "{:?}",
+            backups[0]
+        );
+        assert!(
+            !backups[0].detail.contains("this run"),
+            "made by an earlier run"
+        );
+        assert!(!r.state().committed, "choosing a backup changes nothing");
+        let ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert!(r.state().committed);
+        let db = lab.printer.join("database");
+        assert_eq!(
+            std::fs::read_to_string(db.join("moonraker-sql.db")).unwrap(),
+            "history"
+        );
+        assert_eq!(
+            std::fs::read_to_string(db.join(format!("moonraker-sql.db{BEFORE_RESTORE}"))).unwrap(),
+            "fresh"
+        );
+        assert_eq!(
+            std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
+            "[printer]\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backup_taken_earlier_in_the_run_says_so() {
+        let lab = Lab::new();
+        let mut steps = lab.backup_recipe(json!(["computer"]));
+        steps
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type": "restore_backup", "moonraker": lab.service(), "commits": true}));
+        let mut r = lab.runner(steps, Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert!(
+            backups[0].detail.ends_with(". Taken earlier in this run"),
+            "{backups:?}"
+        );
+        assert_eq!(backups[0].printer_name, "Creality K1");
+    }
+
+    #[tokio::test]
+    async fn a_restore_with_no_backup_is_refused_and_changes_nothing() {
+        let lab = Lab::new();
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        assert!(
+            matches!(&ev, Event::Refused { reason, .. } if reason.contains("no backup")),
+            "{ev:?}"
+        );
+        assert!(!r.state().committed);
+        assert!(!lab.printer.join("service.log").exists());
+    }
+
+    #[tokio::test]
+    async fn a_printing_or_paused_printer_is_refused_before_moonraker_is_touched() {
+        for state in ["printing", "paused"] {
+            let lab = Lab::new();
+            lab.print_state(state);
+            let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            assert!(
+                matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+                "{state}: {ev:?}"
+            );
+            assert!(!lab.printer.join("service.log").exists(), "{state}");
+
+            let restore = json!([
+                {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+                {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+            ]);
+            let mut r = lab.runner(restore, Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            assert!(
+                matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+                "{state}: {ev:?}"
+            );
+            assert!(!r.state().committed);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_print_state_is_read_on_the_printer_first_with_curl_or_wget() {
+        // This computer is told the printer is idle; the printer itself says otherwise.
+        for (curl, wget) in [(Some("printing"), None), (None, Some("paused"))] {
+            let lab = Lab::new();
+            lab.local_query(curl, wget);
+            let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            let state = curl.or(wget).unwrap();
+            assert!(
+                matches!(&ev, Event::Failed { reason, .. } if reason.contains(state)),
+                "{state}: {ev:?}"
+            );
+            assert!(!lab.printer.join("service.log").exists());
+        }
+
+        // Read on the printer, an idle answer is enough when this computer cannot ask.
+        let lab = Lab::new();
+        lab.local_query(Some("standby"), None);
+        lab.moonraker
+            .script_json(ADDR, "/printer/objects/query?print_stats", vec![None; 10]);
+        lab.moonraker
+            .script_json(ADDR, "/server/info", vec![None; 10]);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+    }
+
+    #[tokio::test]
+    async fn a_print_started_while_the_user_chose_stops_the_backup_before_moonraker_stops() {
+        let lab = Lab::new();
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        lab.print_state("printing");
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(
+            matches!(&ev, Event::Failed { reason, .. } if reason.contains("printing")),
+            "{ev:?}"
+        );
+        assert!(!lab.printer.join("service.log").exists());
+        assert!(host_backups(&lab.backups, "k1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_idle_printer_backs_up_in_every_state_that_is_not_a_print() {
+        for state in ["standby", "complete", "cancelled", "error"] {
+            let lab = Lab::new();
+            lab.print_state(state);
+            let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+            backup_prompt(&settle(&mut r, None).await);
+            let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+            assert!(matches!(ev, Event::Done), "{state}: {ev:?}");
+        }
+    }
+
+    /// Advances past the backup prompt until the step has said it is about to stop Moonraker.
+    async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
+        backup_prompt(&settle(r, None).await);
+        let mut ev = r
+            .advance(Some(answer("computer", "all", None, false)))
+            .await;
+        for _ in 0..10 {
+            if r.state().moonraker_stopped.is_some() {
+                return;
+            }
+            assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+            ev = r.advance(None).await;
+        }
+        panic!(
+            "the backup never held Moonraker; service log: {:?}",
+            lab.service_log()
+        );
+    }
+
+    impl Lab {
+        fn service_log(&self) -> String {
+            std::fs::read_to_string(self.printer.join("service.log")).unwrap_or_default()
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_is_ignored_while_a_backup_holds_moonraker() {
+        let lab = Lab::new();
+        let recipe = lab.backup_recipe(json!(["computer"]));
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        until_moonraker_held(&lab, &mut r).await;
+        let ev = settle(&mut r, Some(Input::Cancel)).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert_eq!(lab.service_log(), "stop\nstart\n");
+        assert!(r.state().moonraker_stopped.is_none());
+        assert!(r
+            .state()
+            .log
+            .iter()
+            .any(|e| e.text.starts_with("cancel ignored")));
+    }
+
+    #[tokio::test]
+    async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
+        let lab = Lab::new();
+        let recipe = lab.backup_recipe(json!(["computer"]));
+        let mut r = lab.runner(recipe.clone(), Disk(vec![]));
+        until_moonraker_held(&lab, &mut r).await;
+        let saved = serde_json::to_string(r.state()).unwrap();
+        drop(r);
+
+        let state: RunState = serde_json::from_str(&saved).unwrap();
+        assert!(state.moonraker_stopped.is_some(), "{saved}");
+        lab.moonraker.script_json(
+            ADDR,
+            "/server/info",
+            vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
+        );
+        let mut r = lab.runner_from(recipe, Disk(vec![]), state);
+        // Even a cancel starts Moonraker first.
+        let ev = r.advance(Some(Input::Cancel)).await;
+        assert!(
+            matches!(&ev, Event::Progress { title, .. } if title.contains("running again")),
+            "{ev:?}"
+        );
+        assert!(
+            lab.service_log().ends_with("start\n"),
+            "{}",
+            lab.service_log()
+        );
+        assert!(r.state().moonraker_stopped.is_none());
+        let ev = r.advance(Some(Input::Cancel)).await;
+        assert!(
+            matches!(
+                ev,
+                Event::Refused {
+                    cancelled: true,
+                    ..
+                }
+            ),
+            "with Moonraker running the run may stop: {ev:?}"
+        );
+    }
+
+    /// A backup on the computer, then a runner at the start of a restore of it, its backup chosen.
+    async fn restore_started(lab: &Lab, service: Value) -> Runner {
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": service, "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        let ev = r
+            .advance(Some(Input::Choice(backups[0].value.clone())))
+            .await;
+        assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+        r
+    }
+
+    #[tokio::test]
+    async fn a_restore_reopened_after_a_crash_inside_the_database_puts_it_back_before_the_start() {
+        let lab = Lab::new();
+        let db = lab.printer.join("database");
+        let log = lab.printer.join("service.log");
+        let service = json!({
+            "stop": format!("echo stop >> '{}'", log.display()),
+            "start": format!(
+                "cat '{}' > '{}'; echo start >> '{}'",
+                db.join("moonraker-sql.db").display(),
+                lab.printer.join("started-on.db").display(),
+                log.display()
+            ),
+        });
+        let mut r = restore_started(&lab, service.clone()).await;
+        for _ in 0..10 {
+            if r.state().moonraker_stopped.is_some() {
+                break;
+            }
+            r.advance(None).await;
+        }
+        let saved = serde_json::to_string(r.state()).unwrap();
+        drop(r);
+        // The app died with the database moved aside and the backup's copy half written.
+        std::fs::rename(
+            db.join("moonraker-sql.db"),
+            db.join(format!("moonraker-sql.db{BEFORE_RESTORE}")),
+        )
+        .unwrap();
+        std::fs::write(db.join("moonraker-sql.db"), "hal").unwrap();
+
+        let state: RunState = serde_json::from_str(&saved).unwrap();
+        lab.moonraker.script_json(
+            ADDR,
+            "/server/info",
+            vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
+        );
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": service, "commits": true},
+        ]);
+        let mut r = lab.runner_from(restore, Disk(vec![]), state);
+        let ev = r.advance(None).await;
+        assert!(
+            matches!(&ev, Event::Progress { detail: Some(d), .. } if d.contains("put back")),
+            "{ev:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(lab.printer.join("started-on.db")).unwrap(),
+            "history",
+            "Moonraker started on the database from before the restore"
+        );
+        assert!(!db
+            .join(format!("moonraker-sql.db{BEFORE_RESTORE}"))
+            .exists());
+        assert!(r.state().moonraker_stopped.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_retried_restore_points_at_the_database_from_before_the_first_attempt() {
+        use std::os::unix::fs::PermissionsExt;
+        let lab = Lab::new();
+        // The config is written after the database, and this time it cannot be.
+        let cfg = lab.printer.join("config/printer.cfg");
+        let mut r = restore_started(&lab, lab.service()).await;
+        std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let ev = settle(&mut r, None).await;
+        std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
+
+        let mut ev = settle(&mut r, None).await;
+        if let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev {
+            ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
+        }
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let kept: Vec<String> = std::fs::read_dir(lab.printer.join("database"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(BEFORE_RESTORE))
+            .collect();
+        assert_eq!(
+            kept.len(),
+            2,
+            "the retry kept what the first attempt wrote: {kept:?}"
+        );
+        let note = &r.state().finish_notes.last().unwrap().text;
+        assert!(
+            note.ends_with(&format!("moonraker-sql.db{BEFORE_RESTORE}")),
+            "{note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restore_lists_backups_saved_to_another_folder_titled_by_where_they_came_from() {
+        let lab = Lab::new();
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(
+            &mut r,
+            Some(answer("computer", "all", Some(&lab.other), false)),
+        )
+        .await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert!(host_backups(&lab.backups, "k1").is_empty());
+
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore.clone(), Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert_eq!(backups[0].address, ADDR);
+        assert_eq!(backups[0].other_printer, None, "same address: {backups:?}");
+
+        // The same backup offered to a printer at another address carries a warning.
+        let state = RunState::new("run-2", "k1", "r", Host::new("192.168.1.77"), Facts::new());
+        lab.moonraker.set_json(
+            "192.168.1.77",
+            "/printer/objects/query?print_stats",
+            json!({"status": {"print_stats": {"state": "standby"}}}),
+        );
+        let mut r = lab.runner_from(restore, Disk(vec![]), state);
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        let warn = backups[0].other_printer.as_deref().unwrap_or_default();
+        assert!(
+            warn.contains(ADDR) && warn.contains("192.168.1.77"),
+            "{backups:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_next_backup_sweeps_only_old_unfinished_folders_of_other_runs_off_the_printer() {
+        let lab = Lab::new();
+        lab.printer_free_kb(50_000_000);
+        let kept = lab.printer.join("gcodes/.helix-backups");
+        // The lab's clock reads 2023-11-14T22:13:20Z, and the runner's run is run-1.
+        let old = "k1-20231112T000000Z.partial";
+        let old_run = "k1-20231113T120000Z-run-7.partial";
+        let recent = "k1-20231114T120000Z-run-9.partial";
+        let own = "k1-20231101T000000Z-run-1.partial";
+        for name in [old, old_run, recent, own] {
+            std::fs::create_dir_all(kept.join(name).join("database")).unwrap();
+            std::fs::write(kept.join(name).join("database/x"), "half").unwrap();
+        }
+        std::fs::create_dir_all(kept.join("k1-20231001T000000Z/database")).unwrap();
+        let mut r = lab.runner(
+            lab.backup_recipe(json!(["computer", "printer"])),
+            Disk(vec![]),
+        );
+        backup_prompt(&settle(&mut r, None).await);
+        assert!(!kept.join(old).exists());
+        assert!(!kept.join(old_run).exists());
+        assert!(
+            kept.join(recent).is_dir(),
+            "under a day old, it may still be written"
+        );
+        assert!(kept.join(own).is_dir(), "this run's own");
+        assert!(
+            kept.join("k1-20231001T000000Z").is_dir(),
+            "a finished backup stays"
+        );
+    }
+
+    #[tokio::test]
+    async fn planning_a_restore_of_many_files_takes_a_few_round_trips_not_one_per_file() {
+        let lab = Lab::new();
+        for i in 0..150 {
+            std::fs::write(lab.printer.join(format!("gcodes/part{i}.gcode")), "G28\n").unwrap();
+        }
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+
+        let restore = json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true},
+        ]);
+        let mut r = lab.runner(restore, Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        let before = lock(&lab.ssh.commands).len();
+        let ev = r
+            .advance(Some(Input::Choice(backups[0].value.clone())))
+            .await;
+        assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+        let planned = lock(&lab.ssh.commands).len() - before;
+        assert!(planned < 20, "{planned} commands to plan 153 files");
+        let ev = settle(&mut r, None).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+    }
 }
