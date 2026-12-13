@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Wording the screens share, keyed by the manifest step type the engine reports.
-import type { DoneKind, FinishNote, RunTask } from "./types";
+import type { Choice, DoneKind, FinishNote, RunTask } from "./types";
 
 const STEP_LABELS: Record<string, string> = {
   info: "Getting ready",
@@ -188,4 +188,13 @@ export function clockText(seconds: number): string {
 export function usuallyText(expectedS: number): string {
   const minutes = Math.max(1, Math.round(expectedS / 60));
   return `Usually about ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}
+
+/** The longest answer label that still reads well centred in a tile. */
+const kTileLabelChars = 40;
+
+/** Whether a question's answers read better as a list of full-width rows than as tiles: when
+ * none has a picture and at least one is a sentence too long for a tile. */
+export function answersAsList(choices: Choice[]): boolean {
+  return !choices.some((c) => c.image) && choices.some((c) => c.label.length > kTileLabelChars);
 }

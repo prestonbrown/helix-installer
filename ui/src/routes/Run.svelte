@@ -10,6 +10,7 @@
   import { printerName, session } from "../lib/session.svelte";
   import { signInInput, sudoInput } from "../lib/login";
   import {
+    answersAsList,
     clockText,
     confirmHeading,
     finishScreen,
@@ -23,7 +24,7 @@
     unchangedLines,
     usuallyText,
   } from "../lib/text";
-  import { canSend, fits, leftOutLine, partLine, partName, roomLine, shortLine, startChoice } from "../lib/backup";
+  import { canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
   import { nameLines } from "../lib/candidates";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
@@ -138,6 +139,11 @@
   {/if}
 {/snippet}
 
+<!-- A folder path wraps after a slash, never inside a folder name. -->
+{#snippet path(location: string)}
+  {#each location.split(/(?<=\/)/) as part}{part}<wbr />{/each}
+{/snippet}
+
 <div class="run">
   {#if run}
     {@const named = nameLines(run.printer_name, run.host_name)}
@@ -220,7 +226,7 @@
   {:else if ev.event === "need_input" && ev.prompt === "ask"}
     <section class="card body">
       <h1>{ev.question}</h1>
-      <div class="answers">
+      <div class="answers" class:list={answersAsList(ev.choices)}>
         {#each ev.choices as c (c.value)}
           <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: c.value })}>
             <Picture src={c.image} class="answer-shot" />
@@ -385,6 +391,7 @@
     {@const left = leftOutLine(ev.parts)}
     {@const room = target === "computer" ? ev.computer : ev.printer}
     {@const short = room && !(target === "computer" && otherFolder && folder.trim()) ? shortLine(room, scope, target) : null}
+    {@const refused = refusalLine(ev, target, otherFolder ? folder : "")}
     <section class="card body">
       <h1>Back up your printer first</h1>
       <p class="lead">A copy to put back if you want your printer as it is now.</p>
@@ -395,21 +402,21 @@
           </li>
         {/each}
       </ul>
-      {#if ev.short}<div class="notice danger" role="alert">{sentence(ev.short)}</div>{/if}
+      {#if refused}<div class="notice danger" role="alert">{sentence(refused)}</div>{/if}
       <form onsubmit={sendBackup}>
         <fieldset class="targets" disabled={skipBackup}>
           <legend>Where to keep it</legend>
           <label class="target" class:selected={target === "computer"}>
             <input type="radio" name="target" value="computer" bind:group={target} />
             <span class="target-name">This computer</span>
-            <span class="muted small">{ev.computer.location}</span>
+            <span class="muted small">{@render path(ev.computer.location)}</span>
             <span class="muted small">{roomLine(ev.computer, scope)}</span>
           </label>
           {#if ev.printer}
             <label class="target" class:selected={target === "printer"}>
               <input type="radio" name="target" value="printer" bind:group={target} />
               <span class="target-name">The printer</span>
-              <span class="muted small">{ev.printer.location}</span>
+              <span class="muted small">{@render path(ev.printer.location)}</span>
               <span class="muted small">{roomLine(ev.printer, scope)}</span>
             </label>
           {:else if ev.printer_note}
@@ -614,6 +621,14 @@
     padding: 1rem;
     text-align: center;
   }
+  .answers.list {
+    grid-template-columns: 1fr;
+  }
+  .answers.list .answer {
+    align-items: flex-start;
+    text-align: left;
+    font-weight: normal;
+  }
   .answer :global(.answer-shot) {
     max-width: 100%;
     max-height: 140px;
@@ -737,6 +752,7 @@
   }
   .target {
     display: grid;
+    align-content: start;
     gap: 0.2rem;
     padding: 0.75rem 1rem;
     border: 1px solid var(--border);

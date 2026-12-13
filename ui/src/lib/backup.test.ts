@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { canSend, leftOutLine, roomLine, shortLine, startChoice } from "./backup";
+import { canSend, leftOutLine, refusalLine, roomLine, shortLine, startChoice } from "./backup";
 import type { BackupPrompt, BackupRoom } from "./types";
 
 const MB = 1_000_000;
@@ -69,5 +69,25 @@ describe("the backup screen's lines", () => {
   it("shows what the chosen backup needs against what is free", () => {
     expect(roomLine(room(), "database_and_config")).toBe("Needs 250 MB, 10 GB free");
     expect(roomLine(room({ free_bytes: null }), "all")).toBe("Needs 1.6 GB, free space unknown");
+  });
+});
+
+describe("the installer's refusal of the last choice", () => {
+  const refused = "This backup needs 1.6 GB; the folder has 600 MB free";
+  const short = prompt({ computer: room({ free_bytes: 600 * MB, fits_all: false }), short: refused });
+  it("gives way to the screen's own lines wherever the prompt measured the choice", () => {
+    expect(refusalLine(short, "computer", "")).toBeNull();
+    expect(refusalLine(short, "printer", "")).toBeNull();
+  });
+  it("shows for a folder the prompt did not measure", () => {
+    expect(refusalLine(short, "computer", "/mnt/small")).toBe(refused);
+    expect(refusalLine(short, "computer", "/backups")).toBeNull();
+  });
+  it("shows when the printer can no longer take one", () => {
+    const p = prompt({ printer: null, short: "The printer has no room for a backup now" });
+    expect(refusalLine(p, "printer", "")).toBe("The printer has no room for a backup now");
+  });
+  it("is absent when nothing was refused", () => {
+    expect(refusalLine(prompt(), "computer", "/mnt/small")).toBeNull();
   });
 });

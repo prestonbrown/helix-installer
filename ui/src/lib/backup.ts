@@ -70,10 +70,24 @@ export function shortLine(r: BackupRoom, scope: BackupScope, target: BackupTarge
   return `This backup needs ${formatBytes(need)}; ${place} has ${formatBytes(r.free_bytes)} free.`;
 }
 
+/** Whether the choice names a folder on this computer the engine has not measured yet. */
+function unmeasuredFolder(prompt: BackupPrompt, target: BackupTarget, folder: string): boolean {
+  return target === "computer" && folder.trim() !== "" && folder.trim() !== prompt.computer.location;
+}
+
 /** Whether the screen can send this choice: a backup that fits, or an explicit skip. */
 export function canSend(prompt: BackupPrompt, target: BackupTarget, scope: BackupScope, skip: boolean, folder: string): boolean {
   if (skip) return true;
   // A folder the engine has not measured yet is checked when it is sent.
-  if (target === "computer" && folder.trim() && folder.trim() !== prompt.computer.location) return true;
+  if (unmeasuredFolder(prompt, target, folder)) return true;
   return fits(room(prompt, target), scope);
+}
+
+/** The engine's refusal of the last choice, while the screen cannot say more itself. Where
+ * the prompt measured the current choice, its own room line and shortLine speak with today's
+ * numbers, and the refusal would describe a choice the user has already changed. */
+export function refusalLine(prompt: BackupPrompt, target: BackupTarget, folder: string): string | null {
+  if (!prompt.short) return null;
+  if (unmeasuredFolder(prompt, target, folder) || !room(prompt, target)) return prompt.short;
+  return null;
 }

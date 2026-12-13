@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { clockText, usuallyText, confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
+import { answersAsList, clockText, usuallyText, confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
 
 describe("a K-Touch flashed over USB", () => {
   it("names the step", () => {
@@ -151,5 +151,20 @@ describe("a removal or a restore", () => {
     expect(s.heading).toBe("HelixScreen is removed");
     expect(s.lines).toEqual(["Your QIDI Q2 may restart on its own.", "A backup is in /b."]);
     expect(finishScreen(null, null, "QIDI Q2", null, [], "restore_backup").heading).toBe("Your backup is restored");
+  });
+});
+
+describe("the answers to a question", () => {
+  const choice = (label: string, image: string | null = null) => ({ value: label, label, image });
+  it("are tiles while every label is short", () => {
+    expect(answersAsList([choice("Keep the printer's newer files"), choice("Replace them with the backup")])).toBe(false);
+  });
+  it("are a list once a label is a long sentence", () => {
+    const long = "2026-12-03 14:40 UTC, 50 MB on the printer: print history and settings and printer config";
+    expect(answersAsList([choice("Yes"), choice(long)])).toBe(true);
+  });
+  it("stay tiles when they carry pictures", () => {
+    const long = "The screen with the round button in the lower right corner of the printer";
+    expect(answersAsList([choice(long, "a.png"), choice("Other", "b.png")])).toBe(false);
   });
 });
