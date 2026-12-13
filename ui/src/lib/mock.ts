@@ -421,7 +421,7 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
         { value: "unsure", label: "I can't find it", image: null },
       ],
     },
-    run: run({ printer_name: "FlashForge Adventurer 5X", step: 1, total_steps: 8, step_kind: "ask" }),
+    run: run({ printer_name: "FlashForge Adventurer 5X", host_name: "ad5x", step: 1, total_steps: 8, step_kind: "ask" }),
   },
   login_key: {
     event: {
