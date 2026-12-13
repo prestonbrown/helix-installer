@@ -4,7 +4,7 @@
      changed nothing can also be put aside for good. -->
 <script lang="ts">
   import { ApiError } from "../lib/api";
-  import { resumeOrder } from "../lib/runs";
+  import { canStop, resumeOrder } from "../lib/runs";
   import type { RunSummary } from "../lib/types";
 
   let {
@@ -59,7 +59,7 @@
           <button class:primary={i === 0} disabled={busy !== null} onclick={() => oncontinue(r.run_id)}>
             Continue the install
           </button>
-          {#if !r.committed}
+          {#if canStop(r)}
             <button disabled={busy !== null} onclick={() => forget(r.run_id)}>Don't continue</button>
           {/if}
         </div>

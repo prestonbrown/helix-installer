@@ -99,6 +99,20 @@ pub struct RunState {
     /// Lines the finish screen adds about what the run kept for the user.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finish_notes: Vec<FinishNote>,
+    /// Set while a backup or restore has Moonraker stopped, or is about to stop it: a run
+    /// reopened with this set starts Moonraker again before anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moonraker_stopped: Option<MoonrakerHold>,
+}
+
+/// Moonraker stopped by a backup or restore, and how to start it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoonrakerHold {
+    /// The recipe's command that starts Moonraker.
+    pub start: String,
+    /// The printer's database files a restore moved aside, under the names they are kept as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_db: Vec<String>,
 }
 
 /// One line for the finish screen, from the step that wrote it: a step run again replaces its
@@ -162,6 +176,7 @@ impl RunState {
             done_note: None,
             finish_notes: Vec::new(),
             done_kind: None,
+            moonraker_stopped: None,
         }
     }
 }

@@ -176,6 +176,8 @@ export interface RunInfo {
   task: RunTask;
   /** What a removal puts back in HelixScreen's place, from the printer list. */
   restores_to: string | null;
+  /** A backup or restore has Moonraker stopped on the printer until it is started again. */
+  moonraker_stopped: boolean;
 }
 
 export interface FinishNote {
@@ -200,6 +202,8 @@ export interface RunSummary {
   total_steps: number | null;
   committed: boolean;
   reason: string | null;
+  /** A backup or restore left Moonraker stopped; continuing the run starts it again. */
+  moonraker_stopped: boolean;
 }
 
 export type Input =

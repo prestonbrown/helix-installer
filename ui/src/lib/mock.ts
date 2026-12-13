@@ -231,6 +231,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   set_aside: null,
   task: "install",
   restores_to: null,
+  moonraker_stopped: false,
   ...over,
 });
 
@@ -666,6 +667,7 @@ let unfinished: RunSummary[] = [
     total_steps: 9,
     committed: true,
     reason: "the printer stopped answering",
+    moonraker_stopped: false,
   },
   {
     run_id: "run-mock-2",
@@ -675,6 +677,7 @@ let unfinished: RunSummary[] = [
     total_steps: 10,
     committed: false,
     reason: "could not download the firmware: timed out",
+    moonraker_stopped: false,
   },
 ];
 

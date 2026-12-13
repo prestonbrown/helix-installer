@@ -22,6 +22,7 @@ export type ErrorKind =
   | "unsupported"
   | "storage"
   | "run_committed"
+  | "moonraker_stopped"
   | "unexpected";
 
 const MESSAGES: Record<ErrorKind, string> = {
@@ -39,6 +40,8 @@ const MESSAGES: Record<ErrorKind, string> = {
     "The installer couldn't save its progress on this computer. Check that the disk isn't full, then try again.",
   run_committed:
     "This install has already changed your printer, so it can't be put aside. Continue it to finish setting up the printer.",
+  moonraker_stopped:
+    "Moonraker is stopped on your printer. Continue to start it again before you put this aside.",
   unexpected: "The installer couldn't do that. Try again, or close the installer and open it again.",
 };
 

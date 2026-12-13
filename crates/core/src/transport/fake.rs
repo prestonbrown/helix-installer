@@ -26,6 +26,7 @@ struct MoonrakerState {
     json: HashMap<(String, String), Value>,
     /// Answers `printer_info` gives in turn, the last one repeated; `None` is unreachable.
     printer_info_script: HashMap<String, std::collections::VecDeque<Option<Value>>>,
+    json_script: HashMap<(String, String), std::collections::VecDeque<Option<Value>>>,
     printer_info_calls: HashMap<String, u32>,
     /// `printer_info` calls left that find the host restarting (unreachable), per address.
     down_for: HashMap<String, u32>,
@@ -91,6 +92,13 @@ impl FakeMoonraker {
     }
     pub fn upgrades(&self) -> Vec<String> {
         lock(&self.state).upgrades.clone()
+    }
+    /// `get_json(path)` answers these in turn, repeating the last (`None`: unreachable). Wins
+    /// over `set_json`.
+    pub fn script_json(&self, addr: &str, path: &str, answers: Vec<Option<Value>>) {
+        lock(&self.state)
+            .json_script
+            .insert((addr.into(), path.into()), answers.into());
     }
     /// What `get_json(path)` answers for `addr`; an unset path is a 404.
     pub fn set_json(&self, addr: &str, path: &str, v: Value) {
@@ -168,7 +176,15 @@ impl Moonraker for FakeMoonraker {
         Ok(())
     }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
-        let st = lock(&self.state);
+        let mut st = lock(&self.state);
+        if let Some(q) = st.json_script.get_mut(&(host.addr.clone(), path.to_string())) {
+            let answer = if q.len() > 1 {
+                q.pop_front().flatten()
+            } else {
+                q.front().cloned().flatten()
+            };
+            return answer.ok_or(TransportError::Unreachable);
+        }
         if !st.printer_info.contains_key(&host.addr)
             && !st.json.keys().any(|(a, _)| *a == host.addr)
         {

@@ -323,16 +323,24 @@ impl Runner {
         }
         if matches!(input, Some(Input::Cancel)) {
             // A write stopped part way leaves the panel unbootable and its port held open, so a
-            // running one is followed to its end instead.
-            if !self.session.flash_running() {
+            // running one is followed to its end instead. Moonraker a backup or restore stopped
+            // is started again before the run may end.
+            if self.state.moonraker_stopped.is_some() {
+                self.log(
+                    self.state.step_index,
+                    "cancel ignored: Moonraker is stopped and must be started again first".into(),
+                );
+                input = None;
+            } else if !self.session.flash_running() {
                 self.session.release_flash().await;
                 return self.cancel();
+            } else {
+                self.log(
+                    self.state.step_index,
+                    "cancel ignored: the panel is being written and must finish".into(),
+                );
+                input = None;
             }
-            self.log(
-                self.state.step_index,
-                "cancel ignored: the panel is being written and must finish".into(),
-            );
-            input = None;
         }
         // A retry may come much later, after the address has moved to another printer.
         if matches!(self.state.status, RunStatus::Failed { .. }) {
@@ -341,6 +349,15 @@ impl Runner {
             self.progress_floor = None;
         }
         self.state.status = RunStatus::Running;
+
+        // Moonraker left stopped by a backup or restore that is no longer under way (the app
+        // closed, or the step failed) is started again before any step runs.
+        if self.state.moonraker_stopped.is_some() && !self.session.backup_holds_moonraker() {
+            if let Some(ev) = self.restart_held_moonraker(&manifest, steps.len(), input.take()).await
+            {
+                return ev;
+            }
+        }
 
         loop {
             let index = self.state.step_index;
@@ -672,6 +689,37 @@ impl Runner {
                 .get(&self.state.recipe_id)
                 .map_or(&[], Vec::as_slice),
             session: &mut self.session,
+            moonraker_stopped: &mut self.state.moonraker_stopped,
+        }
+    }
+
+    /// Starts Moonraker that a backup or restore left stopped, signing in first when the run
+    /// holds no login. `None` once it runs again and the run may go on.
+    async fn restart_held_moonraker(
+        &mut self,
+        manifest: &Manifest,
+        total: usize,
+        input: Option<Input>,
+    ) -> Option<Event> {
+        let index = self.state.step_index;
+        let mut ctx = self.step_ctx(manifest);
+        match steps::backup::restart_held_moonraker(&mut ctx, input).await? {
+            StepOutcome::NeedInput(prompt) => Some(self.persist(Event::NeedInput(prompt))),
+            StepOutcome::Progress { title, detail, .. } => {
+                if let Err(e) = self.autosave() {
+                    return Some(self.fail(format!("could not save install progress: {e}"), None));
+                }
+                Some(Event::Progress {
+                    step: index,
+                    total,
+                    title,
+                    detail,
+                    fraction: None,
+                })
+            }
+            StepOutcome::Failed { reason, help } => Some(self.fail(reason, help)),
+            StepOutcome::Refused { doc, reason } => Some(self.fail(reason, Some(doc))),
+            StepOutcome::Done | StepOutcome::Complete { .. } => None,
         }
     }
 

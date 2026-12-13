@@ -65,6 +65,8 @@ pub enum ErrorKind {
     Storage,
     /// The run has changed the printer, so it can only be continued, never dismissed.
     RunCommitted,
+    /// A backup or restore left Moonraker stopped: the run is continued to start it again.
+    MoonrakerStopped,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -239,6 +241,8 @@ pub struct RunInfo {
     /// What a removal or restore recipe puts back in HelixScreen's place, from the printer
     /// list's `restores_to`.
     pub restores_to: Option<String>,
+    /// A backup or restore has Moonraker stopped: the run cannot be stopped until it runs again.
+    pub moonraker_stopped: bool,
 }
 
 /// What a run does, from the recipe it runs.
@@ -299,6 +303,8 @@ pub struct RunSummary {
     pub committed: bool,
     /// Why it stopped, when it failed.
     pub reason: Option<String>,
+    /// A backup or restore left Moonraker stopped on the printer.
+    pub moonraker_stopped: bool,
 }
 
 type SharedRunner = Arc<Mutex<Runner>>;
@@ -460,6 +466,7 @@ fn run_info(r: &Runner) -> RunInfo {
             .iter()
             .find(|p| p.id == state.printer_id)
             .and_then(|p| p.restores_to.get(&state.recipe_id).cloned()),
+        moonraker_stopped: state.moonraker_stopped.is_some(),
     }
 }
 
@@ -478,6 +485,7 @@ fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
             RunStatus::Failed { reason, .. } => Some(reason.clone()),
             _ => None,
         },
+        moonraker_stopped: state.moonraker_stopped.is_some(),
     }
 }
 
@@ -1024,6 +1032,12 @@ impl AppCore {
             return Err(CommandError::new(
                 ErrorKind::RunCommitted,
                 "this install has already changed the printer",
+            ));
+        }
+        if r.state().moonraker_stopped.is_some() {
+            return Err(CommandError::new(
+                ErrorKind::MoonrakerStopped,
+                "Moonraker is stopped on the printer; continuing the run starts it again",
             ));
         }
         self.log(&format!("{run_id}: dismissed"), &[]);

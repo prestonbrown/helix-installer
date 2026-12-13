@@ -12,7 +12,7 @@ use crate::backup::{
     Tick,
 };
 use crate::manifest::Choice;
-use crate::run_state::FinishNote;
+use crate::run_state::{FinishNote, MoonrakerHold};
 use crate::runner::{unix_secs, Input, Prompt};
 use crate::transport::ssh_russh::sh_quote;
 use crate::transport::{Env, Host};
@@ -588,6 +588,79 @@ impl PrinterFs for SshFs<'_, '_> {
     }
 }
 
+/// Records in the run whether Moonraker is stopped (or about to be), so a run reopened later
+/// starts it again.
+fn hold_moonraker(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, held: bool, kept_db: Vec<String>) {
+    *ctx.moonraker_stopped = match spec.moonraker {
+        Some(service) if held => Some(MoonrakerHold {
+            start: service.start.clone(),
+            kept_db,
+        }),
+        _ => None,
+    };
+}
+
+/// Starts Moonraker that a backup or restore no longer under way left stopped (the app closed,
+/// or the step failed): signs in if needed, then starts it unless it already answers. `None`
+/// when nothing was held; otherwise a prompt, the report that it runs again, or the failure.
+pub(crate) async fn restart_held_moonraker(
+    ctx: &mut StepCtx<'_>,
+    input: Option<Input>,
+) -> Option<StepOutcome> {
+    let hold = ctx.moonraker_stopped.clone()?;
+    if let Some(ask) = ctx.need_login(input).await {
+        return Some(ask);
+    }
+    let kept = hold
+        .kept_db
+        .first()
+        .map(|k| format!(" The printer's database from before the restore is kept as {k}."))
+        .unwrap_or_default();
+    if ctx.env.moonraker.get_json(ctx.host, "/server/info").await.is_ok() {
+        *ctx.moonraker_stopped = None;
+        ctx.log("Moonraker, held by an earlier backup or restore, already answers");
+        return Some(StepOutcome::Progress {
+            title: "Moonraker is running on the printer".into(),
+            detail: (!kept.is_empty()).then(|| kept.trim().to_string()),
+            fraction: None,
+        });
+    }
+    let sudo_password = match sudo_for(ctx).await {
+        Ok(pw) => pw,
+        Err(stop) => return Some(stop),
+    };
+    let service = Service {
+        stop: String::new(),
+        start: hold.start.clone(),
+    };
+    let spec = Spec {
+        parts: &[],
+        targets: &[],
+        printer_dir: None,
+        moonraker: Some(&service),
+        db_dir: None,
+    };
+    let started = SshFs::new(ctx, &spec, sudo_password).moonraker(true).await;
+    match started {
+        Ok(()) => {
+            *ctx.moonraker_stopped = None;
+            ctx.log("Moonraker, left stopped by an earlier backup or restore, was started again");
+            Some(StepOutcome::Progress {
+                title: "Moonraker was left stopped; it is running again".into(),
+                detail: (!kept.is_empty()).then(|| kept.trim().to_string()),
+                fraction: None,
+            })
+        }
+        Err(e) => Some(StepOutcome::Failed {
+            reason: format!("Moonraker is stopped on the printer and did not start again: {e}"),
+            help: Some(format!(
+                "Start it on the printer with: {}.{kept} Then try again.",
+                hold.start
+            )),
+        }),
+    }
+}
+
 fn origin(ctx: &StepCtx<'_>) -> Origin {
     Origin {
         printer_id: ctx.printer_id.to_string(),
@@ -856,6 +929,7 @@ async fn copy(
 ) -> StepOutcome {
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let ticked = job.tick(&mut fs).await;
+    hold_moonraker(ctx, spec, job.holds_moonraker(), Vec::new());
     match ticked {
         Ok(Tick::Working { fraction, detail }) => {
             ctx.session.backup = Some(State::Copying(job));
@@ -1143,6 +1217,7 @@ async fn write_back(
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let ticked = job.tick(&mut fs).await;
     let kept_db: Vec<String> = job.db_moves().iter().map(|(_, to)| to.clone()).collect();
+    hold_moonraker(ctx, spec, job.holds_moonraker(), kept_db.clone());
     match ticked {
         Ok(Some((fraction, detail))) => {
             ctx.session.backup = Some(State::Restoring(Box::new(job)));

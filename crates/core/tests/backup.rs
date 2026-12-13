@@ -409,7 +409,7 @@ async fn database_and_config_only_names_what_it_left_out() {
 }
 
 #[tokio::test]
-async fn a_restore_keeps_the_fresh_database_and_writes_every_file_with_moonraker_stopped() {
+async fn a_restore_keeps_the_fresh_database_and_starts_moonraker_once_the_database_is_written() {
     let t = tempfile::tempdir().unwrap();
     let mut p = MemPrinter::new();
     let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
@@ -439,9 +439,19 @@ async fn a_restore_keeps_the_fresh_database_and_writes_every_file_with_moonraker
         b"G28\nG1 X10\n"
     );
     let log = p.m().log.clone();
-    assert_eq!(log.first().map(String::as_str), Some("stop"));
-    assert_eq!(log.last().map(String::as_str), Some("start"));
-    assert!(log.iter().all(|l| !l.contains("running")), "{log:?}");
+    assert_eq!(
+        log[..3],
+        [
+            "stop".to_string(),
+            format!("write {DB}/moonraker-sql.db"),
+            "start".to_string()
+        ],
+        "{log:?}"
+    );
+    assert!(
+        log[3..].iter().all(|l| l.ends_with("(moonraker running)")),
+        "the print files and config are written with Moonraker back up: {log:?}"
+    );
 }
 
 #[tokio::test]
@@ -820,6 +830,13 @@ impl Lab {
     }
 
     fn runner(&self, recipe: Value, disk: Disk) -> Runner {
+        let state = RunState::new("run-1", "k1", "r", Host::new(ADDR), Facts::new());
+        self.runner_from(recipe, disk, state)
+    }
+
+    /// A runner for a saved run, as the app makes when it is opened again: nothing of the
+    /// earlier session is held.
+    fn runner_from(&self, recipe: Value, disk: Disk, state: RunState) -> Runner {
         let m: Manifest = serde_json::from_value(json!({
             "manifest_version": 1,
             "min_app_version": "0.2.0",
@@ -835,7 +852,6 @@ impl Lab {
             "recipes": { "r": recipe }
         }))
         .unwrap();
-        let state = RunState::new("run-1", "k1", "r", Host::new(ADDR), Facts::new());
         Runner::new(self.env(), Arc::new(m), state).with_backups(BackupHost {
             dir: self.backups.clone(),
             disk: Arc::new(disk),
@@ -1149,4 +1165,69 @@ async fn an_idle_printer_backs_up_in_every_state_that_is_not_a_print() {
         let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
         assert!(matches!(ev, Event::Done), "{state}: {ev:?}");
     }
+}
+
+/// Advances past the backup prompt until the step has said it is about to stop Moonraker.
+async fn until_moonraker_held(lab: &Lab, r: &mut Runner) {
+    backup_prompt(&settle(r, None).await);
+    let mut ev = r.advance(Some(answer("computer", "all", None, false))).await;
+    for _ in 0..10 {
+        if r.state().moonraker_stopped.is_some() {
+            return;
+        }
+        assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+        ev = r.advance(None).await;
+    }
+    panic!("the backup never held Moonraker; service log: {:?}", lab.service_log());
+}
+
+impl Lab {
+    fn service_log(&self) -> String {
+        std::fs::read_to_string(self.printer.join("service.log")).unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn cancel_is_ignored_while_a_backup_holds_moonraker() {
+    let lab = Lab::new();
+    let recipe = lab.backup_recipe(json!(["computer"]));
+    let mut r = lab.runner(recipe, Disk(vec![]));
+    until_moonraker_held(&lab, &mut r).await;
+    let ev = settle(&mut r, Some(Input::Cancel)).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(lab.service_log(), "stop\nstart\n");
+    assert!(r.state().moonraker_stopped.is_none());
+    assert!(r.state().log.iter().any(|e| e.text.starts_with("cancel ignored")));
+}
+
+#[tokio::test]
+async fn a_run_reopened_with_moonraker_held_starts_it_before_anything_else() {
+    let lab = Lab::new();
+    let recipe = lab.backup_recipe(json!(["computer"]));
+    let mut r = lab.runner(recipe.clone(), Disk(vec![]));
+    until_moonraker_held(&lab, &mut r).await;
+    let saved = serde_json::to_string(r.state()).unwrap();
+    drop(r);
+
+    let state: RunState = serde_json::from_str(&saved).unwrap();
+    assert!(state.moonraker_stopped.is_some(), "{saved}");
+    lab.moonraker.script_json(
+        ADDR,
+        "/server/info",
+        vec![None, Some(json!({"moonraker_version": "v0.9.3"}))],
+    );
+    let mut r = lab.runner_from(recipe, Disk(vec![]), state);
+    // Even a cancel starts Moonraker first.
+    let ev = r.advance(Some(Input::Cancel)).await;
+    assert!(
+        matches!(&ev, Event::Progress { title, .. } if title.contains("running again")),
+        "{ev:?}"
+    );
+    assert!(lab.service_log().ends_with("start\n"), "{}", lab.service_log());
+    assert!(r.state().moonraker_stopped.is_none());
+    let ev = r.advance(Some(Input::Cancel)).await;
+    assert!(
+        matches!(ev, Event::Refused { cancelled: true, .. }),
+        "with Moonraker running the run may stop: {ev:?}"
+    );
 }

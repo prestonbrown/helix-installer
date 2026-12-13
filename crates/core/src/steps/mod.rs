@@ -152,6 +152,15 @@ impl Session {
         }
     }
 
+    /// A backup or restore under way has Moonraker stopped, or is about to stop it.
+    pub(crate) fn backup_holds_moonraker(&self) -> bool {
+        match &self.backup {
+            Some(backup::State::Copying(job)) => job.holds_moonraker(),
+            Some(backup::State::Restoring(job)) => job.holds_moonraker(),
+            _ => false,
+        }
+    }
+
     /// A flash is erasing or writing the panel in the background.
     pub(crate) fn flash_running(&self) -> bool {
         self.flash.as_ref().is_some_and(serial_flash::Task::running)
@@ -201,6 +210,8 @@ pub struct StepCtx<'a> {
     pub(crate) log: &'a mut Vec<LogEntry>,
     pub(crate) finish_notes: &'a mut Vec<FinishNote>,
     pub(crate) session: &'a mut Session,
+    /// Moonraker as a backup or restore left it (`RunState::moonraker_stopped`).
+    pub(crate) moonraker_stopped: &'a mut Option<crate::run_state::MoonrakerHold>,
 }
 
 impl StepCtx<'_> {

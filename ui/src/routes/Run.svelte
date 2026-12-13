@@ -26,6 +26,7 @@
   } from "../lib/text";
   import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
   import { nameLines } from "../lib/candidates";
+  import { canStop } from "../lib/runs";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
 
@@ -134,7 +135,7 @@
 </script>
 
 {#snippet stopLink()}
-  {#if run && !run.committed}
+  {#if run && canStop(run)}
     <button class="link" disabled={busy} onclick={() => send({ input: "cancel" })}>Stop the {runNoun(run.task)}</button>
   {/if}
 {/snippet}

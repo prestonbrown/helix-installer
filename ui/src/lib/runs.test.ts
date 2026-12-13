@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { resumeOrder } from "./runs";
+import { canStop, resumeOrder } from "./runs";
 import type { RunSummary } from "./types";
 
 const run = (run_id: string, committed: boolean): RunSummary => ({
@@ -11,6 +11,7 @@ const run = (run_id: string, committed: boolean): RunSummary => ({
   total_steps: 4,
   committed,
   reason: null,
+  moonraker_stopped: false,
 });
 
 describe("resumeOrder", () => {
@@ -26,5 +27,13 @@ describe("resumeOrder", () => {
     const runs = [run("run-1-0", false), run("run-2-0", true)];
     resumeOrder(runs);
     expect(runs.map((r) => r.run_id)).toEqual(["run-1-0", "run-2-0"]);
+  });
+});
+
+describe("canStop", () => {
+  it("offers a stop only before the printer changed and while Moonraker runs", () => {
+    expect(canStop({ committed: false, moonraker_stopped: false })).toBe(true);
+    expect(canStop({ committed: true, moonraker_stopped: false })).toBe(false);
+    expect(canStop({ committed: false, moonraker_stopped: true })).toBe(false);
   });
 });

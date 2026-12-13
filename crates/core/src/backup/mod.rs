@@ -501,7 +501,60 @@ pub struct BackupJob {
     pub bytes_done: u64,
     pub bytes_total: u64,
     record: BackupRecord,
-    moonraker_stopped: bool,
+    moonraker: Hold,
+}
+
+/// Where a job stands with Moonraker. A job says it is about to stop Moonraker one tick before
+/// it does, so the run saves that before the stop runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Hold {
+    #[default]
+    Running,
+    Stopping,
+    Stopped,
+}
+
+impl Hold {
+    fn held(self) -> bool {
+        self != Hold::Running
+    }
+}
+
+/// Stops Moonraker for `hold`: the first call only announces it (`Ok(false)`, report and come
+/// back), the second stops it (`Ok(true)`).
+async fn stop_moonraker(fs: &mut dyn PrinterFs, hold: &mut Hold) -> Result<bool, String> {
+    match *hold {
+        Hold::Stopped => Ok(true),
+        Hold::Running => {
+            *hold = Hold::Stopping;
+            Ok(false)
+        }
+        Hold::Stopping => {
+            fs.moonraker(false)
+                .await
+                .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
+            *hold = Hold::Stopped;
+            Ok(true)
+        }
+    }
+}
+
+/// After an error: Moonraker started again if the job held it. A start that fails leaves the
+/// job holding it, so the run keeps its marker and starts it later.
+async fn release_after_error(fs: &mut dyn PrinterFs, hold: &mut Hold, e: String) -> String {
+    match *hold {
+        Hold::Running => e,
+        // The stop may have run before it failed: the run checks later whether Moonraker
+        // answers, and starts it if not.
+        Hold::Stopping => e,
+        Hold::Stopped => match fs.moonraker(true).await {
+            Ok(()) => {
+                *hold = Hold::Running;
+                e
+            }
+            Err(again) => format!("{e}; Moonraker could not be started again either: {again}"),
+        },
+    }
 }
 
 /// What a `tick` got to.
@@ -576,8 +629,13 @@ impl BackupJob {
             next: 0,
             bytes_done: 0,
             record,
-            moonraker_stopped: false,
+            moonraker: Hold::Running,
         }
+    }
+
+    /// Moonraker is stopped for this backup, or about to be.
+    pub fn holds_moonraker(&self) -> bool {
+        self.moonraker.held()
     }
 
     fn fraction(&self) -> f32 {
@@ -593,17 +651,7 @@ impl BackupJob {
     pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Tick, String> {
         match self.tick_inner(fs).await {
             Ok(t) => Ok(t),
-            Err(e) => {
-                if self.moonraker_stopped {
-                    self.moonraker_stopped = false;
-                    if let Err(again) = fs.moonraker(true).await {
-                        return Err(format!(
-                            "{e}; Moonraker could not be started again either: {again}"
-                        ));
-                    }
-                }
-                Err(e)
-            }
+            Err(e) => Err(release_after_error(fs, &mut self.moonraker, e).await),
         }
     }
 
@@ -615,11 +663,10 @@ impl BackupJob {
         }
         while self.next < self.items.len() && moved < TICK_BYTES && files < TICK_FILES {
             let part = self.items[self.next].part;
-            if part == Part::Database && !self.moonraker_stopped {
-                fs.moonraker(false)
-                    .await
-                    .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
-                self.moonraker_stopped = true;
+            if part == Part::Database && self.moonraker != Hold::Stopped {
+                if !stop_moonraker(fs, &mut self.moonraker).await? {
+                    return Ok(self.working());
+                }
             }
             let rec = self.copy_one(fs).await?;
             moved += rec.size;
@@ -631,27 +678,33 @@ impl BackupJob {
                 .items
                 .get(self.next)
                 .is_none_or(|i| i.part != Part::Database);
-            if self.moonraker_stopped && db_done {
-                self.moonraker_stopped = false;
+            if self.moonraker == Hold::Stopped && db_done {
                 fs.moonraker(true)
                     .await
                     .map_err(|e| format!("Moonraker did not start again: {e}"))?;
+                self.moonraker = Hold::Running;
             }
         }
         if self.next < self.items.len() {
-            let item = &self.items[self.next];
-            return Ok(Tick::Working {
-                fraction: self.fraction(),
-                detail: format!(
-                    "{} of {} ({})",
-                    human_bytes(self.bytes_done),
-                    human_bytes(self.bytes_total),
-                    item.part.label()
-                ),
-            });
+            return Ok(self.working());
         }
         self.finish(fs).await?;
         Ok(Tick::Done(Box::new(self.record.clone())))
+    }
+
+    fn working(&self) -> Tick {
+        let label = self
+            .items
+            .get(self.next)
+            .map_or("", |item| item.part.label());
+        Tick::Working {
+            fraction: self.fraction(),
+            detail: format!(
+                "{} of {} ({label})",
+                human_bytes(self.bytes_done),
+                human_bytes(self.bytes_total),
+            ),
+        }
     }
 
     async fn copy_one(&mut self, fs: &mut dyn PrinterFs) -> Result<FileRecord, String> {
@@ -971,7 +1024,8 @@ pub async fn plan_restore(
     })
 }
 
-/// A restore being written, one batch of files per `tick`.
+/// A restore being written, one batch of files per `tick`. The database goes first, with
+/// Moonraker stopped only until it is written and checked.
 pub struct RestoreJob {
     plan: RestorePlan,
     /// Same-name files newer on the printer stay as they are.
@@ -980,13 +1034,14 @@ pub struct RestoreJob {
     next: usize,
     pub bytes_done: u64,
     pub bytes_total: u64,
-    moonraker_stopped: bool,
+    moonraker: Hold,
     pub written: u64,
     pub kept: u64,
 }
 
 impl RestoreJob {
-    pub fn new(plan: RestorePlan, keep_newer: bool) -> RestoreJob {
+    pub fn new(mut plan: RestorePlan, keep_newer: bool) -> RestoreJob {
+        plan.writes.sort_by_key(|w| w.part != Part::Database);
         let bytes_total = plan.writes.iter().map(|w| w.size).sum();
         RestoreJob {
             plan,
@@ -995,7 +1050,7 @@ impl RestoreJob {
             next: 0,
             bytes_done: 0,
             bytes_total,
-            moonraker_stopped: false,
+            moonraker: Hold::Running,
             written: 0,
             kept: 0,
         }
@@ -1005,105 +1060,113 @@ impl RestoreJob {
         &self.plan.db_moves
     }
 
-    /// Writes files until `TICK_BYTES` or `TICK_FILES` have moved. Moonraker is stopped for
-    /// the whole restore and started at the end, or after an error.
+    /// Moonraker is stopped for this restore, or about to be.
+    pub fn holds_moonraker(&self) -> bool {
+        self.moonraker.held()
+    }
+
+    /// The restore touches the database: files to write there, or files there to keep aside.
+    fn touches_db(&self) -> bool {
+        !self.plan.db_moves.is_empty() || self.plan.writes.iter().any(|w| w.part == Part::Database)
+    }
+
+    /// Writes files until `TICK_BYTES` or `TICK_FILES` have moved. An error starts Moonraker
+    /// again if the restore stopped it.
     pub async fn tick(&mut self, fs: &mut dyn PrinterFs) -> Result<Option<(f32, String)>, String> {
         match self.tick_inner(fs).await {
             Ok(t) => Ok(t),
-            Err(e) => {
-                if self.moonraker_stopped {
-                    self.moonraker_stopped = false;
-                    if let Err(again) = fs.moonraker(true).await {
-                        return Err(format!(
-                            "{e}; Moonraker could not be started again either: {again}"
-                        ));
-                    }
-                }
-                Err(e)
-            }
+            Err(e) => Err(release_after_error(fs, &mut self.moonraker, e).await),
         }
+    }
+
+    fn progress(&self) -> (f32, String) {
+        let fraction = if self.bytes_total == 0 {
+            self.next as f32 / self.plan.writes.len().max(1) as f32
+        } else {
+            self.bytes_done as f32 / self.bytes_total as f32
+        };
+        let detail = format!(
+            "{} of {}",
+            human_bytes(self.bytes_done),
+            human_bytes(self.bytes_total)
+        );
+        (fraction.min(1.0), detail)
     }
 
     async fn tick_inner(
         &mut self,
         fs: &mut dyn PrinterFs,
     ) -> Result<Option<(f32, String)>, String> {
-        if !self.moved_db {
-            fs.moonraker(false)
-                .await
-                .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
-            self.moonraker_stopped = true;
+        if !self.moved_db && self.touches_db() {
+            if !stop_moonraker(fs, &mut self.moonraker).await? {
+                return Ok(Some(self.progress()));
+            }
             for (from, to) in &self.plan.db_moves {
                 fs.rename(from, to).await?;
             }
-            self.moved_db = true;
         }
+        self.moved_db = true;
         let mut moved = 0u64;
         let mut files = 0usize;
-        let conflicts: Vec<&str> = self
-            .plan
-            .conflicts
-            .iter()
-            .map(|c| c.path.as_str())
-            .collect();
         while self.next < self.plan.writes.len() && moved < TICK_BYTES && files < TICK_FILES {
-            let w = &self.plan.writes[self.next];
-            if self.keep_newer && conflicts.contains(&w.to.as_str()) {
+            let w = self.plan.writes[self.next].clone();
+            if self.keep_newer && self.plan.conflicts.iter().any(|c| c.path == w.to) {
                 self.kept += 1;
             } else {
-                match &w.from {
-                    Place::Host(local) => {
-                        let sha =
-                            sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
-                        if sha != w.sha256 {
-                            return Err(format!(
-                                "{} in the backup is damaged: its sha256 is {sha}, the backup \
-                                 recorded {}",
-                                local.display(),
-                                w.sha256
-                            ));
-                        }
-                        fs.write_from(local, &w.to).await?;
-                    }
-                    Place::Printer(from) => fs.copy(from, &w.to).await?,
-                }
-                match fs.sha256(&w.to).await? {
-                    Some(sha) if sha != w.sha256 => {
-                        return Err(format!(
-                            "{} does not match the backup after it was written: sha256 {sha}, \
-                             expected {}",
-                            w.to, w.sha256
-                        ))
-                    }
-                    _ => {}
-                }
+                write_one(fs, &w).await?;
                 self.written += 1;
             }
             moved += w.size;
             files += 1;
             self.bytes_done += w.size;
             self.next += 1;
+            let db_done = self
+                .plan
+                .writes
+                .get(self.next)
+                .is_none_or(|n| n.part != Part::Database);
+            if self.moonraker == Hold::Stopped && db_done {
+                fs.moonraker(true)
+                    .await
+                    .map_err(|e| format!("Moonraker did not start again after the database was written: {e}"))?;
+                self.moonraker = Hold::Running;
+            }
         }
-        if self.next < self.plan.writes.len() {
-            let fraction = if self.bytes_total == 0 {
-                self.next as f32 / self.plan.writes.len() as f32
-            } else {
-                self.bytes_done as f32 / self.bytes_total as f32
-            };
-            let detail = format!(
-                "{} of {}",
-                human_bytes(self.bytes_done),
-                human_bytes(self.bytes_total)
-            );
-            return Ok(Some((fraction.min(1.0), detail)));
-        }
-        if self.moonraker_stopped {
-            self.moonraker_stopped = false;
+        if self.moonraker == Hold::Stopped && self.next >= self.plan.writes.len() {
             fs.moonraker(true)
                 .await
                 .map_err(|e| format!("Moonraker did not start again after the restore: {e}"))?;
+            self.moonraker = Hold::Running;
+        }
+        if self.next < self.plan.writes.len() {
+            return Ok(Some(self.progress()));
         }
         Ok(None)
+    }
+}
+
+/// Writes one file of a restore and checks it against the backup's record.
+async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<(), String> {
+    match &w.from {
+        Place::Host(local) => {
+            let sha = sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
+            if sha != w.sha256 {
+                return Err(format!(
+                    "{} in the backup is damaged: its sha256 is {sha}, the backup recorded {}",
+                    local.display(),
+                    w.sha256
+                ));
+            }
+            fs.write_from(local, &w.to).await?;
+        }
+        Place::Printer(from) => fs.copy(from, &w.to).await?,
+    }
+    match fs.sha256(&w.to).await? {
+        Some(sha) if sha != w.sha256 => Err(format!(
+            "{} does not match the backup after it was written: sha256 {sha}, expected {}",
+            w.to, w.sha256
+        )),
+        _ => Ok(()),
     }
 }
 
