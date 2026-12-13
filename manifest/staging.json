@@ -2892,6 +2892,7 @@
       },
       {
         "type": "backup",
+        "db_dir": "/usr/data/config/mod_data/database",
         "parts": [
           "database",
           "config"
