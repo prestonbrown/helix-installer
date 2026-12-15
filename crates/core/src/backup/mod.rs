@@ -606,6 +606,21 @@ fn is_database_file(path: &str, live_db: Option<&str>) -> bool {
     live_db.is_some_and(|d| within(d, path)) || DB_FILES.iter().any(|n| name.starts_with(n))
 }
 
+/// A log the printer writes, which a restore never puts back over the printer's own: anything
+/// in a `log` or `logs` folder, and `*.log` files with their rotations (`init.log.3`).
+pub fn is_log(path: &str) -> bool {
+    let mut parts = path.split('/').rev();
+    let name = parts.next().unwrap_or(path);
+    if parts.any(|d| d == "log" || d == "logs") {
+        return true;
+    }
+    let rotation = name
+        .rsplit_once('.')
+        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()));
+    let base = rotation.map_or(name, |(b, _)| b);
+    base.len() > ".log".len() && base.ends_with(".log")
+}
+
 fn within(root: &str, path: &str) -> bool {
     let root = root.trim_end_matches('/');
     root.is_empty() || path == root || path.starts_with(&format!("{root}/"))
@@ -1289,7 +1304,7 @@ pub async fn plan_restore(
         Some((dir, _)) => fs.database_under(dir).await?,
         None => None,
     };
-    let files: Vec<&FileRecord> = found
+    let mut files: Vec<&FileRecord> = found
         .record
         .files
         .iter()
@@ -1302,6 +1317,11 @@ pub async fn plan_restore(
                         .is_some_and(|h| h.leaves_out(&f.path, installed)))
         })
         .collect();
+    let with_logs = files.len();
+    files.retain(|f| f.part == Part::Database || !is_log(&f.path));
+    if files.len() < with_logs {
+        left_out.push("Log files were not written back; the printer keeps its own".into());
+    }
     let mut targets = Vec::with_capacity(files.len());
     for f in &files {
         let (root, _) = roots
@@ -1804,6 +1824,30 @@ mod tests {
             "a/",
         ] {
             assert!(!safe_relative(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn logs_are_known_by_folder_and_name() {
+        for log in [
+            "logs/klippy.log",
+            "mod_data/log/skip.txt",
+            "init.log",
+            "init.log.3",
+            "mod_data/app_startup_mcu.2.log",
+        ] {
+            assert!(is_log(log), "{log}");
+        }
+        for not in [
+            "printer.cfg",
+            ".log",
+            "logo.svg",
+            "catalog.cfg",
+            "mod_data/loghelper.py",
+            "log",
+            "init.log.bak",
+        ] {
+            assert!(!is_log(not), "{not}");
         }
     }
 

@@ -554,6 +554,43 @@ async fn a_newer_file_on_the_printer_is_listed_and_kept_when_the_user_says_so() 
     assert_eq!(p.read(&cfg).unwrap(), b"[printer]\nkinematics: corexy\n");
 }
 
+/// A backup holds the printer's logs as they were; "replace them with the backup" would put
+/// those older logs over the printer's own. Logs are never written back, and never asked about.
+#[tokio::test]
+async fn a_restore_never_puts_old_logs_back() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let logs = ["init.log", "init.log.2", "mod_data/log/skip.txt"];
+    for log in logs {
+        p.put(&format!("{CFG}/{log}"), b"old log", 100);
+    }
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    for log in logs {
+        p.put(&format!("{CFG}/{log}"), b"newer log", 5_000);
+    }
+    p.m().files.remove(&format!("{CFG}/init.log.2"));
+
+    let plan = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
+    assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    assert_eq!(plan.left_out.len(), 1, "{:?}", plan.left_out);
+    let mut job = RestoreJob::new(plan, false);
+    while job.tick(&mut p).await.unwrap().is_some() {}
+    assert_eq!(p.read(&format!("{CFG}/init.log")).unwrap(), b"newer log");
+    assert_eq!(
+        p.read(&format!("{CFG}/mod_data/log/skip.txt")).unwrap(),
+        b"newer log"
+    );
+    assert_eq!(p.read(&format!("{CFG}/init.log.2")), None);
+    assert_eq!(
+        p.read(&format!("{CFG}/printer.cfg")).unwrap(),
+        b"[printer]\nkinematics: corexy\n"
+    );
+}
+
 #[tokio::test]
 async fn a_newer_file_with_the_same_contents_is_no_conflict() {
     let t = tempfile::tempdir().unwrap();
