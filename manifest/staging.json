@@ -3292,7 +3292,8 @@
         "moonraker": {
           "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
-        }
+        },
+        "db_dir": "/opt/config/mod_data/database"
       },
       {
         "type": "wait_for",
@@ -3334,7 +3335,8 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
-        }
+        },
+        "db_dir": "/usr/data/config/mod_data/database"
       },
       {
         "type": "wait_for",
@@ -3467,7 +3469,8 @@
         ],
         "targets": [
           "computer"
-        ]
+        ],
+        "db_dir": "/usr/data/config/mod_data/database"
       },
       {
         "type": "helix_install",
@@ -3652,7 +3655,8 @@
           "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         },
-        "commits": true
+        "commits": true,
+        "db_dir": "/opt/config/mod_data/database"
       }
     ],
     "cc1_restore_backup": [
@@ -3859,7 +3863,8 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
-        }
+        },
+        "db_dir": "/usr/data/config/mod_data/database"
       }
     ],
     "ad5x_forgex_backup": [
@@ -3884,7 +3889,8 @@
         ],
         "targets": [
           "computer"
-        ]
+        ],
+        "db_dir": "/usr/data/config/mod_data/database"
       }
     ],
     "ad5m_backup": [
@@ -3941,7 +3947,8 @@
         "moonraker": {
           "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
-        }
+        },
+        "db_dir": "/opt/config/mod_data/database"
       }
     ],
     "u1_backup": [

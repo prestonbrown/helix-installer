@@ -4139,7 +4139,8 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
 }
 
 /// The backup's database folder for each removal: a Moonraker whose data path leads to a stale
-/// LMDB (the chroot printers) names its live folder; every other one finds it from Moonraker.
+/// LMDB (the chroot printers) names its live folder, as the printer's own shell sees it; every
+/// other one finds it from Moonraker.
 #[test]
 fn each_removal_backs_up_the_database_folder_its_printer_uses() {
     let m = staging();
@@ -4147,6 +4148,12 @@ fn each_removal_backs_up_the_database_folder_its_printer_uses() {
         ("generic_remove", None),
         ("k1_remove", None),
         ("ad5m_remove", Some("/opt/config/mod_data/database")),
+        ("ad5m_zmod_remove", Some("/opt/config/mod_data/database")),
+        ("ad5x_remove", Some("/usr/data/config/mod_data/database")),
+        (
+            "ad5x_forgex_remove",
+            Some("/usr/data/config/mod_data/database"),
+        ),
         (
             "creator5_remove",
             Some("/usr/data/config/mod_data/database"),

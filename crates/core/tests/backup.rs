@@ -978,6 +978,9 @@ mod local_shell {
     #[derive(Clone)]
     struct LocalSsh {
         bin: PathBuf,
+        /// The processes the printer's scripts see in place of this computer's `/proc`; `None`
+        /// shows them the real ones.
+        proc: Option<PathBuf>,
         commands: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1009,6 +1012,10 @@ mod local_shell {
                 self.0.bin.display(),
                 std::env::var("PATH").unwrap_or_default()
             );
+            let cmd = match &self.0.proc {
+                Some(p) => cmd.replace("'/proc'", &format!("'{}'", p.display())),
+                None => cmd.into(),
+            };
             let mut child = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(cmd)
@@ -1088,6 +1095,8 @@ mod local_shell {
             std::fs::write(printer.join("database/moonraker-sql.db"), "history").unwrap();
             let bin = tmp.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
+            let proc = tmp.path().join("proc");
+            std::fs::create_dir(&proc).unwrap();
             std::fs::create_dir_all(tmp.path().join("app/backups")).unwrap();
             let moonraker = Arc::new(FakeMoonraker::new());
             let roots = json!([
@@ -1105,6 +1114,7 @@ mod local_shell {
                 moonraker,
                 ssh: LocalSsh {
                     bin,
+                    proc: Some(proc),
                     commands: Arc::default(),
                 },
             };
@@ -1661,11 +1671,12 @@ mod local_shell {
     async fn the_database_is_copied_only_after_moonraker_has_exited() {
         // A stop command that returns at once (start-stop-daemon -K on a K1) while Moonraker
         // still holds its database open and writes it on the way out.
-        let lab = Lab::new();
+        let mut lab = Lab::new();
+        lab.ssh.proc = None;
         let db = lab.printer.join("database/moonraker-sql.db");
         let mut recipe = lab.backup_recipe(json!(["computer"]));
         recipe[1]["moonraker"]["stop"] = json!(format!(
-            "sh -c 'exec 3>>\"$1\"; sleep 1; echo last-write >&3' moonraker '{}' >/dev/null 2>&1 &",
+            "sh -c 'exec 3>>\"$1\"; sleep 1; echo last-write >&3' stopping '{}' >/dev/null 2>&1 &",
             db.display()
         ));
         let mut r = lab.runner(recipe, Disk(vec![]));
@@ -1683,6 +1694,37 @@ mod local_shell {
             std::fs::read_to_string(copy).unwrap(),
             "historylast-write\n"
         );
+    }
+
+    impl Lab {
+        /// Moonraker runs with the database in `dir` open.
+        fn moonraker_has_open(&self, dir: &Path) {
+            let p = self.ssh.proc.as_ref().unwrap().join("700");
+            std::fs::create_dir_all(p.join("fd")).unwrap();
+            std::fs::write(p.join("cmdline"), "python3\0/srv/moonraker/moonraker.py\0").unwrap();
+            std::os::unix::fs::symlink(dir.join("moonraker-sql.db"), p.join("fd/9")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_database_beside_the_config_is_not_taken_for_the_one_moonraker_uses() {
+        let lab = Lab::new();
+        let live = lab.printer.join("config/mod_data/database");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("moonraker-sql.db"), "live history").unwrap();
+        lab.moonraker_has_open(&live);
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let kept = r.state().finish_notes[0].path.clone().unwrap();
+        let kept = Path::new(&kept);
+        assert_eq!(
+            std::fs::read_to_string(kept.join("database/moonraker-sql.db")).unwrap(),
+            "live history"
+        );
+        assert!(!kept.join("config/mod_data").exists());
+        assert!(kept.join("config/printer.cfg").exists());
     }
 
     /// Advances past the backup prompt until the step has said it is about to stop Moonraker.

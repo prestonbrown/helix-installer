@@ -1310,6 +1310,16 @@ fn backup_shapes_are_checked() {
                    "moonraker": service(), "db_dir": "rel/db"}),
             "absolute path",
         ),
+        (
+            json!({"type": "backup", "parts": ["database"], "targets": ["computer"],
+                   "moonraker": {"stop": "chroot /m /s stop", "start": "chroot /m /s start"}}),
+            "names its db_dir",
+        ),
+        (
+            json!({"type": "restore_backup", "commits": true,
+                   "moonraker": {"stop": "chroot /m /s stop", "start": "chroot /m /s start"}}),
+            "names its db_dir",
+        ),
     ] {
         let mut v = with_backups("0.2.0");
         v["recipes"]["remove"][0] = step;

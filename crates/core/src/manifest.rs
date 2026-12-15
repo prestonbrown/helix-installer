@@ -839,6 +839,8 @@ impl Step {
                     Some("backup of the database needs the moonraker stop and start commands")
                 } else if db_dir.as_deref().is_some_and(|d| !d.starts_with('/')) {
                     Some("backup's db_dir is an absolute path")
+                } else if db_dir.is_none() && moonraker.as_ref().is_some_and(runs_in_chroot) {
+                    Some(CHROOT_DB_DIR)
                 } else {
                     None
                 }
@@ -846,12 +848,15 @@ impl Step {
             Step::RestoreBackup {
                 printer_dir,
                 db_dir,
+                moonraker,
                 ..
             } => {
                 if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
                     Some("restore_backup's printer_dir is one hidden folder name")
                 } else if db_dir.as_deref().is_some_and(|d| !d.starts_with('/')) {
                     Some("restore_backup's db_dir is an absolute path")
+                } else if db_dir.is_none() && runs_in_chroot(moonraker) {
+                    Some(CHROOT_DB_DIR)
                 } else {
                     None
                 }
@@ -945,6 +950,15 @@ pub const BACKUP_APP_VERSION: &str = "0.2.0";
 /// The first app that reads a printer's `address_hint` and a wait's `expected_s`; an older
 /// one refuses a list naming either.
 pub const FIELDS_0_2_APP_VERSION: &str = "0.2.0";
+
+/// Moonraker started inside a chroot: its data path is not a path on the printer, so the folder
+/// its config root points beside can hold another, unused database.
+fn runs_in_chroot(service: &Service) -> bool {
+    service.start.split_whitespace().next() == Some("chroot")
+}
+
+const CHROOT_DB_DIR: &str =
+    "a backup or restore names its db_dir when its Moonraker runs in a chroot";
 
 fn hidden_folder(name: &str) -> bool {
     name.len() > 1 && name.starts_with('.') && !name.contains('/') && name != ".."

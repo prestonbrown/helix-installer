@@ -265,7 +265,10 @@ pub struct Spec<'s> {
 pub(crate) struct SshFs<'c, 'a> {
     ctx: &'c mut StepCtx<'a>,
     service: Option<Service>,
+    /// The recipe's word on where the database is.
     db_dir: Option<String>,
+    /// The database folder as the printer answered (`part_dir`).
+    found_db: Option<String>,
     sudo_password: Option<String>,
     roots: Option<BTreeMap<String, String>>,
 }
@@ -276,6 +279,7 @@ impl<'c, 'a> SshFs<'c, 'a> {
             ctx,
             service: spec.moonraker.cloned(),
             db_dir: spec.db_dir.map(str::to_string),
+            found_db: None,
             sudo_password,
             roots: None,
         }
@@ -359,6 +363,33 @@ pub fn db_dir_script(data: &str, legacy: Option<&str>, proc: &str) -> String {
         data = sh_quote(data.trim_end_matches('/')),
         legacy = sh_quote(legacy.unwrap_or("~/.moonraker_database")),
         proc = sh_quote(proc),
+    )
+}
+
+/// Prints the folder the running Moonraker has its database open in: `expected` when it is that
+/// one, by whatever path, else the folder the open file is in. Moonraker keeps its database open
+/// for as long as it runs, so `expected` holding nothing Moonraker has open means it is the
+/// wrong folder, and with no other to name this fails. `expected` stands when no Moonraker runs,
+/// or when this login cannot see another user's open files. `proc` is where the running
+/// processes are listed.
+pub fn open_db_dir_script(expected: &str, proc: &str) -> String {
+    format!(
+        "d={}; seen=; blind=; open=; many=; \
+         for p in {}/[0-9]*; do \
+         tr '\\000' '\\n' < \"$p/cmdline\" 2>/dev/null | \
+         grep -Eq '(^|/)moonraker([.]py)?$' || continue; \
+         ls \"$p/fd/\" >/dev/null 2>&1 || {{ blind=1; continue; }}; seen=1; \
+         for f in \"$p\"/fd/*; do l=$(readlink \"$f\" 2>/dev/null); \
+         case \"$l\" in */moonraker-sql.db|*/data.mdb) ;; *) continue;; esac; o=${{l%/*}}; \
+         if [ \"$o\" = \"$d\" ] || [ \"$o\" -ef \"$d\" ]; then printf '%s\\n' \"$d\"; exit 0; fi; \
+         [ -n \"$open\" ] && [ \"$open\" != \"$o\" ] && many=1; open=$o; done; done; \
+         if [ -n \"$blind\" ] || [ -z \"$seen\" ]; then printf '%s\\n' \"$d\"; exit 0; fi; \
+         if [ -z \"$many\" ] && [ -n \"$open\" ] && [ -d \"$open\" ]; then \
+         printf '%s\\n' \"$open\"; exit 0; fi; \
+         echo \"Moonraker is running, but not on the database in $d, and the folder it uses \
+         could not be told\" >&2; exit 1",
+        sh_quote(expected.trim_end_matches('/')),
+        sh_quote(proc),
     )
 }
 
@@ -647,24 +678,25 @@ impl PrinterFs for SshFs<'_, '_> {
             Part::Config => self.root("config").await,
             Part::Gcodes => self.root("gcodes").await,
             Part::Database => {
-                if let Some(d) = &self.db_dir {
+                if let Some(d) = &self.found_db {
                     return Ok(d.clone());
                 }
-                let legacy = self
-                    .ctx
-                    .env
-                    .moonraker
-                    .get_json(self.ctx.host, "/server/config")
-                    .await
-                    .ok()
-                    .and_then(|c| configured_db_path(&c));
-                // The config root is `<data>/config`.
-                let data = parent(&self.root("config").await?);
+                let expected = match self.db_dir.clone() {
+                    Some(d) => d,
+                    None => self.usual_db_dir().await?,
+                };
                 let out = self
-                    .sh(&db_dir_script(&data, legacy.as_deref(), "/proc"), SHORT)
+                    .sh(&open_db_dir_script(&expected, "/proc"), LONG)
                     .await
                     .map_err(|e| format!("could not find Moonraker's database folder: {e}"))?;
-                Ok(out.trim_end_matches('\n').to_string())
+                let found = out.trim_end_matches('\n').to_string();
+                if found != expected {
+                    self.ctx.log(format!(
+                        "Moonraker has its database open in {found}, not in {expected}"
+                    ));
+                }
+                self.found_db = Some(found.clone());
+                Ok(found)
             }
         }
     }
@@ -854,7 +886,7 @@ impl PrinterFs for SshFs<'_, '_> {
         let db_dir = if run {
             None
         } else {
-            self.part_dir(Part::Database).await.ok()
+            Some(self.part_dir(Part::Database).await?)
         };
         let cmd = if run { &service.start } else { &service.stop };
         // With no password to give, sudo needs none; a login that is not root still needs it
@@ -905,12 +937,38 @@ impl PrinterFs for SshFs<'_, '_> {
 }
 
 impl SshFs<'_, '_> {
+    /// The database folder by Moonraker's own rule (`db_dir_script`).
+    async fn usual_db_dir(&mut self) -> Result<String, String> {
+        let legacy = self
+            .ctx
+            .env
+            .moonraker
+            .get_json(self.ctx.host, "/server/config")
+            .await
+            .ok()
+            .and_then(|c| configured_db_path(&c));
+        // The config root is `<data>/config`.
+        let data = parent(&self.root("config").await?);
+        let out = self
+            .sh(&db_dir_script(&data, legacy.as_deref(), "/proc"), SHORT)
+            .await
+            .map_err(|e| format!("could not find Moonraker's database folder: {e}"))?;
+        Ok(out.trim_end_matches('\n').to_string())
+    }
+
     /// Waits on the printer until no process holds a file in Moonraker's database folder open.
     /// A stop command may return while Moonraker still writes its database on the way out
     /// (start-stop-daemon -K returns once the signal is sent).
     async fn database_released(&mut self, db_dir: &str) -> Result<(), String> {
         let ran = match self.ctx.ssh().await {
-            Ok(s) => s.exec(&database_released_script(db_dir), None, LONG).await,
+            Ok(s) => {
+                s.exec(
+                    &database_released_script(db_dir, "/proc", DB_RELEASE_WAIT_S),
+                    None,
+                    LONG,
+                )
+                .await
+            }
             Err(e) => Err(e),
         };
         match ran {
@@ -930,15 +988,18 @@ impl SshFs<'_, '_> {
 /// How long `database_released_script` waits for the database to be let go.
 const DB_RELEASE_WAIT_S: u32 = 45;
 
-/// Exits 0 once no open file descriptor points into `db_dir`, 1 after `DB_RELEASE_WAIT_S`
-/// seconds. Seen from the host, a chrooted Moonraker's descriptors carry the host path.
-fn database_released_script(db_dir: &str) -> String {
+/// Exits 0 once no open file descriptor of the processes listed in `proc` points into
+/// `db_dir`, 1 after `wait_s` seconds. A chrooted Moonraker may have the database open by a second path to the same folder,
+/// so a database file open elsewhere is compared by device and inode.
+fn database_released_script(db_dir: &str, proc: &str, wait_s: u32) -> String {
     format!(
-        "db={}; held() {{ for f in /proc/[0-9]*/fd/*; do \
-         case \"$(readlink \"$f\" 2>/dev/null)\" in \"$db\"/*) return 0;; esac; done; \
-         return 1; }}; n=0; while held; do n=$((n+1)); \
-         [ $n -ge {DB_RELEASE_WAIT_S} ] && exit 1; sleep 1; done; exit 0",
-        sh_quote(db_dir.trim_end_matches('/'))
+        "db={}; held() {{ for f in {}/[0-9]*/fd/*; do \
+         l=$(readlink \"$f\" 2>/dev/null); case \"$l\" in \"$db\"/*) return 0;; \
+         */moonraker-sql.db*|*/data.mdb|*/lock.mdb) [ \"${{l%/*}}\" -ef \"$db\" ] && return 0;; \
+         esac; done; return 1; }}; n=0; while held; do n=$((n+1)); \
+         [ $n -ge {wait_s} ] && exit 1; sleep 1; done; exit 0",
+        sh_quote(db_dir.trim_end_matches('/')),
+        sh_quote(proc)
     )
 }
 
@@ -2158,6 +2219,125 @@ mod printer_shell {
         fs::create_dir_all(&proc).unwrap();
         let s = |p: &Path| p.display().to_string();
         (t, s(&data), s(&legacy), s(&proc))
+    }
+
+    /// A process in `proc` running `cmdline`, with `open` files.
+    fn process(proc: &Path, pid: u32, cmdline: &str, open: &[&Path]) {
+        let p = proc.join(pid.to_string());
+        fs::create_dir_all(p.join("fd")).unwrap();
+        fs::write(p.join("cmdline"), cmdline).unwrap();
+        for (n, f) in open.iter().enumerate() {
+            std::os::unix::fs::symlink(f, p.join(format!("fd/{n}"))).unwrap();
+        }
+    }
+
+    /// What `open_db_dir_script` says: the folder, or what it refuses with.
+    fn open_db_dir(expected: &Path, proc: &Path) -> Result<String, String> {
+        let script = open_db_dir_script(expected.to_str().unwrap(), proc.to_str().unwrap());
+        let out = Command::new("sh").arg("-c").arg(&script).output().unwrap();
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim_end().into())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into())
+        }
+    }
+
+    const MOONRAKER: &str = "python3\0/opt/moonraker/moonraker/moonraker.py\0-d\0/root/pd\0";
+
+    #[test]
+    fn the_database_folder_is_the_one_the_running_moonraker_has_open() {
+        let t = tempfile::tempdir().unwrap();
+        let (stale, live, proc) = (
+            t.path().join("stale"),
+            t.path().join("config/mod_data/database"),
+            t.path().join("proc"),
+        );
+        for d in [&stale, &live, &proc] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(stale.join("data.mdb"), "old").unwrap();
+        fs::write(live.join("moonraker-sql.db"), "live").unwrap();
+
+        // No Moonraker runs: the expected folder stands.
+        assert_eq!(open_db_dir(&stale, &proc).unwrap(), stale.to_str().unwrap());
+
+        // Another program's database says nothing about Moonraker's.
+        process(&proc, 1, "sqlite3\0x\0", &[&live.join("moonraker-sql.db")]);
+        assert_eq!(open_db_dir(&stale, &proc).unwrap(), stale.to_str().unwrap());
+
+        process(&proc, 2, MOONRAKER, &[&live.join("moonraker-sql.db")]);
+        assert_eq!(open_db_dir(&stale, &proc).unwrap(), live.to_str().unwrap());
+        assert_eq!(open_db_dir(&live, &proc).unwrap(), live.to_str().unwrap());
+
+        // Open by a second path to the expected folder: the expected name is kept.
+        let second = t.path().join("opt-config");
+        std::os::unix::fs::symlink(t.path().join("config"), &second).unwrap();
+        let by_second = second.join("mod_data/database");
+        assert_eq!(
+            open_db_dir(&by_second, &proc).unwrap(),
+            by_second.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_database_held_open_by_a_second_path_is_not_released() {
+        let t = tempfile::tempdir().unwrap();
+        let (config, proc) = (t.path().join("config"), t.path().join("proc"));
+        fs::create_dir_all(config.join("database")).unwrap();
+        fs::create_dir_all(t.path().join("other")).unwrap();
+        fs::write(config.join("database/moonraker-sql.db"), "live").unwrap();
+        let second = t.path().join("in-chroot");
+        std::os::unix::fs::symlink(&config, &second).unwrap();
+        let released = || {
+            let db = config.join("database");
+            let script = database_released_script(db.to_str().unwrap(), proc.to_str().unwrap(), 1);
+            Command::new("sh")
+                .arg("-c")
+                .arg(&script)
+                .status()
+                .unwrap()
+                .success()
+        };
+        process(
+            &proc,
+            1,
+            MOONRAKER,
+            &[&t.path().join("other/moonraker-sql.db")],
+        );
+        assert!(released(), "another database is open");
+        process(
+            &proc,
+            2,
+            MOONRAKER,
+            &[&second.join("database/moonraker-sql.db")],
+        );
+        assert!(!released());
+    }
+
+    #[test]
+    fn a_running_moonraker_whose_database_cannot_be_told_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let (usual, a, b) = (
+            t.path().join("usual"),
+            t.path().join("a"),
+            t.path().join("b"),
+        );
+        for d in [&usual, &a, &b] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("moonraker-sql.db"), "x").unwrap();
+        }
+        // It runs with no database open.
+        let proc = t.path().join("proc");
+        process(&proc, 1, MOONRAKER, &[]);
+        let e = open_db_dir(&usual, &proc).unwrap_err();
+        assert!(e.contains("could not be told"), "{e}");
+
+        // Two run, neither on the expected folder.
+        let proc = t.path().join("proc2");
+        process(&proc, 1, MOONRAKER, &[&a.join("moonraker-sql.db")]);
+        process(&proc, 2, MOONRAKER, &[&b.join("moonraker-sql.db")]);
+        assert!(open_db_dir(&usual, &proc).is_err());
+        assert_eq!(open_db_dir(&b, &proc).unwrap(), b.to_str().unwrap());
     }
 
     #[test]
