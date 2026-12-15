@@ -196,6 +196,8 @@ password: 'root'
 printf '%s\\n' 'root' | sudo -S true
 echo root | sudo -S -p '' true
 the old one was root
+sshpass -proot ssh root@192.168.1.67; mysql -proot
+curl -u root:root http://root:root@192.168.1.67/ and root:root@host
 ";
     let want = "\
 cp /root/helixscreen /root/backup
@@ -207,6 +209,19 @@ password: '<secret>'
 printf '%s\\n' '<secret>' | sudo -S true
 echo <secret> | sudo -S -p '' true
 the old one was <secret>
+sshpass -p<secret> ssh root@192.168.1.67; mysql -p<secret>
+curl -u root:<secret> http://root:<secret>@192.168.1.67/ and root:<secret>@host
 ";
     assert_eq!(redact(log, &["root"]), want);
+}
+
+/// A password with digits in it is no word a log uses for anything else: it goes everywhere,
+/// inside paths and longer words too.
+#[test]
+fn a_password_that_is_not_a_plain_word_goes_everywhere() {
+    let log = "cp /home/r00t/x /r00t; chroot r00tfs; ssh r00t@host -p r00t\n";
+    assert_eq!(
+        redact(log, &["r00t"]),
+        "cp /home/<secret>/x /<secret>; chroot <secret>fs; ssh <secret>@host -p <secret>\n"
+    );
 }

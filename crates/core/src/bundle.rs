@@ -105,7 +105,8 @@ fn bare_word_redacted(line: &str, word: &str) -> String {
         .match_indices(word)
         .map(|(i, _)| i)
         .filter(|&i| {
-            !glued(line[..i].chars().next_back()) && !glued(line[i + word.len()..].chars().next())
+            !glued(line[i + word.len()..].chars().next())
+                && (!glued(line[..i].chars().next_back()) || glued_to_option(line, i))
         })
         .collect();
     let names_something = whole
@@ -136,11 +137,34 @@ fn word_before(line: &str, i: usize) -> String {
         .to_ascii_lowercase()
 }
 
+/// The word is written straight after a password option: `-proot`, `--passwordroot`.
+fn glued_to_option(line: &str, i: usize) -> bool {
+    ["-p", "--password"].iter().any(|opt| {
+        line[..i].strip_suffix(opt).is_some_and(|before| {
+            before.is_empty()
+                || before.ends_with(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+        })
+    })
+}
+
 fn password_position(line: &str, i: usize, len: usize) -> bool {
     let prev = line[..i].chars().next_back();
     let next = line[i + len..].chars().next();
     if prev == Some('\'') && next == Some('\'') {
         return true;
+    }
+    if glued_to_option(line, i) {
+        return true;
+    }
+    // `user:password`, alone or before `@host`: the word after the colon.
+    let ends_pair = next.is_none_or(|c| c == '@' || c.is_whitespace() || c == '\'' || c == '"');
+    if prev == Some(':') && ends_pair {
+        let user = line[..i - 1]
+            .rsplit(|c: char| c.is_whitespace() || c == '/')
+            .next();
+        if user.is_some_and(|u| !u.is_empty()) {
+            return true;
+        }
     }
     let before = word_before(line, i);
     if matches!(
