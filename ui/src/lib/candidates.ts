@@ -46,23 +46,11 @@ function hostTitle(host: string | null): string | null {
   return plain && rest ? rest : h;
 }
 
-/** The models an ambiguous printer could be, sharing their common leading words:
- * "FlashForge Adventurer 5M or 5M Pro". */
-function modelList(choices: PrinterView[]): string {
-  const words = choices.map((p) => p.name.split(" "));
-  let common = 0;
-  while (words.every((w) => w.length > common + 1 && w[common] === words[0][common])) common++;
-  const names = words.map((w, i) => (i === 0 ? w : w.slice(common)).join(" "));
-  return names.length <= 1
-    ? names.join("")
-    : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
-}
-
 /** The card's heading: the printer's own name when it gives one, else what the installer
- * takes it for. A printer that could be several models is named by those models, since its
- * host name is often a model id (`ad5m`) that says nothing to the user. */
+ * takes it for. A printer that could be several models is named by those models (the engine's
+ * name for it), since its host name is often a model id (`ad5m`) that says nothing to the user. */
 export function cardTitle(c: CandidateView): string {
-  if (c.status === "choose" && c.choices.length > 0) return modelList(c.choices);
+  if (c.status === "choose" && c.choices.length > 0) return c.name;
   return nameLines(c.name, c.host_name).title;
 }
 

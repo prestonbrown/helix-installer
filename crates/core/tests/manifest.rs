@@ -454,3 +454,27 @@ fn a_wait_reports_how_long_it_usually_takes() {
     );
     assert_eq!(step(serde_json::json!({})).expected_s(), None);
 }
+
+/// A printer that could be several models is named by them all, sharing their common leading
+/// words, so a 5M Pro is never named a 5M.
+#[test]
+fn models_are_named_together_sharing_their_leading_words() {
+    use helix_installer_core::manifest::models_name;
+    let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        models_name(&names(&[
+            "FlashForge Adventurer 5M",
+            "FlashForge Adventurer 5M Pro"
+        ])),
+        "FlashForge Adventurer 5M or 5M Pro"
+    );
+    assert_eq!(
+        models_name(&names(&["Creality K1", "Creality K1C", "Creality K1 Max"])),
+        "Creality K1, K1C or K1 Max"
+    );
+    assert_eq!(
+        models_name(&names(&["Creality K1", "Sovol SV08"])),
+        "Creality K1 or Sovol SV08"
+    );
+    assert_eq!(models_name(&names(&["Creality K1"])), "Creality K1");
+}

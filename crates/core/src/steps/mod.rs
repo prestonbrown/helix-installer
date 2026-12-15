@@ -207,6 +207,8 @@ pub struct StepCtx<'a> {
     /// The run's step index, for log entries.
     pub step: usize,
     pub printer_id: &'a str,
+    /// Every model the printer could be, when none was picked (`RunState::models`).
+    pub models: &'a [String],
     pub run_id: &'a str,
     /// The steps of the run's recipe.
     pub recipe: &'a [Step],
@@ -411,12 +413,8 @@ impl StepCtx<'_> {
     }
 
     /// The run's printer as the manifest names it.
-    pub(crate) fn printer_name(&self) -> &str {
-        self.manifest
-            .printers
-            .iter()
-            .find(|p| p.id == self.printer_id)
-            .map_or(self.printer_id, |p| p.name.as_str())
+    pub(crate) fn printer_name(&self) -> String {
+        self.manifest.run_printer_name(self.printer_id, self.models)
     }
 
     /// The run's printer's install guide, else the generic one.

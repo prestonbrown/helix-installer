@@ -530,7 +530,7 @@ pub(crate) async fn probe(ctx: &mut StepCtx<'_>, port: &str) -> Result<Facts, St
     if let Err(e) = reset {
         ctx.log(format!("could not restart the panel after reading it: {e}"));
     }
-    ctx.log(running_app(ctx.printer_name(), &app));
+    ctx.log(running_app(&ctx.printer_name(), &app));
     Ok(probe_facts(&chip, &app))
 }
 

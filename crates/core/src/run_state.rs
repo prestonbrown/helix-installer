@@ -108,6 +108,10 @@ pub struct RunState {
     /// earlier attempt wrote. A restore that finishes deletes them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_db: Vec<String>,
+    /// Every model the printer could be, when the run started without the user picking one
+    /// (a removal or backup shared by all of them); the run is named by them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
 }
 
 /// Moonraker stopped by a backup or restore, and how to start it again.
@@ -193,6 +197,7 @@ impl RunState {
             done_kind: None,
             moonraker_stopped: None,
             kept_db: Vec::new(),
+            models: Vec::new(),
         }
     }
 }

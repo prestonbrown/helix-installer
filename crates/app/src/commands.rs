@@ -26,7 +26,7 @@ use helix_installer_core::identify::{
     StartState,
 };
 use helix_installer_core::manifest::{
-    restarted_before, verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel,
+    models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel,
     SignedManifest, Step, Verified,
 };
 use helix_installer_core::record::record;
@@ -395,13 +395,6 @@ pub fn updated_to(state: &RunState) -> Option<String> {
         .map(str::to_string)
 }
 
-fn printer_name(m: &Manifest, printer_id: &str) -> String {
-    m.printers
-        .iter()
-        .find(|p| p.id == printer_id)
-        .map_or_else(|| printer_id.to_string(), |p| p.name.clone())
-}
-
 /// The longest name shown or logged for a printer: a DNS label's length.
 const MAX_NAME_LEN: usize = 63;
 
@@ -487,7 +480,7 @@ fn run_info(r: &Runner) -> RunInfo {
     let steps = m.recipes.get(&state.recipe_id);
     RunInfo {
         run_id: state.run_id.clone(),
-        printer_name: printer_name(m, &state.printer_id),
+        printer_name: m.run_printer_name(&state.printer_id, &state.models),
         address: state.host.addr.clone(),
         step: state.step_index,
         total_steps: steps.map_or(0, Vec::len),
@@ -531,7 +524,7 @@ fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
         run_id: state.run_id.clone(),
         printer_name: m.map_or_else(
             || state.printer_id.clone(),
-            |m| printer_name(m, &state.printer_id),
+            |m| m.run_printer_name(&state.printer_id, &state.models),
         ),
         address: state.host.addr.clone(),
         step: state.step_index,
@@ -790,6 +783,8 @@ impl AppCore {
                         });
                 }
                 view.status = CandidateStatus::Choose;
+                let names: Vec<String> = candidates.iter().map(|id| m.printer_name(id)).collect();
+                view.name = models_name(&names);
                 view.choices = candidates
                     .iter()
                     .filter_map(|id| printer(id))
@@ -940,7 +935,7 @@ impl AppCore {
                 })
             }
         };
-        self.begin(&m, c, printer_id, recipe_id).await
+        self.begin(&m, c, printer_id, recipe_id, Vec::new()).await
     }
 
     /// Starts `task` on the candidate, which must be identified (or `printer_id` given): the
@@ -980,7 +975,8 @@ impl AppCore {
                 doc: printer.map(|p| p.fallback.doc.clone()),
             });
         };
-        self.begin(&m, c, printer_id, recipe_id).await
+        let models = if ids.len() > 1 { ids } else { Vec::new() };
+        self.begin(&m, c, printer_id, recipe_id, models).await
     }
 
     async fn begin(
@@ -989,9 +985,11 @@ impl AppCore {
         c: Candidate,
         printer_id: String,
         recipe_id: String,
+        models: Vec<String>,
     ) -> Result<String, CommandError> {
         let run_id = self.new_run_id();
-        let state = RunState::new(&run_id, printer_id, recipe_id, c.host, c.facts);
+        let mut state = RunState::new(&run_id, printer_id, recipe_id, c.host, c.facts);
+        state.models = models;
         let runner = Runner::start(
             self.cfg.env.clone(),
             &self.runs_dir(),

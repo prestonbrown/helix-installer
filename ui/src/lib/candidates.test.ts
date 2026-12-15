@@ -90,27 +90,16 @@ describe("the card's title and subtitle", () => {
     expect(cardSubtitle(c)).toBeNull();
     expect(cardTitle(klipperHost("  "))).toBe("Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)");
   });
-  it("names an ambiguous printer by the models it could be, never by an id or host name", () => {
+  it("names an ambiguous printer by the models it could be, never by its host name", () => {
     const c = candidate({
       status: "choose",
-      name: "ad5m",
+      name: "FlashForge Adventurer 5M or 5M Pro",
       host_name: "ad5m",
       printer_id: null,
       choices: [model("ad5m", "FlashForge Adventurer 5M"), model("ad5m_pro", "FlashForge Adventurer 5M Pro")],
     });
     expect(cardTitle(c)).toBe("FlashForge Adventurer 5M or 5M Pro");
     expect(cardSubtitle(c)).toBeNull();
-  });
-  it("lists three or more possible models", () => {
-    const c = candidate({
-      status: "choose",
-      choices: [model("a", "Creality K1"), model("b", "Creality K1C"), model("c", "Creality K1 Max")],
-    });
-    expect(cardTitle(c)).toBe("Creality K1, K1C or K1 Max");
-  });
-  it("joins models with nothing in common in full", () => {
-    const c = candidate({ status: "choose", choices: [model("a", "Creality K1"), model("b", "Sovol SV08")] });
-    expect(cardTitle(c)).toBe("Creality K1 or Sovol SV08");
   });
 });
 

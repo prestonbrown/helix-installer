@@ -1233,7 +1233,7 @@ fn tasks_core_two_models(f: &Fakes, data: &Path, src: &Path, remove: &str) -> Ap
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let mut pro = v["printers"][2].clone();
     pro["id"] = json!("pi_pro");
-    pro["name"] = json!("Pi Pro");
+    pro["name"] = json!("Raspberry Pi Pro");
     pro["remove"] = json!(remove);
     pro["restores_to"] = json!({ remove: "the screen it had before" });
     v["printers"].as_array_mut().unwrap().push(pro);
@@ -1276,6 +1276,9 @@ async fn a_printer_of_either_model_shows_helixscreen_and_offers_the_removal_both
         .unwrap();
     let view = c.advance(&run, None).await.unwrap();
     assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
+    // No model was picked: the card and the run name every model it could be.
+    assert_eq!(v["name"], "Raspberry Pi or Pi Pro", "{v}");
+    assert_eq!(view.run.printer_name, "Raspberry Pi or Pi Pro");
 
     // Models that remove it differently: the card cannot pick one for the user.
     let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

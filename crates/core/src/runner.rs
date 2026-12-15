@@ -632,11 +632,7 @@ impl Runner {
     /// Stops a committed run whose printer has not been identified again since the commit or
     /// its last restart, before the step sends it anything.
     fn not_reidentified(&mut self, manifest: &Manifest) -> Event {
-        let name = manifest
-            .printers
-            .iter()
-            .find(|p| p.id == self.state.printer_id)
-            .map_or(self.state.printer_id.clone(), |p| p.name.clone());
+        let name = manifest.run_printer_name(&self.state.printer_id, &self.state.models);
         let reason = format!(
             "the installer cannot confirm this is still the {name} the install started on: \
              nothing it reported since the point of no return or its last restart identifies it, \
@@ -697,6 +693,7 @@ impl Runner {
             finish_notes: &mut self.state.finish_notes,
             step: self.state.step_index,
             printer_id: &self.state.printer_id,
+            models: &self.state.models,
             run_id: &self.state.run_id,
             recipe: manifest
                 .recipes

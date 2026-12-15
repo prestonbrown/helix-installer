@@ -53,6 +53,55 @@ pub struct Manifest {
     pub recipes: BTreeMap<String, Vec<Step>>,
 }
 
+impl Manifest {
+    /// The printer's name, `printer_id` when the list has no such printer.
+    pub fn printer_name(&self, printer_id: &str) -> String {
+        self.printers
+            .iter()
+            .find(|p| p.id == printer_id)
+            .map_or_else(|| printer_id.to_string(), |p| p.name.clone())
+    }
+
+    /// The name of a run's printer: its model, or every model it could be (`models`) when the
+    /// run started without one being picked.
+    pub fn run_printer_name(&self, printer_id: &str, models: &[String]) -> String {
+        if models.len() < 2 {
+            return self.printer_name(printer_id);
+        }
+        let names: Vec<String> = models.iter().map(|id| self.printer_name(id)).collect();
+        models_name(&names)
+    }
+}
+
+/// Models a printer could be, sharing their common leading words: "FlashForge Adventurer 5M
+/// or 5M Pro".
+pub fn models_name(names: &[String]) -> String {
+    let words: Vec<Vec<&str>> = names.iter().map(|n| n.split(' ').collect()).collect();
+    let mut common = 0;
+    while words
+        .iter()
+        .all(|w| w.len() > common + 1 && w[common] == words[0][common])
+    {
+        common += 1;
+    }
+    let parts: Vec<String> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i == 0 {
+                w.join(" ")
+            } else {
+                w[common..].join(" ")
+            }
+        })
+        .collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Printer {
