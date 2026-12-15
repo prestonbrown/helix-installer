@@ -455,7 +455,7 @@ async function main() {
           await pressPrimary("confirm", text);
         } else if (prompt === "ask") {
           await answer(heading, text);
-        } else if (/Getting (the install )?ready/.test(text)) {
+        } else if (/Getting (the install )?ready|\nWaiting \d/.test(text)) {
           await shot("getting-ready");
         } else if (await find("//section//div[contains(@class,'bar')]").then((b) => b.length > 0)) {
           await shot(`progress-${slug(heading)}`);
