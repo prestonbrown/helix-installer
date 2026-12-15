@@ -344,10 +344,34 @@ pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
     let state = read_into(ctx, &mut trail).await;
     ctx.log(format!(
         "print check: {}; verdict: {}",
-        trail.join("; "),
+        joined(&trail),
         verdict(&state)
     ));
     state
+}
+
+/// The trail as one line: an entry asked again and again (a poll every two seconds that keeps
+/// getting one answer) is written once, where it first came, with its count: `"standby" x14`.
+/// The line is as long as the distinct entries, not the polls.
+fn joined(trail: &[String]) -> String {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for entry in trail {
+        match seen.iter_mut().find(|(e, _)| *e == entry) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((entry, 1)),
+        }
+    }
+    let parts: Vec<String> = seen
+        .into_iter()
+        .map(|(e, n)| {
+            if n > 1 {
+                format!("{e} x{n}")
+            } else {
+                e.to_string()
+            }
+        })
+        .collect();
+    parts.join("; ")
 }
 
 async fn read_into(ctx: &mut StepCtx<'_>, trail: &mut Vec<String>) -> PrintState {
@@ -536,5 +560,24 @@ mod printer_shell {
             process(t.path(), 7, cmdline);
             assert_eq!(processes(t.path()).moonraker, is, "{cmdline:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined;
+
+    #[test]
+    fn repeated_entries_are_written_once_with_a_count() {
+        let t = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(joined(&t(&["a", "b"])), "a; b");
+        let mut long = t(&["a"]);
+        long.extend(std::iter::repeat("b".to_string()).take(14));
+        long.push("a".into());
+        assert_eq!(joined(&long), "a x2; b x14");
+        let alternating = t(&["a", "b", "a", "b", "a", "b"]);
+        assert_eq!(joined(&alternating), "a x3; b x3");
+        assert_eq!(joined(&t(&["a", "a"])), "a x2");
+        assert_eq!(joined(&[]), "");
     }
 }
