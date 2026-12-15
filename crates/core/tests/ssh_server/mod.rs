@@ -678,7 +678,7 @@ fn launch(
         .strip_prefix(JOB_PREFIX)
         .and_then(|s| s.strip_suffix(JOB_SUFFIX))
     else {
-        return (Vec::new(), "unrecognised job script\n".into(), 2);
+        return (Vec::new(), "unrecognized job script\n".into(), 2);
     };
     {
         let mut r = lock(&state.records);

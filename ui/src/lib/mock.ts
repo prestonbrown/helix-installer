@@ -111,7 +111,7 @@ const found: CandidateView[] = [
     host_name: null,
     choices: [],
     doc: "https://helixscreen.org/installation/",
-    reason: "printer not recognised",
+    reason: "printer not recognized",
     remove: null,
     restore_backup: false,
     backup: false,

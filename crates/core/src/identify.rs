@@ -249,7 +249,7 @@ pub fn identify(m: &Manifest, f: &Facts) -> Identified {
     }
     let matched = matching(m, f);
     let printer = match matched.as_slice() {
-        [] => return not_recognised(),
+        [] => return not_recognized(),
         [one] => *one,
         many => {
             return Identified::Ambiguous {
@@ -328,22 +328,22 @@ fn choose_recipe(printer: &Printer, f: &Facts) -> Identified {
     }
 }
 
-fn not_recognised() -> Identified {
+fn not_recognized() -> Identified {
     Identified::Refuse {
         printer_id: None,
         doc: GENERIC_REFUSE_DOC.to_string(),
-        reason: "printer not recognised".to_string(),
+        reason: "printer not recognized".to_string(),
     }
 }
 
 /// Identifies the printer as the model the user picked, which is how a printer that answers
 /// nothing (stock firmware) or answers like several models is named. The pick only chooses
 /// among the models the facts are consistent with: a printer that answered anything at all
-/// and matches no model is not recognised, and one that matches other models but not the
+/// and matches no model is not recognized, and one that matches other models but not the
 /// picked one refuses. The user's word never overrides what the printer says.
 pub fn identify_as(m: &Manifest, printer_id: &str, f: &Facts) -> Identified {
     let Some(printer) = m.printers.iter().find(|p| p.id == printer_id) else {
-        return not_recognised();
+        return not_recognized();
     };
     if let Some(refused) = refused_match(m, f) {
         return refused;
@@ -351,7 +351,7 @@ pub fn identify_as(m: &Manifest, printer_id: &str, f: &Facts) -> Identified {
     let matched = matching(m, f);
     let matched_any = !matched.is_empty();
     if !f.is_empty() && !matched_any {
-        return not_recognised();
+        return not_recognized();
     }
     if matched_any && !matched.iter().any(|p| p.id == printer.id) {
         return Identified::Refuse {

@@ -2466,7 +2466,7 @@ fn a_host_whose_moonraker_gives_no_board_fact_is_refused_with_the_manual_install
             Identified::Refuse {
                 printer_id: None,
                 doc: GENERIC_REFUSE_DOC.into(),
-                reason: "printer not recognised".into(),
+                reason: "printer not recognized".into(),
             },
             "{host}"
         );
@@ -3191,11 +3191,11 @@ fn an_ad5m_whose_flashforge_reply_names_it_is_not_refused_without_its_cpu() {
     );
 }
 
-fn not_recognised() -> Identified {
+fn not_recognized() -> Identified {
     Identified::Refuse {
         printer_id: None,
         doc: GENERIC_REFUSE_DOC.into(),
-        reason: "printer not recognised".into(),
+        reason: "printer not recognized".into(),
     }
 }
 
@@ -3213,10 +3213,10 @@ fn a_k1_whose_object_list_is_lost_is_not_called_an_ad5x() {
 #[test]
 fn facts_that_name_nothing_a_refused_rule_needs_refuse_nothing() {
     let m = staging();
-    assert_eq!(identify(&m, &Facts::new()), not_recognised());
+    assert_eq!(identify(&m, &Facts::new()), not_recognized());
     let mut f = Facts::new();
     f.insert("has_moonraker".into(), json!(true));
-    assert_eq!(identify(&m, &f), not_recognised());
+    assert_eq!(identify(&m, &f), not_recognized());
 }
 
 #[test]

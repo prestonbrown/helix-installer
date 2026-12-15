@@ -165,13 +165,13 @@ fn missing_version_fact_refuses() {
 }
 
 #[test]
-fn nothing_recognised_gets_the_generic_refusal() {
+fn nothing_recognized_gets_the_generic_refusal() {
     assert_eq!(
         run("empty"),
         Identified::Refuse {
             printer_id: None,
             doc: "https://helixscreen.org/installation/".into(),
-            reason: "printer not recognised".into(),
+            reason: "printer not recognized".into(),
         }
     );
 }
@@ -303,7 +303,7 @@ fn a_picked_model_missing_from_the_manifest_is_refused() {
         Identified::Refuse {
             printer_id: None,
             doc: GENERIC_REFUSE_DOC.to_string(),
-            reason: "printer not recognised".to_string(),
+            reason: "printer not recognized".to_string(),
         }
     );
 }
@@ -318,11 +318,11 @@ fn a_picked_model_still_needs_a_matching_recipe() {
     ));
 }
 
-fn not_recognised() -> Identified {
+fn not_recognized() -> Identified {
     Identified::Refuse {
         printer_id: None,
         doc: GENERIC_REFUSE_DOC.to_string(),
-        reason: "printer not recognised".to_string(),
+        reason: "printer not recognized".to_string(),
     }
 }
 
@@ -335,8 +335,8 @@ fn a_picked_model_never_names_a_printer_whose_answers_match_no_model() {
     // Facts that would pick an AD5X recipe once the model is assumed still refuse.
     let mut helix = f.clone();
     helix.insert("helix_installed".into(), true.into());
-    assert_eq!(identify_as(&manifest(), "ad5x", &helix), not_recognised());
-    assert_eq!(identify_as(&manifest(), "ad5x", &f), not_recognised());
+    assert_eq!(identify_as(&manifest(), "ad5x", &helix), not_recognized());
+    assert_eq!(identify_as(&manifest(), "ad5x", &f), not_recognized());
 }
 
 #[test]
@@ -345,8 +345,8 @@ fn a_picked_model_never_names_an_unknown_moonraker_host() {
         r#"{"has_moonraker":true,"klipper_hostname":"voron24","cpu_arch":"aarch64"}"#,
     )
     .unwrap();
-    assert_eq!(identify_as(&manifest(), "pi5", &f), not_recognised());
-    assert_eq!(identify_as(&manifest(), "k1", &f), not_recognised());
+    assert_eq!(identify_as(&manifest(), "pi5", &f), not_recognized());
+    assert_eq!(identify_as(&manifest(), "k1", &f), not_recognized());
 }
 
 fn one_printer(rule: serde_json::Value) -> Manifest {

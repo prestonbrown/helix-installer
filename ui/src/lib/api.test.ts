@@ -189,7 +189,7 @@ describe("pickFailure", () => {
     expect(m).toMatch(/[Pp]ick another model/);
   });
   it("says the printer answered but is not one the installer knows", () => {
-    expect(api.pickFailure(unsupported("printer not recognised"))).toMatch(/isn't one the installer knows/);
+    expect(api.pickFailure(unsupported("printer not recognized"))).toMatch(/isn't one the installer knows/);
   });
   it("keeps the plain message for any other refusal", () => {
     const e = unsupported("no install recipe for this Creality K1 setup");

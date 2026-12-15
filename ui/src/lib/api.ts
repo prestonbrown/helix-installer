@@ -114,7 +114,7 @@ export function pickFailure(e: ApiError): string {
   if (e.detail.includes("answers as a different model")) {
     return "This printer answers as a different model from the one you picked. Pick another model, or go back to the printers found.";
   }
-  if (e.detail === "printer not recognised") {
+  if (e.detail === "printer not recognized") {
     return "Your printer answered, but it isn't one the installer knows. The install guide shows how to set it up by hand.";
   }
   return e.message;

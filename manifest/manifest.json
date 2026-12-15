@@ -1108,7 +1108,7 @@
         "type": "require",
         "fact": "board_ok",
         "equals": "true",
-        "reason": "The installer does not recognise this computer's board, so it will not guess which HelixScreen build it needs. The manual install guide covers other boards.",
+        "reason": "The installer does not recognize this computer's board, so it will not guess which HelixScreen build it needs. The manual install guide covers other boards.",
         "doc": "https://helixscreen.org/installation/"
       },
       {
