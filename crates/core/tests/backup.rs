@@ -7,7 +7,8 @@
 use async_trait::async_trait;
 use helix_installer_core::backup::{
     host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace, Origin,
-    Part, Place, PrinterFs, RestoreJob, Scope, Survey, Tick, BEFORE_RESTORE, RECORD_NAME,
+    Part, Place, PrinterFs, RestoreJob, RestoreRules, Scope, Survey, Tick, BEFORE_RESTORE,
+    RECORD_NAME,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -283,6 +284,7 @@ fn origin() -> Origin {
         printer_name: "Creality K1".into(),
         address: "192.168.1.50".into(),
         host_name: None,
+        firmware: None,
     }
 }
 
@@ -316,7 +318,7 @@ async fn back_up(p: &mut MemPrinter, into: Place, scope: Scope) -> Result<Found,
 }
 
 async fn restore_all(p: &mut MemPrinter, found: &Found, keep_newer: bool) -> Result<(), String> {
-    let plan = plan_restore(p, found, "20261212T000000Z").await?;
+    let plan = plan_restore(p, found, "20261212T000000Z", &RestoreRules::default()).await?;
     let mut job = RestoreJob::new(plan, keep_newer);
     while job.tick(p).await?.is_some() {}
     Ok(())
@@ -525,7 +527,9 @@ async fn a_newer_file_on_the_printer_is_listed_and_kept_when_the_user_says_so() 
     // Same name, older and different: replaced without asking.
     p.put(&format!("{GC}/benchy.gcode"), b"old", 10);
 
-    let plan = plan_restore(&mut p, &found, "s").await.unwrap();
+    let plan = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
     let conflicts: Vec<&str> = plan.conflicts.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(conflicts, [cfg.as_str()]);
 
@@ -557,7 +561,9 @@ async fn a_newer_file_with_the_same_contents_is_no_conflict() {
         b"[printer]\nkinematics: corexy\n",
         9_000,
     );
-    let plan = plan_restore(&mut p, &found, "s").await.unwrap();
+    let plan = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
     assert!(plan.conflicts.is_empty());
 }
 
@@ -571,7 +577,9 @@ async fn a_target_that_is_a_mount_point_is_refused_before_anything_is_written() 
         .unwrap();
     p.m().mounts.push(format!("{GC}/usb"));
     p.m().log.clear();
-    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap_err();
     assert!(err.contains("mounted"), "{err}");
     assert!(p.m().log.is_empty(), "{:?}", p.m().log);
 }
@@ -586,11 +594,92 @@ async fn a_target_that_leads_outside_its_root_is_refused() {
         .unwrap();
     // `config/escape` is now a symlink to /etc.
     p.m().links.push((format!("{CFG}/escape"), "/etc".into()));
-    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap_err();
     assert!(
         err.contains("outside the printer's printer config folder"),
         "{err}"
     );
+}
+
+const ON_FORGE_X: RestoreRules = RestoreRules {
+    firmware: Some("Forge-X"),
+};
+
+#[tokio::test]
+async fn a_backup_goes_back_only_to_the_firmware_it_was_taken_on() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    let taken_on = |firmware: Option<&str>, parts: &[Part]| {
+        let mut f = found.clone();
+        f.record.firmware = firmware.map(String::from);
+        f.record.parts = parts.to_vec();
+        f.record.files.retain(|x| parts.contains(&x.part));
+        f
+    };
+
+    for parts in [&ALL[..], &[Part::Database], &[Part::Config]] {
+        let zmod = taken_on(Some("ZMOD"), parts);
+        let e = plan_restore(&mut p, &zmod, "s", &ON_FORGE_X)
+            .await
+            .unwrap_err();
+        assert!(e.contains("ZMOD") && e.contains("Forge-X"), "{e}");
+    }
+
+    let mut same = p.clone();
+    same.put(&format!("{CFG}/printer.cfg"), b"changed", 50);
+    let plan = plan_restore(
+        &mut same,
+        &taken_on(Some("Forge-X"), &ALL),
+        "s",
+        &ON_FORGE_X,
+    )
+    .await
+    .unwrap();
+    assert!(plan.writes.iter().any(|w| w.part == Part::Config));
+    assert!(plan.left_out.is_empty());
+}
+
+#[tokio::test]
+async fn a_backup_that_names_no_firmware_gives_back_only_a_database_of_a_known_format() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    p.put(&format!("{CFG}/printer.cfg"), b"changed", 50);
+
+    let plan = plan_restore(&mut p, &found, "s", &ON_FORGE_X)
+        .await
+        .unwrap();
+    assert!(plan.writes.iter().any(|w| w.part == Part::Database));
+    assert!(plan.writes.iter().all(|w| w.part != Part::Config));
+    assert_eq!(plan.left_out.len(), 1, "{:?}", plan.left_out);
+
+    let mut unknown = found.clone();
+    unknown.record.db_format = None;
+    let e = plan_restore(&mut p, &unknown, "s", &ON_FORGE_X)
+        .await
+        .unwrap_err();
+    assert!(e.contains("format"), "{e}");
+
+    let mut config_only = found.clone();
+    config_only.record.parts = vec![Part::Config];
+    config_only.record.files.retain(|f| f.part == Part::Config);
+    let e = plan_restore(&mut p, &config_only, "s", &ON_FORGE_X)
+        .await
+        .unwrap_err();
+    assert!(e.contains("firmware"), "{e}");
+
+    // A printer with one firmware takes it as it is.
+    let plan = plan_restore(&mut p, &config_only, "s", &RestoreRules::default())
+        .await
+        .unwrap();
+    assert!(!plan.writes.is_empty());
 }
 
 /// A FlashForge mod's printer: the database is inside the config folder, beside the mod's own
@@ -712,7 +801,9 @@ async fn a_backup_naming_a_path_with_dot_dot_is_refused() {
         .await
         .unwrap();
     found.record.files[0].path = "../../etc/shadow".into();
-    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap_err();
     assert!(err.contains("outside its"), "{err}");
 }
 
@@ -724,7 +815,9 @@ async fn a_restore_short_of_space_says_how_much_it_needs() {
         .await
         .unwrap();
     p.m().free = vec![("/".into(), 1_000), ("/data".into(), 150_000_000)];
-    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap_err();
     assert!(
         err.starts_with("This restore needs 200 MB; the printer's /data has 150 MB free"),
         "{err}"
@@ -820,7 +913,9 @@ async fn a_backup_whose_database_part_holds_no_files_is_not_restored() {
         .unwrap();
     found.record.files.retain(|f| f.part != Part::Database);
     p.m().log.clear();
-    let err = plan_restore(&mut p, &found, "s").await.unwrap_err();
+    let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap_err();
     assert!(err.contains("holds none of its files"), "{err}");
     assert!(p.m().log.is_empty());
 }
@@ -938,7 +1033,7 @@ async fn a_database_in_another_format_than_the_printers_is_refused_before_anythi
     p.m().files.remove(&format!("{DB}/moonraker-sql.db"));
     p.put(&format!("{DB}/data.mdb"), b"lmdb", 100);
     p.m().log.clear();
-    let err = plan_restore(&mut p, &found, "20261212T000000Z")
+    let err = plan_restore(&mut p, &found, "20261212T000000Z", &RestoreRules::default())
         .await
         .unwrap_err();
     assert!(err.contains("LMDB"), "{err}");
@@ -1428,6 +1523,36 @@ mod local_shell {
             std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
             "[printer]\n"
         );
+    }
+
+    #[tokio::test]
+    async fn a_backup_of_one_firmware_is_marked_and_refused_on_the_other() {
+        let lab = Lab::new();
+        let mut recipe = lab.backup_recipe(json!(["computer"]));
+        recipe[1]["firmware"] = json!("ZMOD");
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let restore = |firmware: &str| {
+            json!([
+                {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+                {"type": "restore_backup", "moonraker": lab.service(), "commits": true,
+                 "firmware": firmware},
+            ])
+        };
+        for (here, fits) in [("ZMOD", true), ("Forge-X", false)] {
+            let mut r = lab.runner(restore(here), Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+                panic!("{ev:?}")
+            };
+            let warned = backups[0].other_printer.as_deref().unwrap_or_default();
+            assert_eq!(warned.contains("Taken on ZMOD"), !fits, "{warned}");
+            let ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
+            assert_eq!(matches!(ev, Event::Done), fits, "{here}: {ev:?}");
+            assert_eq!(r.state().committed, fits);
+        }
     }
 
     #[tokio::test]

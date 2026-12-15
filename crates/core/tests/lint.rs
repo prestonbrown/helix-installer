@@ -1355,3 +1355,31 @@ fn only_a_checked_step_may_restart_the_printer() {
     steps.insert(0, json!({"type": "probe", "ssh": probe, "fact": "x"}));
     assert!(run(v, false).is_empty(), "a path or a name is no restart");
 }
+
+#[test]
+fn a_printer_with_two_firmwares_names_one_in_every_backup_and_restore() {
+    let mut v = with_backups("0.2.0");
+    v["recipes"]["put_back_b"] = v["recipes"]["put_back"].clone();
+    v["printers"][0]["restore_backup"] = json!([
+        {"when": {"os_distribution": "A"}, "recipe": "put_back"},
+        {"when": {"os_distribution": "B"}, "recipe": "put_back_b"},
+    ]);
+    let errs = run(v.clone(), false);
+    for recipe in ["remove", "put_back", "put_back_b"] {
+        assert!(
+            errs.iter().any(|e| e.message.contains("names its firmware")
+                && e.message.contains(&format!("{recipe:?}"))),
+            "{recipe}: {errs:?}"
+        );
+    }
+    for (recipe, steps) in v["recipes"].as_object_mut().unwrap() {
+        for s in steps.as_array_mut().unwrap() {
+            if s["type"] == "backup" || s["type"] == "restore_backup" {
+                s["firmware"] = json!(if recipe == "put_back_b" { "B" } else { "A" });
+            }
+        }
+    }
+    assert!(!run(v, false)
+        .iter()
+        .any(|e| e.message.contains("names its firmware")));
+}

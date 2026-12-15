@@ -3238,7 +3238,8 @@
         "moonraker": {
           "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        }
+        },
+        "firmware": "Forge-X"
       },
       {
         "type": "helix_install",
@@ -3293,7 +3294,8 @@
           "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         },
-        "db_dir": "/opt/config/mod_data/database"
+        "db_dir": "/opt/config/mod_data/database",
+        "firmware": "ZMOD"
       },
       {
         "type": "wait_for",
@@ -3635,7 +3637,8 @@
           "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
         },
         "db_dir": "/opt/config/mod_data/database",
-        "commits": true
+        "commits": true,
+        "firmware": "Forge-X"
       }
     ],
     "ad5m_zmod_restore_backup": [
@@ -3656,7 +3659,8 @@
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         },
         "commits": true,
-        "db_dir": "/opt/config/mod_data/database"
+        "db_dir": "/opt/config/mod_data/database",
+        "firmware": "ZMOD"
       }
     ],
     "cc1_restore_backup": [
@@ -3921,7 +3925,8 @@
         "moonraker": {
           "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        }
+        },
+        "firmware": "Forge-X"
       }
     ],
     "ad5m_zmod_backup": [
@@ -3948,7 +3953,8 @@
           "stop": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
           "start": "chroot /data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         },
-        "db_dir": "/opt/config/mod_data/database"
+        "db_dir": "/opt/config/mod_data/database",
+        "firmware": "ZMOD"
       }
     ],
     "u1_backup": [

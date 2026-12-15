@@ -407,6 +407,10 @@ pub struct BackupRecord {
     pub roots: BTreeMap<Part, String>,
     #[serde(default)]
     pub db_format: Option<DbFormat>,
+    /// The firmware the printer ran, for a printer HelixScreen installs on more than one;
+    /// `None` when the recipe named none.
+    #[serde(default)]
+    pub firmware: Option<String>,
     pub files: Vec<FileRecord>,
     /// Set only once every file is copied and checked.
     pub complete: bool,
@@ -425,6 +429,8 @@ pub struct Origin {
     pub printer_name: String,
     pub address: String,
     pub host_name: Option<String>,
+    /// The firmware the printer runs (`BackupRecord::firmware`).
+    pub firmware: Option<String>,
 }
 
 /// `YYYYMMDDTHHMMSSZ` for a Unix time.
@@ -723,6 +729,7 @@ impl BackupJob {
             printer_name: origin.printer_name.clone(),
             address: origin.address.clone(),
             host_name: origin.host_name.clone(),
+            firmware: origin.firmware.clone(),
             moonraker_version: survey.moonraker_version.clone(),
             created_unix: now_unix,
             parts: kept.iter().map(|p| p.part).collect(),
@@ -1083,6 +1090,34 @@ pub struct RestorePlan {
     pub conflicts: Vec<Conflict>,
     /// Database files there now and the names they are kept under.
     pub db_moves: Vec<(String, String)>,
+    /// Parts of the backup that are not written back, each with why.
+    pub left_out: Vec<String>,
+}
+
+/// What a restore has to know about the printer beyond its files.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreRules<'a> {
+    /// The firmware the printer runs now, for a printer HelixScreen installs on more than one.
+    pub firmware: Option<&'a str>,
+}
+
+/// How a backup taken on one firmware fits a printer running another: each keeps its own
+/// settings in the same config folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirmwareFit {
+    Same,
+    /// The backup does not name its firmware, and the printer is one with several.
+    Unnamed,
+    Other,
+}
+
+pub fn firmware_fit(taken_on: Option<&str>, here: Option<&str>) -> FirmwareFit {
+    match (taken_on, here) {
+        (_, None) => FirmwareFit::Same,
+        (None, Some(_)) => FirmwareFit::Unnamed,
+        (Some(a), Some(b)) if a == b => FirmwareFit::Same,
+        _ => FirmwareFit::Other,
+    }
 }
 
 /// Every reason a restore of the file `to` (resolved to `real`) is refused, checked against the
@@ -1116,8 +1151,41 @@ pub async fn plan_restore(
     fs: &mut dyn PrinterFs,
     found: &Found,
     stamp: &str,
+    rules: &RestoreRules<'_>,
 ) -> Result<RestorePlan, String> {
-    if found.record.parts.contains(&Part::Database)
+    let mut left_out = Vec::new();
+    let mut parts = found.record.parts.clone();
+    let taken_on = found.record.firmware.as_deref();
+    let fit = firmware_fit(taken_on, rules.firmware);
+    match fit {
+        FirmwareFit::Same => {}
+        FirmwareFit::Other => {
+            return Err(format!(
+                "it was taken while the printer ran {}, and it runs {} now; each keeps its own \
+                 settings in the config",
+                taken_on.unwrap_or_default(),
+                rules.firmware.unwrap_or_default()
+            ))
+        }
+        FirmwareFit::Unnamed => {
+            parts.retain(|p| *p != Part::Config);
+            if parts.is_empty() {
+                return Err(
+                    "it holds the printer config but not the name of the firmware it was taken \
+                     on, and this printer can run more than one"
+                        .into(),
+                );
+            }
+            if parts.len() < found.record.parts.len() {
+                left_out.push(
+                    "The printer config was not written back: the backup does not name the \
+                     firmware it was taken on"
+                        .into(),
+                );
+            }
+        }
+    }
+    if parts.contains(&Part::Database)
         && !found.record.files.iter().any(|f| f.part == Part::Database)
     {
         return Err(
@@ -1128,7 +1196,7 @@ pub async fn plan_restore(
     }
     let mounts = fs.mounts().await?;
     let mut roots = BTreeMap::new();
-    for part in &found.record.parts {
+    for part in &parts {
         let dir = fs.part_dir(*part).await?;
         if dir.trim_end_matches('/').is_empty() {
             return Err(format!(
@@ -1147,6 +1215,7 @@ pub async fn plan_restore(
         .record
         .files
         .iter()
+        .filter(|f| parts.contains(&f.part) || !found.record.parts.contains(&f.part))
         .filter(|f| f.part != Part::Config || !is_database_file(&f.path, live_db.as_deref()))
         .collect();
     let mut targets = Vec::with_capacity(files.len());
@@ -1213,7 +1282,15 @@ pub async fn plan_restore(
             .filter(|f| !f.path.contains(BEFORE_RESTORE))
             .cloned()
             .collect();
-        if let (Some(theirs), Some(ours)) = (found.record.db_format, DbFormat::of(&kept)) {
+        let formats = (found.record.db_format, DbFormat::of(&kept));
+        if fit == FirmwareFit::Unnamed && (formats.0.is_none() || formats.1.is_none()) {
+            return Err(
+                "it does not name the firmware it was taken on, and the format of the database \
+                 in it or on the printer is unknown, so it might not be readable here"
+                    .into(),
+            );
+        }
+        if let (Some(theirs), Some(ours)) = formats {
             if theirs != ours {
                 return Err(format!(
                     "the backup's database is in {} format, and this printer's Moonraker keeps \
@@ -1265,6 +1342,7 @@ pub async fn plan_restore(
         writes,
         conflicts,
         db_moves,
+        left_out,
     })
 }
 
@@ -1338,6 +1416,11 @@ impl RestoreJob {
 
     pub fn db_moves(&self) -> &[(String, String)] {
         &self.plan.db_moves
+    }
+
+    /// Parts of the backup this restore leaves out, each with why.
+    pub fn left_out(&self) -> &[String] {
+        &self.plan.left_out
     }
 
     /// Moonraker is stopped for this restore, or about to be.

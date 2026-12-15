@@ -4240,3 +4240,37 @@ fn a_k2_on_the_community_systemd_image_is_refused_with_the_k2_guide() {
         ));
     }
 }
+
+/// One printer, two firmwares, each with its own settings in the same config folder: every
+/// AD5M backup and restore names the one it is for.
+#[test]
+fn the_ad5ms_backups_and_restores_name_their_firmware() {
+    let m = staging();
+    for (recipes, want) in [
+        (
+            ["ad5m_backup", "ad5m_remove", "ad5m_restore_backup"],
+            "Forge-X",
+        ),
+        (
+            [
+                "ad5m_zmod_backup",
+                "ad5m_zmod_remove",
+                "ad5m_zmod_restore_backup",
+            ],
+            "ZMOD",
+        ),
+    ] {
+        for id in recipes {
+            let named: Vec<_> = m.recipes[id]
+                .iter()
+                .filter_map(|s| match s {
+                    Step::Backup { firmware, .. } | Step::RestoreBackup { firmware, .. } => {
+                        Some(firmware.as_deref())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(named, [Some(want)], "{id}");
+        }
+    }
+}

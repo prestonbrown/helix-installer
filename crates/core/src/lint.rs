@@ -205,6 +205,40 @@ fn backs_up_only(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String)) {
     }
 }
 
+/// Where the printer's facts pick between restore_backup recipes, each is for one firmware: every
+/// backup and restore the printer runs then names it, so one is never written onto the other.
+fn lint_backup_firmware(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, String)) {
+    let Some(restores) = &p.restore_backup else {
+        return;
+    };
+    if restores.recipes().len() < 2 {
+        return;
+    }
+    let mut used: Vec<&str> = p.recipes.iter().map(|c| c.recipe.as_str()).collect();
+    for sel in [&p.restore, &p.remove, &p.backup, &p.restore_backup] {
+        used.extend(sel.iter().flat_map(|r| r.recipes()));
+    }
+    used.sort_unstable();
+    used.dedup();
+    for name in used {
+        let unnamed = m.recipes.get(name).into_iter().flatten().any(|s| {
+            matches!(
+                s,
+                Step::Backup { firmware: None, .. } | Step::RestoreBackup { firmware: None, .. }
+            )
+        });
+        if unnamed {
+            err(
+                &p.id,
+                format!(
+                    "has more than one restore_backup recipe, so every backup and restore names \
+                     its firmware, but {name:?} does not"
+                ),
+            );
+        }
+    }
+}
+
 /// A backup kept on the printer can only be put back by a restore that looks in its folder.
 fn lint_printer_backup_dirs(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, String)) {
     let used = p.recipes.iter().map(|c| c.recipe.as_str()).chain(
@@ -338,6 +372,7 @@ fn lint_printer(
         }
     }
     lint_printer_backup_dirs(m, p, err);
+    lint_backup_firmware(m, p, err);
     match &p.verified {
         None if !allow_unverified => err(&p.id, "printer has no verified record".into()),
         Some(v) => {

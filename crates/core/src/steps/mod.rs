@@ -544,6 +544,7 @@ pub(crate) async fn run_builtin(
             printer_dir,
             moonraker,
             db_dir,
+            firmware,
             ..
         } => {
             let spec = backup::Spec {
@@ -552,6 +553,7 @@ pub(crate) async fn run_builtin(
                 printer_dir: printer_dir.as_deref(),
                 moonraker: moonraker.as_ref(),
                 db_dir: db_dir.as_deref(),
+                firmware: firmware.as_deref(),
             };
             backup::run(ctx, &spec, input).await
         }
@@ -559,6 +561,7 @@ pub(crate) async fn run_builtin(
             printer_dir,
             moonraker,
             db_dir,
+            firmware,
             ..
         } => {
             let spec = backup::Spec {
@@ -567,6 +570,7 @@ pub(crate) async fn run_builtin(
                 printer_dir: printer_dir.as_deref(),
                 moonraker: Some(moonraker),
                 db_dir: db_dir.as_deref(),
+                firmware: firmware.as_deref(),
             };
             backup::restore(ctx, &spec, input).await
         }

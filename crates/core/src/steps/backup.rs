@@ -7,10 +7,10 @@ use super::printing::{self, PrintState, PRINTING_HELP};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
-    self, host_backups, host_free, host_need, human_bytes, plan_restore, printer_backups,
-    printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord, DbUndo, FileEntry,
-    Found, FreeSpace, HostDisk, Origin, Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan,
-    Scope, Service, Survey, Target, Tick,
+    self, firmware_fit, host_backups, host_free, host_need, human_bytes, plan_restore,
+    printer_backups, printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord, DbUndo,
+    FileEntry, FirmwareFit, Found, FreeSpace, HostDisk, Origin, Part, PartSize, Place, PrinterFs,
+    RestoreJob, RestorePlan, RestoreRules, Scope, Service, Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -187,6 +187,8 @@ pub struct Spec<'s> {
     pub printer_dir: Option<&'s str>,
     pub moonraker: Option<&'s Service>,
     pub db_dir: Option<&'s str>,
+    /// The firmware this recipe is for, on a printer with more than one.
+    pub firmware: Option<&'s str>,
 }
 
 /// `PrinterFs` over the run's SSH session and Moonraker.
@@ -998,6 +1000,7 @@ pub(crate) async fn restart_held_moonraker(
         printer_dir: None,
         moonraker: Some(&service),
         db_dir: None,
+        firmware: None,
     };
     let mut fs = SshFs::new(ctx, &spec, sudo_password.clone());
     let undone = match &hold.db_undo {
@@ -1058,7 +1061,7 @@ pub(crate) async fn restart_held_moonraker(
 /// What the user is told when a restore that stopped part way put the database back.
 const PUT_BACK: &str = " The printer's database was put back as it was before the restore.";
 
-fn origin(ctx: &StepCtx<'_>) -> Origin {
+fn origin(ctx: &StepCtx<'_>, spec: &Spec<'_>) -> Origin {
     Origin {
         printer_id: ctx.printer_id.to_string(),
         printer_name: ctx.printer_name().to_string(),
@@ -1068,6 +1071,7 @@ fn origin(ctx: &StepCtx<'_>) -> Origin {
             .get("klipper_hostname")
             .and_then(Value::as_str)
             .map(str::to_string),
+        firmware: spec.firmware.map(str::to_string),
     }
 }
 
@@ -1307,7 +1311,14 @@ async fn answered(
         ));
     }
     let now = unix_secs(ctx.env);
-    let job = BackupJob::new(&survey, answer.scope, place, &origin(ctx), ctx.run_id, now);
+    let job = BackupJob::new(
+        &survey,
+        answer.scope,
+        place,
+        &origin(ctx, spec),
+        ctx.run_id,
+        now,
+    );
     ctx.log(format!(
         "backing up {} ({}) to {}",
         parts_text(
@@ -1499,12 +1510,12 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
                 .and_then(|i| list.get(i).cloned())
             else {
                 ctx.session.backup = Some(State::Choosing(list.clone()));
-                return StepOutcome::NeedInput(choose_prompt(&list, ctx));
+                return StepOutcome::NeedInput(choose_prompt(&list, ctx, spec.firmware));
             };
             return plan(ctx, spec, found, sudo_password).await;
         }
         (Some(State::Choosing(list)), _) => {
-            let prompt = choose_prompt(&list, ctx);
+            let prompt = choose_prompt(&list, ctx, spec.firmware);
             ctx.session.backup = Some(State::Choosing(list));
             return StepOutcome::NeedInput(prompt);
         }
@@ -1540,12 +1551,30 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
         let mine = list.remove(i);
         list.insert(0, mine);
     }
-    let prompt = choose_prompt(&list, ctx);
+    let prompt = choose_prompt(&list, ctx, spec.firmware);
     ctx.session.backup = Some(State::Choosing(list));
     StepOutcome::NeedInput(prompt)
 }
 
-fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
+/// What a backup's own record says will not go back on a printer running `here`.
+fn firmware_warning(record: &BackupRecord, here: Option<&str>) -> Option<String> {
+    let here = here?;
+    match firmware_fit(record.firmware.as_deref(), Some(here)) {
+        FirmwareFit::Same => None,
+        FirmwareFit::Other => Some(format!(
+            "Taken on {}. This printer runs {here}, so it cannot be written back.",
+            record.firmware.as_deref().unwrap_or_default()
+        )),
+        FirmwareFit::Unnamed if record.parts.iter().all(|p| *p == Part::Config) => Some(
+            "Does not say which firmware it was taken on, so it cannot be written back.".into(),
+        ),
+        FirmwareFit::Unnamed => Some(
+            "Does not say which firmware it was taken on, so its printer config stays out.".into(),
+        ),
+    }
+}
+
+fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>, firmware: Option<&str>) -> Prompt {
     let this_run = ctx.facts.get(BACKUP_FACT).and_then(Value::as_str);
     let here_name = ctx.facts.get("klipper_hostname").and_then(Value::as_str);
     Prompt::ChooseBackup {
@@ -1559,7 +1588,8 @@ fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>) -> Prompt {
                 address: f.record.address.clone(),
                 created_unix: f.record.created_unix,
                 detail: found_detail(f, this_run),
-                other_printer: other_printer(&f.record, &ctx.host.addr, here_name),
+                other_printer: firmware_warning(&f.record, firmware)
+                    .or_else(|| other_printer(&f.record, &ctx.host.addr, here_name)),
             })
             .collect(),
     }
@@ -1611,8 +1641,11 @@ async fn plan(
     sudo_password: Option<String>,
 ) -> StepOutcome {
     let stamp = utc_stamp(unix_secs(ctx.env));
+    let rules = RestoreRules {
+        firmware: spec.firmware,
+    };
     let mut fs = SshFs::new(ctx, spec, sudo_password);
-    let planned = plan_restore(&mut fs, &found, &stamp).await;
+    let planned = plan_restore(&mut fs, &found, &stamp, &rules).await;
     let plan = match planned {
         Ok(p) => p,
         Err(e) => {
@@ -1623,6 +1656,9 @@ async fn plan(
             };
         }
     };
+    for left in &plan.left_out {
+        ctx.log(left.clone());
+    }
     if plan.conflicts.is_empty() {
         return start_restore(ctx, &found, plan, false);
     }
@@ -1740,6 +1776,14 @@ async fn write_back(
             }
             let step = ctx.step;
             ctx.finish_notes.retain(|n| n.step != step);
+            for text in job.left_out() {
+                ctx.finish_notes.push(FinishNote {
+                    step,
+                    text: text.clone(),
+                    warn: true,
+                    path: None,
+                });
+            }
             let mut text = format!("The backup was written back: {} files", job.written);
             if job.kept > 0 {
                 text.push_str(&format!(
@@ -1813,6 +1857,7 @@ mod tests {
             left_out: vec![],
             roots: BTreeMap::new(),
             db_format: None,
+            firmware: None,
             files: vec![],
             complete: true,
         };

@@ -647,6 +647,11 @@ pub enum Step {
         /// The database folder, for a Moonraker whose answers do not name it.
         #[serde(default)]
         db_dir: Option<String>,
+        /// The firmware this recipe is for, as the user knows it (`Forge-X`), on a printer
+        /// HelixScreen installs on more than one: a backup goes back only to the firmware it
+        /// was taken on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        firmware: Option<String>,
         #[serde(default)]
         commits: bool,
     },
@@ -660,6 +665,11 @@ pub enum Step {
         moonraker: Service,
         #[serde(default)]
         db_dir: Option<String>,
+        /// The firmware this recipe is for, as the user knows it (`Forge-X`), on a printer
+        /// HelixScreen installs on more than one: a backup goes back only to the firmware it
+        /// was taken on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        firmware: Option<String>,
         #[serde(default)]
         commits: bool,
     },
