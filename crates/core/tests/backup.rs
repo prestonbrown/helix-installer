@@ -1212,14 +1212,29 @@ async fn a_restore_short_of_space_says_how_much_it_needs() {
     let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
         .await
         .unwrap();
-    p.m().free = vec![("/".into(), 1_000), ("/data".into(), 150_000_000)];
+    p.m().free = vec![("/".into(), 1_000), ("/data".into(), 15_000_000)];
     let err = plan_restore(&mut p, &found, "s", &RestoreRules::default())
         .await
         .unwrap_err();
     assert!(
-        err.starts_with("This restore needs 200 MB; the printer's /data has 150 MB free"),
+        err.starts_with("This restore needs 20 MB; the printer's /data has 15 MB free"),
         "{err}"
     );
+}
+
+/// A COSMOS CC1 keeps its config and database on an /etc overlay with about 110 MB free; a
+/// restore of a few hundred KB fits there.
+#[tokio::test]
+async fn a_small_restore_fits_a_printer_with_little_room_to_spare() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    p.m().free = vec![("/".into(), 1_000), ("/data".into(), 114_000_000)];
+    plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

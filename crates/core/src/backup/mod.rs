@@ -31,8 +31,12 @@ pub const RECORD_NAME: &str = "backup.json";
 pub const PARTIAL_SUFFIX: &str = ".partial";
 /// The `backup.json` layout this app writes and reads.
 pub const FORMAT: u32 = 1;
-/// Headroom every space check adds on top of the bytes it moves.
+/// Headroom a backup's space check adds on top of the bytes it moves.
 pub const HEADROOM: u64 = 200 * 1000 * 1000;
+/// Headroom a restore leaves on each printer filesystem it writes to. It writes over files
+/// that are already there, often on a small overlay (/etc on a COSMOS CC1 has about 110 MB),
+/// so it keeps room for the printer's own logs and database rather than a backup's margin.
+pub const RESTORE_HEADROOM: u64 = 20 * 1000 * 1000;
 /// The printer's database files keep this suffix when a restore replaces them.
 pub const BEFORE_RESTORE: &str = ".before-restore";
 /// Bytes a backup or restore moves per runner call before it reports progress.
@@ -227,6 +231,12 @@ pub fn host_need(bytes: u64) -> u64 {
 /// and `HEADROOM`, as the printer also needs room to keep running.
 pub fn printer_need(bytes: u64) -> u64 {
     bytes + bytes.div_ceil(5) + HEADROOM
+}
+
+/// What a restore writing `bytes` to one printer filesystem needs free there: a fifth more and
+/// `RESTORE_HEADROOM`.
+pub fn restore_need(bytes: u64) -> u64 {
+    bytes + bytes.div_ceil(5) + RESTORE_HEADROOM
 }
 
 /// `n` bytes as a person reads them, in powers of 1000 like file managers show.
@@ -1397,7 +1407,7 @@ pub async fn plan_restore(
         e.0 += w.size;
     }
     for (mount, (bytes, free)) in by_fs {
-        let need = host_need(bytes);
+        let need = restore_need(bytes);
         if need > free {
             return Err(short_text(
                 "restore",
