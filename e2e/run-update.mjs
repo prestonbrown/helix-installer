@@ -28,7 +28,9 @@
 //   E2E_RESUME   1: continue the unfinished run the banner lists first instead of starting from
 //                a card, and answer its "part-way" screen with Try this step again, once
 //   E2E_SHOTS    the directory screenshots go to, as NN-<screen>.png
-import { mkdirSync, writeFileSync } from "node:fs";
+//   E2E_BUNDLE   a file to write the finished run's support report to (export_bundle, unmasked),
+//                taken before Finish while the app still holds the run and the printer's output
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const DRIVER = process.env.E2E_DRIVER ?? "http://127.0.0.1:4444";
@@ -360,6 +362,25 @@ async function finish() {
   if (b.length === 1) await click(b[0]);
 }
 
+/** Writes the newest run's support report, as the Recovery screen's export gives it, to `path`. */
+async function saveBundle(path) {
+  const dir = `${need("XDG_DATA_HOME")}/org.helixscreen.installer/logs`;
+  const newest = readdirSync(dir).filter((f) => f.endsWith(".log")).sort().pop();
+  const ids = [...readFileSync(`${dir}/${newest}`, "utf8").matchAll(/(run-\d+-\d+): started/g)];
+  if (ids.length === 0) fail(`no run started in ${newest}`);
+  const runId = ids[ids.length - 1][1];
+  const report = await wd("POST", s("/execute/async"), {
+    script:
+      "const done = arguments[arguments.length - 1];" +
+      "window.__TAURI_INTERNALS__.invoke('export_bundle', { runId: arguments[0], mask: false })" +
+      ".then((r) => done({ ok: r }), (e) => done({ err: JSON.stringify(e) }));",
+    args: [runId],
+  });
+  if (report.err) fail(`export_bundle ${runId}: ${report.err}`);
+  writeFileSync(path, report.ok);
+  log(`support report for ${runId} written to ${path} (${report.ok.length} bytes)`);
+}
+
 async function main() {
   const created = await wd("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: APP } } },
@@ -409,6 +430,7 @@ async function main() {
         if (await find("//main//section[contains(@class,'done')]").then((d) => d.length > 0)) {
           await shot(`done-${slug(heading)}`);
           outcome = heading;
+          if (process.env.E2E_BUNDLE) await saveBundle(process.env.E2E_BUNDLE);
           await finish();
           break;
         }
