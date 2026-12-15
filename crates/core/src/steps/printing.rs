@@ -572,7 +572,7 @@ mod tests {
         let t = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(joined(&t(&["a", "b"])), "a; b");
         let mut long = t(&["a"]);
-        long.extend(std::iter::repeat("b".to_string()).take(14));
+        long.extend(std::iter::repeat_n("b".to_string(), 14));
         long.push("a".into());
         assert_eq!(joined(&long), "a x2; b x14");
         let alternating = t(&["a", "b", "a", "b", "a", "b"]);
