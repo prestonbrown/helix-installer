@@ -554,6 +554,7 @@ pub(crate) async fn run_builtin(
                 moonraker: moonraker.as_ref(),
                 db_dir: db_dir.as_deref(),
                 firmware: firmware.as_deref(),
+                helix: None,
             };
             backup::run(ctx, &spec, input).await
         }
@@ -562,6 +563,7 @@ pub(crate) async fn run_builtin(
             moonraker,
             db_dir,
             firmware,
+            helix,
             ..
         } => {
             let spec = backup::Spec {
@@ -571,6 +573,7 @@ pub(crate) async fn run_builtin(
                 moonraker: Some(moonraker),
                 db_dir: db_dir.as_deref(),
                 firmware: firmware.as_deref(),
+                helix: helix.as_ref(),
             };
             backup::restore(ctx, &spec, input).await
         }

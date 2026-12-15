@@ -3638,7 +3638,45 @@
         },
         "db_dir": "/opt/config/mod_data/database",
         "commits": true,
-        "firmware": "Forge-X"
+        "firmware": "Forge-X",
+        "helix": {
+          "installed": [
+            "/etc/init.d/S80helixscreen",
+            "/etc/init.d/S90helixscreen",
+            "/etc/init.d/S99helixscreen",
+            "/etc/init.d/helixscreen",
+            "/opt/config/mod_data/helixscreen_payload_root"
+          ],
+          "payload": [
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "display = 'HEADLESS'",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "display =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/config/stock.cfg]",
+                  "[include ./mod/config/feather.cfg]",
+                  "[include ./mod/config/guppy.cfg]",
+                  "[include ./mod/config/headless.cfg]",
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        }
       }
     ],
     "ad5m_zmod_restore_backup": [
@@ -3660,7 +3698,33 @@
         },
         "commits": true,
         "db_dir": "/opt/config/mod_data/database",
-        "firmware": "ZMOD"
+        "firmware": "ZMOD",
+        "helix": {
+          "installed": [
+            "/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "helix = 1",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "helix =",
+                  "guppy =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        }
       }
     ],
     "cc1_restore_backup": [
@@ -3701,7 +3765,45 @@
           "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
         },
         "db_dir": "/usr/data/config/mod_data/database",
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/S80helixscreen",
+            "/etc/init.d/S90helixscreen",
+            "/etc/init.d/S99helixscreen",
+            "/etc/init.d/helixscreen",
+            "/usr/data/config/mod_data/helixscreen_payload_root"
+          ],
+          "payload": [
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "display = 'HEADLESS'",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "display =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/config/stock.cfg]",
+                  "[include ./mod/config/feather.cfg]",
+                  "[include ./mod/config/guppy.cfg]",
+                  "[include ./mod/config/headless.cfg]",
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        }
       }
     ],
     "creator5_restore_backup": [
@@ -3722,7 +3824,33 @@
           "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
         },
         "db_dir": "/usr/data/config/mod_data/database",
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "helix = 1",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "helix =",
+                  "guppy =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        }
       }
     ],
     "generic_backup": [

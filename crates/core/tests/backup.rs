@@ -6,9 +6,9 @@
 
 use async_trait::async_trait;
 use helix_installer_core::backup::{
-    host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace, Origin,
-    Part, Place, PrinterFs, RestoreJob, RestoreRules, Scope, Survey, Tick, BEFORE_RESTORE,
-    RECORD_NAME,
+    host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace,
+    HelixFiles, Origin, Part, Place, PrinterFs, RestoreJob, RestoreRules, Scope, Survey, Tick,
+    BEFORE_RESTORE, RECORD_NAME,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -605,6 +605,7 @@ async fn a_target_that_leads_outside_its_root_is_refused() {
 
 const ON_FORGE_X: RestoreRules = RestoreRules {
     firmware: Some("Forge-X"),
+    helix: None,
 };
 
 #[tokio::test]
@@ -680,6 +681,169 @@ async fn a_backup_that_names_no_firmware_gives_back_only_a_database_of_a_known_f
         .await
         .unwrap();
     assert!(!plan.writes.is_empty());
+}
+
+/// What a recipe in the staging manifest says HelixScreen leaves in the config folder.
+fn helix_files(recipe: &str) -> HelixFiles {
+    let m: Value = serde_json::from_str(include_str!("../../../manifest/staging.json")).unwrap();
+    let steps = m["recipes"][recipe].as_array().unwrap().iter();
+    let mut files = steps.filter_map(|s| s.get("helix"));
+    serde_json::from_value(files.next().expect(recipe).clone()).unwrap()
+}
+
+/// A mod's config folder, its screen lines as HelixScreen leaves them and as they are without it.
+struct Screens {
+    recipe: &'static str,
+    helix: [(&'static str, &'static str); 2],
+    without: [(&'static str, &'static str); 2],
+    /// The helix files with the other screen's lines.
+    put_back: [&'static str; 2],
+}
+
+const VARIABLES: &str = "mod_data/variables.cfg";
+
+const SCREENS: [Screens; 2] = [
+    Screens {
+        recipe: "ad5m_restore_backup",
+        helix: [
+            (
+                VARIABLES,
+                "[Variables]\ndisplay = 'HEADLESS'\nz_offset = 0.2\n",
+            ),
+            (
+                "printer.cfg",
+                "[include printer.base.cfg]\n[include ./mod/config/headless.cfg]\n[my_tuning]\n",
+            ),
+        ],
+        without: [
+            (VARIABLES, "[Variables]\ndisplay = 'FEATHER'\n"),
+            (
+                "printer.cfg",
+                "[include printer.base.cfg]\n[include ./mod/config/feather.cfg]\n",
+            ),
+        ],
+        put_back: [
+            "[Variables]\ndisplay = 'FEATHER'\nz_offset = 0.2\n",
+            "[include printer.base.cfg]\n[include ./mod/config/feather.cfg]\n[my_tuning]\n",
+        ],
+    },
+    Screens {
+        recipe: "ad5m_zmod_restore_backup",
+        helix: [
+            (
+                VARIABLES,
+                "[Variables]\ndisplay_off = 1\nhelix = 1\nguppy = 0\nwifi = 1\n",
+            ),
+            (
+                "printer.cfg",
+                "[include ./mod/display_off.cfg]\n[my_tuning]\n",
+            ),
+        ],
+        without: [
+            (VARIABLES, "[Variables]\ndisplay_off = 0\n"),
+            ("printer.cfg", "[include ./mod/mod.cfg]\n"),
+        ],
+        put_back: [
+            "[Variables]\ndisplay_off = 0\nwifi = 1\n",
+            "[include ./mod/mod.cfg]\n[my_tuning]\n",
+        ],
+    },
+];
+
+#[tokio::test]
+async fn without_helixscreen_a_restore_keeps_the_screen_the_printer_has() {
+    for s in SCREENS {
+        for on_printer in [false, true] {
+            let t = tempfile::tempdir().unwrap();
+            let mut p = MemPrinter::new();
+            for (file, text) in s.helix {
+                p.put(&format!("{CFG}/{file}"), text.as_bytes(), 100);
+            }
+            let payload = format!("{CFG}/mod_data/helixscreen/bin/helix-screen");
+            let mut files = helix_files(s.recipe);
+            if !files.payload.is_empty() {
+                p.put(&payload, b"elf", 100);
+            }
+            let into = if on_printer {
+                Place::Printer(format!("{GC}/.helix-backups"))
+            } else {
+                Place::Host(t.path().into())
+            };
+            let found = back_up(&mut p, into, Scope::All).await.unwrap();
+
+            // HelixScreen is removed: its files are gone and the other screen is back.
+            p.m().files.remove(&payload);
+            for (file, text) in s.without {
+                p.put(&format!("{CFG}/{file}"), text.as_bytes(), 200);
+            }
+            files.installed.push("/init/helix".into());
+            let rules = RestoreRules {
+                helix: Some(&files),
+                ..Default::default()
+            };
+            let (files_now, mounts, free) = {
+                let m = p.m();
+                (m.files.clone(), m.mounts.clone(), m.free.clone())
+            };
+            let mut removed = MemPrinter(Arc::new(Mutex::new(Mem {
+                files: files_now,
+                mounts,
+                free,
+                running: true,
+                ..Mem::default()
+            })));
+            let plan = plan_restore(&mut removed, &found, "s", &rules)
+                .await
+                .unwrap();
+            assert_eq!(plan.left_out.len(), 1, "{:?}", plan.left_out);
+            let mut job = RestoreJob::new(plan, false);
+            while job.tick(&mut removed).await.unwrap().is_some() {}
+            for ((file, _), want) in s.helix.iter().zip(s.put_back) {
+                let got = removed.read(&format!("{CFG}/{file}")).unwrap();
+                assert_eq!(String::from_utf8_lossy(&got), want, "{}", s.recipe);
+            }
+            assert_eq!(removed.read(&payload), None);
+
+            // Installed again: everything goes back as it was backed up.
+            p.put("/init/helix", b"#!/bin/sh\n", 300);
+            let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
+            assert!(plan.left_out.is_empty());
+            let mut job = RestoreJob::new(plan, false);
+            while job.tick(&mut p).await.unwrap().is_some() {}
+            for (file, text) in s.helix {
+                let got = p.read(&format!("{CFG}/{file}")).unwrap();
+                assert_eq!(String::from_utf8_lossy(&got), text, "{}", s.recipe);
+            }
+            assert_eq!(p.read(&payload).is_some(), !files.payload.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_backup_of_another_screen_restores_it_with_or_without_helixscreen() {
+    let t = tempfile::tempdir().unwrap();
+    let [forge_x, _] = SCREENS;
+    let mut p = MemPrinter::new();
+    let guppy = "[Variables]\ndisplay = 'GUPPY'\n";
+    p.put(&format!("{CFG}/{VARIABLES}"), guppy.as_bytes(), 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    let (file, text) = forge_x.without[0];
+    p.put(&format!("{CFG}/{file}"), text.as_bytes(), 50);
+    let files = helix_files(forge_x.recipe);
+    let rules = RestoreRules {
+        helix: Some(&files),
+        ..Default::default()
+    };
+    let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
+    assert!(plan.left_out.is_empty());
+    let mut job = RestoreJob::new(plan, false);
+    while job.tick(&mut p).await.unwrap().is_some() {}
+    assert_eq!(
+        p.read(&format!("{CFG}/{VARIABLES}")).unwrap(),
+        guppy.as_bytes()
+    );
 }
 
 /// A FlashForge mod's printer: the database is inside the config folder, beside the mod's own

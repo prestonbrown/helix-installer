@@ -4274,3 +4274,33 @@ fn the_ad5ms_backups_and_restores_name_their_firmware() {
         }
     }
 }
+
+/// The FlashForge mods keep the choice of screen in the config folder: each restore there names
+/// where its printer's HelixScreen is, as its own shell sees it.
+#[test]
+fn each_flashforge_restore_knows_helixscreens_own_settings() {
+    let m = staging();
+    for (id, installed) in [
+        ("ad5m_restore_backup", "/etc/init.d/S90helixscreen"),
+        ("ad5x_forgex_restore_backup", "/etc/init.d/S80helixscreen"),
+        (
+            "ad5m_zmod_restore_backup",
+            "/data/.mod/.zmod/srv/helixscreen/bin/helix-screen",
+        ),
+        (
+            "creator5_restore_backup",
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen",
+        ),
+    ] {
+        let helix = m.recipes[id]
+            .iter()
+            .find_map(|s| match s {
+                Step::RestoreBackup { helix, .. } => helix.clone(),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{id} names HelixScreen's files"));
+        assert!(helix.installed.iter().any(|p| p == installed), "{id}");
+        let screen = helix.screen.expect(id);
+        assert_eq!(screen.file, "mod_data/variables.cfg", "{id}");
+    }
+}

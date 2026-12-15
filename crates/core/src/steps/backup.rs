@@ -9,8 +9,8 @@ use super::{StepCtx, StepOutcome};
 use crate::backup::{
     self, firmware_fit, host_backups, host_free, host_need, human_bytes, plan_restore,
     printer_backups, printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord, DbUndo,
-    FileEntry, FirmwareFit, Found, FreeSpace, HostDisk, Origin, Part, PartSize, Place, PrinterFs,
-    RestoreJob, RestorePlan, RestoreRules, Scope, Service, Survey, Target, Tick,
+    FileEntry, FirmwareFit, Found, FreeSpace, HelixFiles, HostDisk, Origin, Part, PartSize, Place,
+    PrinterFs, RestoreJob, RestorePlan, RestoreRules, Scope, Service, Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -189,6 +189,7 @@ pub struct Spec<'s> {
     pub db_dir: Option<&'s str>,
     /// The firmware this recipe is for, on a printer with more than one.
     pub firmware: Option<&'s str>,
+    pub helix: Option<&'s HelixFiles>,
 }
 
 /// `PrinterFs` over the run's SSH session and Moonraker.
@@ -1001,6 +1002,7 @@ pub(crate) async fn restart_held_moonraker(
         moonraker: Some(&service),
         db_dir: None,
         firmware: None,
+        helix: None,
     };
     let mut fs = SshFs::new(ctx, &spec, sudo_password.clone());
     let undone = match &hold.db_undo {
@@ -1643,6 +1645,7 @@ async fn plan(
     let stamp = utc_stamp(unix_secs(ctx.env));
     let rules = RestoreRules {
         firmware: spec.firmware,
+        helix: spec.helix,
     };
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let planned = plan_restore(&mut fs, &found, &stamp, &rules).await;

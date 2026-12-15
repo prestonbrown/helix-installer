@@ -1320,6 +1320,11 @@ fn backup_shapes_are_checked() {
                    "moonraker": {"stop": "chroot /m /s stop", "start": "chroot /m /s start"}}),
             "names its db_dir",
         ),
+        (
+            json!({"type": "restore_backup", "commits": true, "moonraker": service(),
+                   "helix": {"installed": []}}),
+            "show HelixScreen installed",
+        ),
     ] {
         let mut v = with_backups("0.2.0");
         v["recipes"]["remove"][0] = step;

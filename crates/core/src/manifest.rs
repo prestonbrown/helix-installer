@@ -2,7 +2,7 @@
 
 //! The signed manifest that carries every piece of printer knowledge the installer acts on.
 
-use crate::backup::{Part, Service, Target};
+use crate::backup::{HelixFiles, Part, Service, Target};
 use crate::cache::sha256_hex;
 use crate::fs_atomic::write_atomic;
 use crate::manifest_sig::verify_signature;
@@ -670,6 +670,10 @@ pub enum Step {
         /// was taken on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         firmware: Option<String>,
+        /// What HelixScreen leaves in the config folder, left out of the restore while it is not
+        /// installed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        helix: Option<HelixFiles>,
         #[serde(default)]
         commits: bool,
     },
@@ -859,9 +863,12 @@ impl Step {
                 printer_dir,
                 db_dir,
                 moonraker,
+                helix,
                 ..
             } => {
-                if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
+                if helix.as_ref().is_some_and(|h| h.installed.is_empty()) {
+                    Some("restore_backup's helix names the files that show HelixScreen installed")
+                } else if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
                     Some("restore_backup's printer_dir is one hidden folder name")
                 } else if db_dir.as_deref().is_some_and(|d| !d.starts_with('/')) {
                     Some("restore_backup's db_dir is an absolute path")

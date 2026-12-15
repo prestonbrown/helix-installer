@@ -575,6 +575,13 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn sha256_bytes(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Where a backup is written or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
@@ -1075,6 +1082,8 @@ pub struct Write {
     pub to: String,
     pub size: u64,
     pub sha256: String,
+    /// What is written instead of the backup's copy at `from`; `size` and `sha256` are its own.
+    pub content: Option<Vec<u8>>,
 }
 
 /// A same-name file on the printer that is newer than the backup's copy and differs from it.
@@ -1099,6 +1108,120 @@ pub struct RestorePlan {
 pub struct RestoreRules<'a> {
     /// The firmware the printer runs now, for a printer HelixScreen installs on more than one.
     pub firmware: Option<&'a str>,
+    /// What HelixScreen leaves in this printer's config folder.
+    pub helix: Option<&'a HelixFiles>,
+}
+
+/// What HelixScreen leaves in a printer's config folder that only works while it is installed.
+/// A restore onto a printer without it leaves these out, or the printer would start a screen
+/// that is not there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HelixFiles {
+    /// Files on the printer; HelixScreen is installed when any of them is there.
+    pub installed: Vec<String>,
+    /// HelixScreen's own files and folders, relative to the config folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payload: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenSetting>,
+}
+
+/// The config lines that choose the printer's screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenSetting {
+    /// The backup chose HelixScreen when its copy of this file has this line.
+    pub file: String,
+    pub line: String,
+    /// Every line that chooses a screen, by how it starts.
+    pub lines: Vec<ScreenLines>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenLines {
+    pub file: String,
+    pub starts: Vec<String>,
+}
+
+/// `line` starts as `start` does, spaces aside.
+fn line_starts(line: &[u8], start: &str) -> bool {
+    let mut line = line.iter().filter(|b| !b.is_ascii_whitespace());
+    start
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .all(|b| line.next() == Some(&b))
+}
+
+/// `backup` with the lines that start as one of `starts` replaced by the ones in `now`, at the
+/// place of the first.
+fn with_lines_of(backup: &[u8], now: &[u8], starts: &[String]) -> Vec<u8> {
+    let chosen = |l: &[u8]| starts.iter().any(|s| line_starts(l, s));
+    let mut keep: Vec<u8> = Vec::new();
+    for l in now.split_inclusive(|b| *b == b'\n').filter(|l| chosen(l)) {
+        keep.extend_from_slice(l);
+        if !l.ends_with(b"\n") {
+            keep.push(b'\n');
+        }
+    }
+    let mut out = Vec::with_capacity(backup.len() + keep.len());
+    for l in backup.split_inclusive(|b| *b == b'\n') {
+        if chosen(l) {
+            out.append(&mut keep);
+        } else {
+            out.extend_from_slice(l);
+        }
+    }
+    keep.extend_from_slice(&out);
+    keep
+}
+
+/// The bytes at `from`, a backup's file or the printer's own.
+async fn read_bytes(fs: &mut dyn PrinterFs, from: &Place) -> Result<Vec<u8>, String> {
+    match from {
+        Place::Host(p) => std::fs::read(p).map_err(|e| format!("{}: {e}", p.display())),
+        Place::Printer(p) => {
+            let tmp = tempfile_path();
+            let read = fs.read_to(p, &tmp).await;
+            let bytes = std::fs::read(&tmp).map_err(|e| e.to_string());
+            let _ = std::fs::remove_file(&tmp);
+            read.map_err(|e| format!("could not read {p}: {e}"))?;
+            bytes
+        }
+    }
+}
+
+/// Makes the writes of a backup that chose HelixScreen's screen keep the screen lines the
+/// printer has now.
+async fn keep_screen(
+    fs: &mut dyn PrinterFs,
+    screen: &ScreenSetting,
+    config_dir: &str,
+    writes: &mut [Write],
+) -> Result<(), String> {
+    for pick in &screen.lines {
+        let to = join(config_dir, &pick.file);
+        let Some(w) = writes.iter_mut().find(|w| w.to == to) else {
+            continue;
+        };
+        let backed_up = read_bytes(fs, &w.from).await?;
+        if sha256_bytes(&backed_up) != w.sha256 {
+            return Err(format!(
+                "{} in the backup is damaged: its sha256 is not the one the backup recorded",
+                pick.file
+            ));
+        }
+        let now = match fs.stat(&to).await? {
+            Some(_) => read_bytes(fs, &Place::Printer(to)).await?,
+            None => Vec::new(),
+        };
+        let content = with_lines_of(&backed_up, &now, &pick.starts);
+        w.size = content.len() as u64;
+        w.sha256 = sha256_bytes(&content);
+        w.content = Some(content);
+    }
+    Ok(())
 }
 
 /// How a backup taken on one firmware fits a printer running another: each keeps its own
@@ -1207,6 +1330,34 @@ pub async fn plan_restore(
         let real = fs.resolve(&dir).await?;
         roots.insert(*part, (dir, real));
     }
+    let mut own: &[String] = &[];
+    let mut screen_stays = false;
+    if let Some(helix) = rules.helix.filter(|_| roots.contains_key(&Part::Config)) {
+        let mut installed = false;
+        for p in &helix.installed {
+            installed |= fs.stat(p).await?.is_some();
+        }
+        if !installed {
+            own = &helix.payload;
+            if let Some(screen) = &helix.screen {
+                let of = |f: &&FileRecord| f.part == Part::Config && f.path == screen.file;
+                if found.record.files.iter().any(|f| of(&f)) {
+                    let chose = found.place.file(Part::Config, &screen.file);
+                    let bytes = read_bytes(fs, &chose).await?;
+                    screen_stays = bytes
+                        .split(|b| *b == b'\n')
+                        .any(|l| line_starts(l, &screen.line));
+                }
+            }
+        }
+        if screen_stays {
+            left_out.push(
+                "The printer keeps the screen it has now: the backup shows HelixScreen, which is \
+                 not installed"
+                    .into(),
+            );
+        }
+    }
     let live_db = match roots.get(&Part::Config) {
         Some((dir, _)) => fs.database_under(dir).await?,
         None => None,
@@ -1216,7 +1367,11 @@ pub async fn plan_restore(
         .files
         .iter()
         .filter(|f| parts.contains(&f.part) || !found.record.parts.contains(&f.part))
-        .filter(|f| f.part != Part::Config || !is_database_file(&f.path, live_db.as_deref()))
+        .filter(|f| {
+            f.part != Part::Config
+                || !(is_database_file(&f.path, live_db.as_deref())
+                    || own.iter().any(|p| within(p, &f.path)))
+        })
         .collect();
     let mut targets = Vec::with_capacity(files.len());
     for f in &files {
@@ -1268,7 +1423,14 @@ pub async fn plan_restore(
             to,
             size: f.size,
             sha256: f.sha256.clone(),
+            content: None,
         });
+    }
+    if screen_stays {
+        if let Some(screen) = rules.helix.and_then(|h| h.screen.as_ref()) {
+            let (root, _) = &roots[&Part::Config];
+            keep_screen(fs, screen, root, &mut writes).await?;
+        }
     }
 
     // Every file in the database folder is kept aside, not only those the backup holds: a
@@ -1570,8 +1732,15 @@ impl RestoreJob {
 /// Writes one file of a restore and checks it against the backup's record. False when the
 /// printer cannot compute a sha256, so the copy there is unchecked.
 async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<bool, String> {
-    match &w.from {
-        Place::Host(local) => {
+    match (&w.from, &w.content) {
+        (_, Some(content)) => {
+            let tmp = tempfile_path();
+            std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
+            let wrote = fs.write_from(&tmp, &w.to).await;
+            let _ = std::fs::remove_file(&tmp);
+            wrote?;
+        }
+        (Place::Host(local), None) => {
             let sha = sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
             if sha != w.sha256 {
                 return Err(format!(
@@ -1582,7 +1751,7 @@ async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<bool, String> {
             }
             fs.write_from(local, &w.to).await?;
         }
-        Place::Printer(from) => {
+        (Place::Printer(from), None) => {
             match fs.sha256(from).await? {
                 Some(sha) if sha == w.sha256 => {}
                 Some(sha) => {
