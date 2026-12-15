@@ -3504,12 +3504,17 @@
       {
         "type": "backup",
         "parts": [
+          "database",
           "config"
         ],
         "targets": [
           "computer"
         ],
-        "db_dir": "/usr/data/config/mod_data/database"
+        "db_dir": "/usr/data/config/mod_data/database",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        }
       },
       {
         "type": "helix_install",
@@ -3549,11 +3554,16 @@
       {
         "type": "backup",
         "parts": [
+          "database",
           "config"
         ],
         "targets": [
           "computer"
-        ]
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
       },
       {
         "type": "helix_install",
@@ -4101,12 +4111,17 @@
       {
         "type": "backup",
         "parts": [
+          "database",
           "config"
         ],
         "targets": [
           "computer"
         ],
-        "db_dir": "/usr/data/config/mod_data/database"
+        "db_dir": "/usr/data/config/mod_data/database",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        }
       }
     ],
     "ad5m_backup": [
@@ -4208,11 +4223,16 @@
       {
         "type": "backup",
         "parts": [
+          "database",
           "config"
         ],
         "targets": [
           "computer"
-        ]
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
       }
     ],
     "creator5_backup": [

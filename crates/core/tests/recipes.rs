@@ -4438,3 +4438,61 @@ fn every_step_after_the_commit_is_preceded_by_probes_that_identify_the_printer_a
     }
     assert!(checked >= 5, "{checked}");
 }
+
+/// A restore that stops Moonraker puts a database back, so the backups the same printer takes
+/// under the same facts (its removal's and "Back up this printer") carry the database.
+#[test]
+fn a_printer_whose_restore_puts_a_database_back_backs_its_database_up() {
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(repo().join("manifest/staging.json")).unwrap())
+            .unwrap();
+    let choices = |p: &serde_json::Value, key: &str| -> Vec<(String, String)> {
+        match &p[key] {
+            serde_json::Value::String(r) => vec![("{}".into(), r.clone())],
+            serde_json::Value::Array(a) => a
+                .iter()
+                .map(|c| (c["when"].to_string(), c["recipe"].as_str().unwrap().to_string()))
+                .collect(),
+            _ => vec![],
+        }
+    };
+    let step_of = |recipe: &str, kind: &str| -> Option<serde_json::Value> {
+        raw["recipes"][recipe]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["type"] == kind)
+            .cloned()
+    };
+    let mut checked = 0;
+    for p in raw["printers"].as_array().unwrap() {
+        for (when, restore) in choices(p, "restore_backup") {
+            let Some(step) = step_of(&restore, "restore_backup") else {
+                continue;
+            };
+            if step["moonraker"].is_null() {
+                continue;
+            }
+            for key in ["remove", "backup"] {
+                for (w, recipe) in choices(p, key) {
+                    if w != when {
+                        continue;
+                    }
+                    let backup = step_of(&recipe, "backup").unwrap();
+                    assert!(
+                        backup["parts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|x| x == "database"),
+                        "{}: {restore} puts a database back, but {recipe} does not back it up",
+                        p["id"]
+                    );
+                    assert!(!backup["moonraker"].is_null(), "{}: {recipe}", p["id"]);
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked >= 6, "{checked}");
+}
