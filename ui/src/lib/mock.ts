@@ -458,6 +458,7 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     run: run({
       printer_name: "FlashForge Adventurer 5M Pro",
       address: "192.168.1.67",
+      host_name: "ad5m",
       step: 6,
       total_steps: 6,
       step_kind: null,
