@@ -192,6 +192,18 @@ describe("a removal or a restore", () => {
     expect(s.lines).toEqual(["Your QIDI Q2 may restart on its own.", "A backup is in /b."]);
     expect(finishScreen(null, null, "QIDI Q2", null, [], "restore_backup").heading).toBe("Your backup is restored");
   });
+  it("never says the printer may restart once it is back from the run's own restart", () => {
+    const kept = [{ step: 2, text: "a backup is in /b", warn: false }];
+    const name = "FlashForge Adventurer 5M Pro";
+    const back = finishScreen(null, null, name, null, kept, "remove", "the stock FlashForge screen", true);
+    expect(back.lines[0]).toBe("Your FlashForge Adventurer 5M Pro has restarted and is back on the stock FlashForge screen.");
+    expect(finishScreen(null, null, name, null, kept, "remove", null, true).lines[0]).toBe(
+      "Your FlashForge Adventurer 5M Pro has restarted.",
+    );
+    expect(finishScreen(null, null, name, null, [], "install", null, true).lines[0]).toBe(
+      "Your FlashForge Adventurer 5M Pro has restarted, and its screen shows HelixScreen.",
+    );
+  });
   it("says what a removal put back, and shows the backup folder on its own", () => {
     const kept = [{ step: 2, text: "A backup of the printer config is in this folder", warn: false, path: "/b/q2-1" }];
     const s = finishScreen(null, null, "QIDI Q2", null, kept, "remove", "QIDI's own screen");

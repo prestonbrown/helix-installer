@@ -558,6 +558,7 @@
       run?.finish_notes ?? [],
       run?.task ?? "install",
       run?.restores_to ?? null,
+      run?.restarted ?? false,
     )}
     <section class="card body done">
       <div class="badge ok" aria-hidden="true">

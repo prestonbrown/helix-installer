@@ -26,7 +26,8 @@ use helix_installer_core::identify::{
     StartState,
 };
 use helix_installer_core::manifest::{
-    verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel, SignedManifest, Step, Verified,
+    restarted_before, verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel,
+    SignedManifest, Step, Verified,
 };
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
@@ -275,6 +276,8 @@ pub struct RunInfo {
     /// The command that starts Moonraker, once the installer has failed to start it: the user
     /// may run it by hand and then forget the stopped Moonraker.
     pub moonraker_start_by_hand: Option<String>,
+    /// The run has seen the printer come back from a restart it made.
+    pub restarted: bool,
 }
 
 /// What a run does, from the recipe it runs.
@@ -511,6 +514,7 @@ fn run_info(r: &Runner) -> RunInfo {
             .and_then(|p| p.restores_to.get(&state.recipe_id).cloned()),
         moonraker_stopped: state.moonraker_stopped.is_some(),
         moonraker_start_by_hand: start_by_hand(state),
+        restarted: steps.is_some_and(|s| restarted_before(s, state.step_index)),
     }
 }
 

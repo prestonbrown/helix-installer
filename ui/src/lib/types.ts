@@ -189,6 +189,8 @@ export interface RunInfo {
   /** The command that starts Moonraker, once the installer failed to start it: the user may
    * run it by hand, then forget the stopped Moonraker. */
   moonraker_start_by_hand: string | null;
+  /** The run has seen the printer come back from a restart it made. */
+  restarted: boolean;
 }
 
 export interface FinishNote {

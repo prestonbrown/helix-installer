@@ -12,7 +12,9 @@ use helix_installer_core::identify::{
     Identified, StartState, GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
-use helix_installer_core::manifest::{Channel, Login, Manifest, Step, WaitTarget};
+use helix_installer_core::manifest::{
+    restarted_before, Channel, Login, Manifest, Step, WaitTarget,
+};
 use helix_installer_core::run_state::RunState;
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
 use helix_installer_core::steps::helix_install::{GITHUB_RELEASE_API, INSTALLED_VERSION_PROBE};
@@ -4236,6 +4238,31 @@ fn zmod_recipes_run_the_chroots_own_moonraker_init_script() {
             "creator5_restore_backup",
         ]
     );
+}
+
+/// A removal that reboots the printer has it back once its wait for Klipper's restart is done,
+/// and not before; one with no reboot never says it restarted.
+#[test]
+fn a_run_has_restarted_the_printer_only_after_its_restart_wait() {
+    let m = staging();
+    let k1 = &m.recipes["k1_remove"];
+    let wait = k1
+        .iter()
+        .position(|s| {
+            matches!(
+                s,
+                Step::WaitFor {
+                    target: WaitTarget::KlipperRestart,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(!restarted_before(k1, wait));
+    assert!(restarted_before(k1, wait + 1));
+    assert!(restarted_before(k1, k1.len()));
+    let generic = &m.recipes["generic_remove"];
+    assert!(!restarted_before(generic, generic.len()));
 }
 
 /// The backup's database folder for each removal: a Moonraker whose data path leads to a stale

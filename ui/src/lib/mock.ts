@@ -239,6 +239,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   restores_to: null,
   moonraker_stopped: false,
   moonraker_start_by_hand: null,
+  restarted: false,
   ...over,
 });
 
@@ -448,6 +449,28 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
           text: "A backup of the print history and settings, printer config and print files is in this folder",
           warn: false,
           path: "/home/sam/.local/share/helixscreen-installer/backups/q2-20261212T190200Z",
+        },
+      ],
+    }),
+  },
+  removed_restarted: {
+    event: { event: "done" },
+    run: run({
+      printer_name: "FlashForge Adventurer 5M Pro",
+      address: "192.168.1.67",
+      step: 6,
+      total_steps: 6,
+      step_kind: null,
+      committed: true,
+      task: "remove",
+      restores_to: "the stock FlashForge screen",
+      restarted: true,
+      finish_notes: [
+        {
+          step: 2,
+          text: "A backup of the print history and settings and printer config is in this folder",
+          warn: false,
+          path: "/home/sam/.local/share/helixscreen-installer/backups/ad5m-20261215T113918Z",
         },
       ],
     }),

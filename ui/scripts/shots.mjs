@@ -199,6 +199,7 @@ const shots = [
     },
   ],
   ["removed", "removed", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
+  ["removed-restarted", "removed_restarted", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
   [
     "recovery-remove",
     "recovery_remove",

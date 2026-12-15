@@ -737,6 +737,20 @@ pub enum Step {
     },
 }
 
+/// Whether a run at step `index` of `steps` has seen the printer come back from a restart: a
+/// wait for Klipper's restart before it has finished.
+pub fn restarted_before(steps: &[Step], index: usize) -> bool {
+    steps[..index.min(steps.len())].iter().any(|s| {
+        matches!(
+            s,
+            Step::WaitFor {
+                target: WaitTarget::KlipperRestart,
+                ..
+            }
+        )
+    })
+}
+
 impl Step {
     /// The `type` tag this step has in the manifest.
     /// How long the step usually takes, for the few that say so.

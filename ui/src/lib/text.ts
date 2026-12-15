@@ -104,7 +104,8 @@ export function unchangedLines(notes: FinishNote[]): string[] {
 }
 
 /** The finish screen. A run that found HelixScreen current is a success that changed
- * nothing; one that ended with a note says what to check. An update names the version it
+ * nothing; one that ended with a note says what to check. A run that has seen the printer back
+ * from its own restart (`restarted`) never says it may restart. An update names the version it
  * installed (`updatedTo`); only a first install says HelixScreen is installed. What the run
  * kept for the user follows (`kept`), and the ones that did not go as planned are `warnings`. */
 export function finishScreen(
@@ -115,6 +116,7 @@ export function finishScreen(
   kept: FinishNote[] = [],
   task: RunTask = "install",
   restoresTo: string | null = null,
+  restarted = false,
 ): { heading: string; lines: string[]; folder: string | null; warnings: string[] } {
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
@@ -130,8 +132,9 @@ export function finishScreen(
     };
   }
   if (task === "remove" || task === "restore_backup") {
-    const restart = `Your ${printerName} may restart on its own.`;
-    const back = task === "remove" && restoresTo ? `Your ${printerName} is back on ${restoresTo}. It may restart on its own.` : restart;
+    const restart = restarted ? `Your ${printerName} has restarted.` : `Your ${printerName} may restart on its own.`;
+    const backOn = `Your ${printerName} ${restarted ? "has restarted and " : ""}is back on ${restoresTo}.`;
+    const back = task === "remove" && restoresTo ? `${backOn}${restarted ? "" : " It may restart on its own."}` : restart;
     return {
       heading: task === "remove" ? "HelixScreen is removed" : "Your backup is restored",
       lines: [note ? sentence(note) : back, ...keptLines],
@@ -152,7 +155,9 @@ export function finishScreen(
     lines: [
       note
         ? sentence(note)
-        : `Your ${printerName} may restart on its own. When it has, its screen shows HelixScreen.`,
+        : restarted
+          ? `Your ${printerName} has restarted, and its screen shows HelixScreen.`
+          : `Your ${printerName} may restart on its own. When it has, its screen shows HelixScreen.`,
       ...keptLines,
     ],
     folder,
