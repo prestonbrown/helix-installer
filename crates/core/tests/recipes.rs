@@ -1895,6 +1895,7 @@ fn a_forgex_display_change_waiting_on_a_reboot_is_seen_from_its_two_files() {
 }
 
 /// A Forge-X removal's read of the screen the printer starts after its restart.
+#[cfg(target_os = "linux")]
 fn forgex_screen_probe(recipe: &str) -> String {
     staging().recipes[recipe]
         .iter()
