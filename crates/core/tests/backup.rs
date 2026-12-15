@@ -1210,13 +1210,13 @@ async fn a_database_in_another_format_than_the_printers_is_refused_before_anythi
     assert!(p.read(&format!("{DB}/data.mdb")).is_some());
 }
 
-/// The tests that run the step's own shell scripts in this computer's shell. Those scripts are for
-/// the printers' Linux userland (busybox or GNU `stat`, `df`, `sha256sum`), so they run only where
-/// this computer's shell is Linux too.
 #[cfg(target_os = "linux")]
 #[path = "support/script.rs"]
 mod script;
 
+/// The tests that run the step's own shell scripts in this computer's shell. Those scripts are for
+/// the printers' Linux userland (busybox or GNU `stat`, `df`, `sha256sum`), so they run only where
+/// this computer's shell is Linux too.
 #[cfg(target_os = "linux")]
 mod local_shell {
     use super::*;

@@ -1809,6 +1809,7 @@ async fn a_forgex_printer_that_does_not_restart_fails_at_the_restart() {
 }
 
 /// The Forge-X installs that check for a pending reboot, each with its printer's config folder.
+#[cfg(target_os = "linux")]
 const FORGEX_INSTALLS: [(&str, &str); 2] = [
     ("ad5m_forgex_install", "/opt/config"),
     ("ad5x_forgex_install", "/usr/data/config"),
