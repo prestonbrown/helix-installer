@@ -81,8 +81,8 @@ fn chosen(text: &[u8], starts: &[String]) -> Vec<Vec<u8>> {
 }
 
 /// `backup` with the lines that start as one of `starts` replaced by the ones in `now`, at the
-/// place of the first. A backup with none of them gets options below its first section header
-/// and `[include]` lines at the top.
+/// place of the first. A backup with none of them gets options below its first section header,
+/// and `[include]` lines at the top. Options in a backup with no section get the one from `now`.
 fn with_lines_of(backup: &[u8], now: &[u8], starts: &[String]) -> Vec<u8> {
     let mut keep: Vec<u8> = Vec::new();
     for l in lines(now).filter(|l| starts_with_any(l, starts)) {
@@ -91,6 +91,14 @@ fn with_lines_of(backup: &[u8], now: &[u8], starts: &[String]) -> Vec<u8> {
             keep.push(b'\n');
         }
     }
+    let is_option = !keep.is_empty() && !line_starts(&keep, "[");
+    let mut headed = Vec::new();
+    if is_option && !lines(backup).any(|l| line_starts(l, "[")) {
+        let above = lines(now).take_while(|l| !starts_with_any(l, starts));
+        headed.extend_from_slice(above.filter(|l| line_starts(l, "[")).last().unwrap_or(b""));
+        headed.extend_from_slice(backup);
+    }
+    let backup = if headed.is_empty() { backup } else { &headed };
     let has_place = lines(backup).any(|l| starts_with_any(l, starts));
     let mut below_header = !has_place && !line_starts(&keep, "[");
     if !has_place && !below_header {

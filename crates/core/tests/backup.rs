@@ -836,6 +836,11 @@ async fn a_restore_puts_back_helixscreens_settings_and_never_its_program() {
         "bin/helix-screen",
         "assets/config/printer_database.json",
         "config/settings.json.example",
+        // What the installer did to this printer, which its uninstaller undoes.
+        "config/.disabled_services",
+        "config/.klipper_includes",
+        "config/.seeded_settings",
+        "config/.install_source",
     ];
     for recipe in ["ad5m_restore_backup", "ad5x_forgex_restore_backup"] {
         for installed in [true, false] {
@@ -966,6 +971,24 @@ async fn a_restore_keeps_the_screen_of_an_installed_helixscreen() {
                     "[include ./mod/config/stock.cfg]\n[my_tuning]\n",
                     "[include ./mod/config/headless.cfg]\n",
                     "[include ./mod/config/headless.cfg]\n[my_tuning]\n",
+                ),
+            ],
+        ),
+        // The backup's file is empty: an option needs its section.
+        (
+            "ad5m_restore_backup",
+            [
+                (
+                    VARIABLES,
+                    "",
+                    "[Variables]\nz_offset = 0\ndisplay = 'HEADLESS'\n",
+                    "[Variables]\ndisplay = 'HEADLESS'\n",
+                ),
+                (
+                    "printer.cfg",
+                    "",
+                    "[my_tuning]\n[include ./mod/config/headless.cfg]\n",
+                    "[include ./mod/config/headless.cfg]\n",
                 ),
             ],
         ),
