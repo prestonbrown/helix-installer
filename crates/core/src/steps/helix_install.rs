@@ -736,7 +736,10 @@ async fn follow(
 ) -> StepOutcome {
     let followed = match job::follow(ctx, running, HELIX_INSTALL_SILENCE, is_progress).await {
         Ok(f) => f,
-        Err(e) => return job::lost(ctx, "the installer", e),
+        Err(e) => {
+            job::save_output(ctx, "the installer");
+            return job::lost(ctx, "the installer", e);
+        }
     };
     let events: Vec<ProgressEvent> = job::lines(ctx)
         .iter()
@@ -751,6 +754,10 @@ async fn follow(
         _ => None,
     });
     let tail = job::tail(ctx, |l| !is_progress(l));
+    let wrong_platform = reported.as_deref().is_some_and(|p| p != platform);
+    if !matches!(followed, Followed::Event) || result.is_some() || wrong_platform {
+        job::save_output(ctx, "the installer");
+    }
 
     // install.sh names its platform before it changes anything, so a wrong one is stopped
     // there rather than left to install a build this printer does not run.
@@ -768,7 +775,10 @@ async fn follow(
             remove_uploaded(ctx).await;
         }
         if !ok {
-            let reason = reason.unwrap_or_else(|| "no reason given".into());
+            let reason = reason.map_or_else(
+                || "no reason given".into(),
+                |r| job::without_secrets(ctx, &r),
+            );
             return StepOutcome::failed(format!("the HelixScreen installer failed: {reason}"));
         }
         return match reported {

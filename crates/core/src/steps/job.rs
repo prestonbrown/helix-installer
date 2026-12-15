@@ -5,6 +5,7 @@
 
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
+use crate::bundle::redact;
 use crate::transport::ssh_russh::sh_quote;
 use crate::transport::{RemoteJob, TransportError};
 use std::time::{Duration, SystemTime};
@@ -26,6 +27,8 @@ pub(crate) struct JobCursor {
     /// Text after the last newline, not yet a complete line.
     partial: String,
     lines: Vec<String>,
+    /// How many of `lines` the run log already holds (`save_output`).
+    saved: usize,
     /// When the log last grew, or when the current call began following.
     last_growth: SystemTime,
 }
@@ -97,6 +100,7 @@ pub(crate) async fn follow(
             offset: 0,
             partial: String::new(),
             lines: Vec::new(),
+            saved: 0,
             last_growth: now,
         });
     }
@@ -137,6 +141,29 @@ pub(crate) fn lines<'a>(ctx: &'a StepCtx<'_>) -> &'a [String] {
         .map_or(&[], JobCursor::lines)
 }
 
+/// Copies what the job printed since the last copy into the run log as one entry, with the
+/// passwords of this session removed.
+pub(crate) fn save_output(ctx: &mut StepCtx<'_>, what: &str) {
+    let Some(cursor) = ctx.session.job_cursor.as_mut() else {
+        return;
+    };
+    let new = cursor.lines[cursor.saved..].join("\n");
+    cursor.saved = cursor.lines.len();
+    if new.is_empty() {
+        return;
+    }
+    let text = without_secrets(ctx, &new);
+    ctx.log(format!("{what} printed:\n{text}"));
+}
+
+/// `text` with the passwords of this session removed: job output is the printer's, and may
+/// repeat one.
+pub(crate) fn without_secrets(ctx: &StepCtx<'_>, text: &str) -> String {
+    let secrets = ctx.session.secrets();
+    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    redact(text, &secrets)
+}
+
 /// The last output lines that `keep` accepts, for a failure message: empty, or a colon and
 /// one line each.
 pub(crate) fn tail(ctx: &StepCtx<'_>, keep: fn(&str) -> bool) -> String {
@@ -149,7 +176,7 @@ pub(crate) fn tail(ctx: &StepCtx<'_>, keep: fn(&str) -> bool) -> String {
     if last.is_empty() {
         String::new()
     } else {
-        format!(":\n{}", last.join("\n"))
+        format!(":\n{}", without_secrets(ctx, &last.join("\n")))
     }
 }
 

@@ -2081,6 +2081,46 @@ async fn moonrakers_version_serves_when_the_printer_cannot_say() {
     assert_eq!(spawned(&f).len(), 1);
 }
 
+/// Everything the installer printed, stderr included, is in the run log once it ends, however
+/// it ends, with the login's password removed.
+#[tokio::test]
+async fn the_installers_whole_output_goes_to_the_run_log_without_the_password() {
+    let leak = format!("sudo: {PASSWORD}: command not found\n");
+    for (end, exit) in [
+        (pl(&["result", "ok"]), 0),
+        (pl(&["result", "fail", &format!("{PASSWORD} refused")]), 1),
+        (String::new(), 3),
+    ] {
+        let f = Fakes::standard(&["pi"]);
+        f.ssh.script_job(vec![
+            (&pl(&["platform", "pi"]), None),
+            ("first line\n", None),
+            (&pl(&["step", "1", "6", "start", "Extracting", ""]), None),
+            (&leak, None),
+            // The result line is read while the job is still closing down.
+            (&end, None),
+            ("", Some(exit)),
+        ]);
+        let mut r = f.runner("root", install_step(json!("pi")), json!({}));
+        settle(&mut r).await;
+        let outputs: Vec<&str> = r
+            .state()
+            .log
+            .iter()
+            .map(|e| e.text.as_str())
+            .filter(|t| t.starts_with("the installer printed:"))
+            .collect();
+        assert_eq!(outputs.len(), 1, "exit {exit}: {outputs:?}");
+        assert!(outputs[0].contains("\nfirst line\n"), "{outputs:?}");
+        assert!(
+            outputs[0].contains("sudo: ") && outputs[0].contains(": command not found"),
+            "{outputs:?}"
+        );
+        let saved = serde_json::to_string(r.state()).unwrap();
+        assert!(!saved.contains(PASSWORD), "{saved}");
+    }
+}
+
 /// The lab's Pi after a removal: Moonraker still lists the removed v1.1.0, the printer holds
 /// no HelixScreen at all. The update installs the newest release, and the run is a first
 /// install, not an update to it.
