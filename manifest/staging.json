@@ -3661,8 +3661,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
         }
       },
       {
@@ -3914,8 +3914,8 @@
       {
         "type": "restore_backup",
         "moonraker": {
-          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
         },
         "db_dir": "/usr/data/config/mod_data/database",
         "commits": true,
@@ -4257,8 +4257,8 @@
           "computer"
         ],
         "moonraker": {
-          "stop": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.zmod /opt/config/mod/.shell/root/S65moonraker start"
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
         }
       }
     ]

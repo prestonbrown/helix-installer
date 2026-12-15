@@ -4156,7 +4156,7 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
         (
             "creator5_remove",
             "/usr/data/.mod/.zmod",
-            "/opt/config/mod/.shell/root/S65moonraker",
+            "/etc/init.d/S65moonraker",
         ),
         (
             "ad5m_zmod_remove",
