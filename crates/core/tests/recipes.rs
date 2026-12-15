@@ -7,8 +7,8 @@
 mod release_list;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    answers_as, backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for, Identified,
-    StartState, GENERIC_REFUSE_DOC,
+    answers_as, backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for,
+    Identified, StartState, GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
 use helix_installer_core::manifest::{Channel, Login, Manifest, Step, WaitTarget};
@@ -4399,7 +4399,11 @@ fn every_step_after_the_commit_is_preceded_by_probes_that_identify_the_printer_a
         "cb1_voron",
     ] {
         let recorded = fleet(name);
-        for p in m.printers.iter().filter(|p| answers_as(&m, &p.id, &recorded)) {
+        for p in m
+            .printers
+            .iter()
+            .filter(|p| answers_as(&m, &p.id, &recorded))
+        {
             let mut ids: Vec<&str> = p.recipes.iter().map(|c| c.recipe.as_str()).collect();
             for sel in [&p.restore, &p.remove, &p.restore_backup, &p.backup]
                 .into_iter()
@@ -4451,7 +4455,12 @@ fn a_printer_whose_restore_puts_a_database_back_backs_its_database_up() {
             serde_json::Value::String(r) => vec![("{}".into(), r.clone())],
             serde_json::Value::Array(a) => a
                 .iter()
-                .map(|c| (c["when"].to_string(), c["recipe"].as_str().unwrap().to_string()))
+                .map(|c| {
+                    (
+                        c["when"].to_string(),
+                        c["recipe"].as_str().unwrap().to_string(),
+                    )
+                })
                 .collect(),
             _ => vec![],
         }
