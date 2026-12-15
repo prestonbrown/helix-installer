@@ -1719,6 +1719,7 @@ async fn plan(
     let rules = RestoreRules {
         firmware: spec.firmware,
         helix: spec.helix,
+        leave_out: spec.leave_out,
     };
     let mut fs = SshFs::new(ctx, spec, sudo_password);
     let planned = plan_restore(&mut fs, &found, &stamp, &rules).await;

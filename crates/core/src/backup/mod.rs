@@ -1172,6 +1172,9 @@ pub struct RestoreRules<'a> {
     pub firmware: Option<&'a str>,
     /// What HelixScreen leaves in this printer's config folder.
     pub helix: Option<&'a HelixFiles>,
+    /// What the matching backup leaves out of the config part; a backup that still holds
+    /// those files (one taken before it left them out) does not write them back.
+    pub leave_out: Option<&'a ConfigLeaveOut>,
 }
 
 /// How a backup taken on one firmware fits a printer running another: each keeps its own
@@ -1298,6 +1301,7 @@ pub async fn plan_restore(
         .filter(|f| {
             f.part != Part::Config
                 || !(is_database_file(&f.path, live_db.as_deref())
+                    || rules.leave_out.is_some_and(|l| l.leaves_out(&f.path))
                     || rules
                         .helix
                         .is_some_and(|h| h.leaves_out(&f.path, installed)))
