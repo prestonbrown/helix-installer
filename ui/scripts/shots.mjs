@@ -185,6 +185,7 @@ const shots = [
   ],
   ["backup-only", "backup_only", async (p) => (await tall(p), await backUp(p), p.getByText("Back up your printer").first().waitFor())],
   ["backed-up", "backed_up", async (p) => (await backUp(p), p.getByText("Your printer is backed up").waitFor())],
+  ["backed-up-printer", "backed_up_printer", async (p) => (await backUp(p), p.getByText("Your printer is backed up").waitFor())],
   ["restore-choose", "restore_choose", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-conflict", "restore_conflict", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-progress", "restore_progress", async (p) => (await tall(p), await restore(p), p.waitForSelector(".bar"))],

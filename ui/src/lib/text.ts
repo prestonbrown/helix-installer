@@ -121,9 +121,10 @@ export function finishScreen(
   const folder = kept.find((n) => n.path)?.path ?? null;
   if (task === "backup") {
     const made = keptLines.length > 0 || warnings.length > 0;
+    const onPrinter = kept.some((n) => n.on_printer);
     return {
       heading: made ? "Your printer is backed up" : "No backup was made",
-      lines: [...keptLines, "Nothing on your printer was changed."],
+      lines: [...keptLines, onPrinter ? "Nothing else on your printer was changed." : "Nothing on your printer was changed."],
       folder,
       warnings,
     };

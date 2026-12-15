@@ -1972,6 +1972,10 @@ mod local_shell {
             .join(&kept[0])
             .join("database/moonraker-sql.db")
             .is_file());
+        let notes = &r.state().finish_notes;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].on_printer, "{notes:?}");
+        assert!(notes[0].text.ends_with("on your printer"), "{notes:?}");
     }
 
     #[tokio::test]

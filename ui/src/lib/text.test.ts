@@ -219,6 +219,22 @@ describe("a backup run", () => {
     expect(s.folder).toBe("/b/k1-1");
     expect(finishScreen(null, null, "Creality K1", null, [], "backup").heading).toBe("No backup was made");
   });
+  it("says a backup written onto the printer is the only change there", () => {
+    const kept = [
+      {
+        step: 1,
+        text: "A backup of the printer config is in this folder on your printer",
+        warn: false,
+        path: "/g/.helix_backups/q2-1",
+        on_printer: true,
+      },
+    ];
+    const s = finishScreen(null, null, "QIDI Q2", null, kept, "backup");
+    expect(s.lines).toEqual([
+      "A backup of the printer config is in this folder on your printer.",
+      "Nothing else on your printer was changed.",
+    ]);
+  });
 });
 
 describe("the answers to a question", () => {

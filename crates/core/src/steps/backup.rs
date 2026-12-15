@@ -1329,6 +1329,7 @@ async fn answered(
             text: "No backup was made: you chose to continue without one".into(),
             warn: true,
             path: None,
+            on_printer: false,
         });
         return StepOutcome::Done;
     }
@@ -1443,9 +1444,11 @@ async fn copy(
             ctx.facts.remove(SKIPPED_FACT);
             let step = ctx.step;
             ctx.finish_notes.retain(|n| n.step != step);
+            let on_printer = matches!(job.dest, Place::Printer(_));
             let mut text = format!(
-                "A backup of the {} is in this folder",
-                parts_text(&record.parts)
+                "A backup of the {} is in this folder{}",
+                parts_text(&record.parts),
+                if on_printer { " on your printer" } else { "" }
             );
             if !record.left_out.is_empty() {
                 text.push_str(&format!(". Left out: {}", left_out_text(&record.left_out)));
@@ -1455,6 +1458,7 @@ async fn copy(
                 text,
                 warn: !record.left_out.is_empty(),
                 path: Some(at),
+                on_printer,
             });
             StepOutcome::Done
         }
@@ -1854,6 +1858,7 @@ async fn write_back(
                     text: text.clone(),
                     warn: true,
                     path: None,
+                    on_printer: false,
                 });
             }
             let mut text = format!("The backup was written back: {} files", job.written);
@@ -1871,6 +1876,7 @@ async fn write_back(
                 text,
                 warn: false,
                 path: None,
+                on_printer: false,
             });
             StepOutcome::Done
         }

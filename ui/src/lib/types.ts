@@ -198,6 +198,8 @@ export interface FinishNote {
   warn: boolean;
   /** A folder the line is about, shown on its own so it can be selected whole. */
   path?: string;
+  /** `path` is on the printer: the run wrote it there. */
+  on_printer?: boolean;
 }
 
 export interface AdvanceView {

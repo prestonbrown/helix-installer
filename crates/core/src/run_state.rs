@@ -138,6 +138,9 @@ pub struct FinishNote {
     /// A folder the line is about, shown on its own so it can be selected and copied whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// `path` is a folder on the printer: the run wrote it there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_printer: bool,
 }
 
 /// Why a run ended before its last step.

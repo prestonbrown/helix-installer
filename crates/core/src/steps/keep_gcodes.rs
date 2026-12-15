@@ -322,6 +322,7 @@ async fn put_back(ctx: &mut StepCtx<'_>, dir: &str, into: &str) -> StepOutcome {
             text,
             warn,
             path: None,
+            on_printer: false,
         });
     }
     StepOutcome::Done

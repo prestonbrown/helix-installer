@@ -344,6 +344,25 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       ],
     }),
   },
+  backed_up_printer: {
+    event: { event: "done" },
+    run: run({
+      ...q2Run,
+      step: 2,
+      total_steps: 2,
+      step_kind: null,
+      task: "backup",
+      finish_notes: [
+        {
+          step: 1,
+          text: "A backup of the print history and settings and printer config is in this folder on your printer",
+          warn: false,
+          path: "/home/mks/printer_data/gcodes/.helix_backups/qidi-20261215T112958Z",
+          on_printer: true,
+        },
+      ],
+    }),
+  },
   restore_choose: {
     event: {
       event: "need_input",
