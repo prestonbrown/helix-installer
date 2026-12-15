@@ -840,7 +840,7 @@ export function install(): void {
       case "pending_update":
         return null;
       case "app_info":
-        return { version: "0.1.0", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
+        return { version: "0.2.0", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
       case "printers":
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
