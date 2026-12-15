@@ -18,11 +18,13 @@
     whereLine,
     worksInstead,
   } from "../lib/candidates";
+  import { deleteQuestion, keptLine } from "../lib/backup";
   import Copyable from "../lib/Copyable.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
   import { session } from "../lib/session.svelte";
-  import type { CandidateView, PrinterView, Task } from "../lib/types";
+  import { sentence } from "../lib/text";
+  import type { CandidateView, KeptBackup, PrinterView, Task } from "../lib/types";
 
   let { onstart }: { onstart: (runId: string) => void } = $props();
 
@@ -42,11 +44,43 @@
   /** The network last searched when nothing on it answered. */
   let emptyNetwork = $state<string | null>(null);
 
+  /** Backups kept on each card's printer, by card key. */
+  let kept = $state<Record<string, KeptBackup[]>>({});
+  /** The kept backup whose delete is being asked about. */
+  let asking = $state<string | null>(null);
+  let keptError = $state<{ key: string; text: string } | null>(null);
+
+  /** Lists the backups kept on each printer that can restore one. A printer that cannot list
+   * them shows none. */
+  function loadKept(list: CandidateView[]) {
+    for (const c of list.filter((c) => c.restore_backup)) {
+      api
+        .printerBackups(c.key)
+        .then((l) => (kept = { ...kept, [c.key]: l }))
+        .catch(() => {});
+    }
+  }
+
+  async function deleteKept(key: string, path: string) {
+    busy = key;
+    keptError = null;
+    try {
+      kept = { ...kept, [key]: await api.deletePrinterBackup(key, path) };
+      asking = null;
+    } catch (e) {
+      const err = e as ApiError;
+      keptError = { key, text: err.kind === "not_deleted" ? `${err.message} ${sentence(err.detail)}` : err.message };
+    } finally {
+      busy = null;
+    }
+  }
+
   async function search() {
     searching = true;
     error = null;
     try {
       found = await api.discover();
+      loadKept(found);
     } catch (e) {
       error = e as ApiError;
     } finally {
@@ -109,6 +143,7 @@
       const typed = network.trim();
       const hits = await api.searchNetwork(typed);
       found = [...found.filter((f) => !hits.some((h) => h.key === f.key)), ...hits];
+      loadKept(hits);
       emptyNetwork = hits.length === 0 ? typed : null;
       mode = "list";
     } catch (e) {
@@ -219,6 +254,41 @@
               <ul class="tips muted small">
                 {#each noAnswerLines.checks as line}<li>{line}</li>{/each}
               </ul>
+            {/if}
+            {#if kept[c.key]?.length}
+              <div class="kept">
+                <p class="kept-head">Backups kept on this printer</p>
+                <p class="muted small">They take up space there until you delete them.</p>
+                <ul>
+                  {#each kept[c.key] as k (k.path)}
+                    <li>
+                      {#if asking === k.path}
+                        <div class="kept-ask">
+                          <p>{deleteQuestion(k)}</p>
+                          <code class="kept-folder">{k.path}</code>
+                          <div class="kept-actions">
+                            <button class="kept-delete" disabled={busy !== null} onclick={() => deleteKept(c.key, k.path)}>
+                              Delete it
+                            </button>
+                            <button disabled={busy !== null} onclick={() => (asking = null)}>Keep it</button>
+                          </div>
+                        </div>
+                      {:else}
+                        <span>{keptLine(k)}</span>
+                        <button
+                          class="link"
+                          disabled={busy !== null}
+                          onclick={() => {
+                            asking = k.path;
+                            keptError = null;
+                          }}>Delete</button
+                        >
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+                {#if keptError?.key === c.key}<p class="field-error" role="alert">{keptError.text}</p>{/if}
+              </div>
             {/if}
             {#if session.recordMode}
               <button class="link" onclick={() => recordPrinter(c)}>Record this printer</button>
@@ -443,6 +513,52 @@
   }
   .model-name {
     font-weight: 600;
+  }
+  .kept {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+  .kept-head {
+    font-weight: 600;
+    margin: 0;
+  }
+  .kept ul {
+    list-style: none;
+    margin: 0.25rem 0 0;
+    padding: 0;
+  }
+  .kept li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .kept-ask {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+  }
+  .kept-ask p {
+    margin: 0;
+  }
+  .kept-folder {
+    display: block;
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .kept-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .kept-delete {
+    color: var(--danger);
+    border-color: var(--danger);
   }
   .small {
     font-size: 0.85rem;

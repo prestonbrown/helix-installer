@@ -7,6 +7,7 @@ import type {
   AppInfo,
   CandidateView,
   Input,
+  KeptBackup,
   Task,
   PrinterView,
   RunSummary,
@@ -23,6 +24,7 @@ export type ErrorKind =
   | "storage"
   | "run_committed"
   | "moonraker_stopped"
+  | "not_deleted"
   | "unexpected";
 
 const MESSAGES: Record<ErrorKind, string> = {
@@ -42,6 +44,7 @@ const MESSAGES: Record<ErrorKind, string> = {
     "This install has already changed your printer, so it can't be put aside. Continue it to finish setting up the printer.",
   moonraker_stopped:
     "Moonraker is stopped on your printer. Continue to start it again before you put this aside.",
+  not_deleted: "The backup was not deleted.",
   unexpected: "The installer couldn't do that. Try again, or close the installer and open it again.",
 };
 
@@ -104,6 +107,11 @@ export const dismissRun = (runId: string) => call<void>("dismiss_run", { runId }
 export const forgetMoonraker = (runId: string) => call<boolean>("forget_moonraker", { runId });
 export const exportBundle = (runId: string, mask: boolean) =>
   call<string>("export_bundle", { runId, mask });
+/** The finished backups kept on this card's printer, newest first. */
+export const printerBackups = (candidateKey: string) => call<KeptBackup[]>("printer_backups", { candidateKey });
+/** Deletes one backup kept on the printer, then lists what is left. */
+export const deletePrinterBackup = (candidateKey: string, path: string) =>
+  call<KeptBackup[]>("delete_printer_backup", { candidateKey, path });
 export const recordPrinter = (candidateKey: string) =>
   call<string>("record_printer", { candidateKey });
 

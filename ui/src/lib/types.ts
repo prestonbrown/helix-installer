@@ -72,6 +72,15 @@ export interface BackupRoom {
   fits_small: boolean;
 }
 
+/** A finished backup kept on the printer, as its card lists it. */
+export interface KeptBackup {
+  /** The folder on the printer. */
+  path: string;
+  bytes: number;
+  created_unix: number;
+  parts: Part[];
+}
+
 export interface BackupOption {
   value: string;
   printer_name: string;

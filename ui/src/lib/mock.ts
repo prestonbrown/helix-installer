@@ -8,6 +8,7 @@ import { setHandler } from "./mock-core";
 import type {
   AdvanceView,
   CandidateView,
+  KeptBackup,
   PrinterView,
   RunEvent,
   RunInfo,
@@ -433,6 +434,27 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       moonraker_start_by_hand: "sudo systemctl start moonraker",
     }),
   },
+  restored_printer: {
+    event: { event: "done" },
+    run: run({
+      ...q2Run,
+      step: 2,
+      total_steps: 2,
+      step_kind: null,
+      committed: true,
+      task: "restore_backup",
+      finish_notes: [
+        { step: 1, text: "The backup was written back: 151 files", warn: false },
+        { step: 1, text: "The backup on your printer was deleted to free up its space", warn: false },
+        {
+          step: 1,
+          text: "A copy of it is still on this computer, in this folder",
+          warn: false,
+          path: "/home/sam/.local/share/helixscreen-installer/backups/qidi-20261215T112958Z",
+        },
+      ],
+    }),
+  },
   removed: {
     event: { event: "done" },
     run: run({
@@ -829,6 +851,22 @@ async function stagingPrinters(): Promise<PrinterView[]> {
   }));
 }
 
+/** The backups kept on the QIDI's card in `?screen=picker_kept`. */
+let keptOnQ2: KeptBackup[] = [
+  {
+    path: "/home/mks/printer_data/gcodes/.helix_backups/qidi-20261215T112958Z",
+    bytes: 1.64 * GB,
+    created_unix: 1797334198,
+    parts: ["database", "config", "gcodes"],
+  },
+  {
+    path: "/home/mks/printer_data/gcodes/.helix_backups/qidi-20261201T090412Z",
+    bytes: 52 * MB,
+    created_unix: 1796115852,
+    parts: ["database", "config"],
+  },
+];
+
 export function install(): void {
   const params = new URLSearchParams(location.search);
   const screen = params.get("screen") ?? "picker";
@@ -898,6 +936,11 @@ export function install(): void {
       }
       case "export_bundle":
         return BUNDLE;
+      case "printer_backups":
+        return screen === "picker_kept" && a.candidateKey === "SN-Q2" ? keptOnQ2 : [];
+      case "delete_printer_backup":
+        keptOnQ2 = keptOnQ2.filter((k) => k.path !== a.path);
+        return keptOnQ2;
       case "record_printer":
         return JSON.stringify({ model: "K1", serial: "<serial>", has_moonraker: true });
       case "plugin:opener|open_url":
