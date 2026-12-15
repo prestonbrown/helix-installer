@@ -7,7 +7,7 @@
 mod release_list;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for, Identified,
+    answers_as, backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for, Identified,
     StartState, GENERIC_REFUSE_DOC,
 };
 use helix_installer_core::lint::lint_with;
@@ -4354,4 +4354,87 @@ fn each_flashforge_restore_knows_helixscreens_own_settings() {
         let screen = helix.screen.expect(id);
         assert_eq!(screen.file, "mod_data/variables.cfg", "{id}");
     }
+}
+
+/// The facts a recipe's probes gather: what each Moonraker query reports, or an ssh or port
+/// probe's own fact.
+fn probed_keys(s: &Step) -> Vec<String> {
+    use helix_installer_core::manifest::{MoonrakerProbe, Probe};
+    use helix_installer_core::steps::probe::moonraker_facts;
+    match s.probe() {
+        Some(Probe::Moonraker { moonraker }) => {
+            let answer = match moonraker {
+                MoonrakerProbe::PrinterInfo => json!({"hostname": "h", "state": "ready"}),
+                MoonrakerProbe::SystemInfo => json!({"system_info": {
+                    "cpu_info": {"processor": "p", "model": "m"},
+                    "distribution": {"name": "d"},
+                    "available_services": []
+                }}),
+                MoonrakerProbe::UpdateStatus => {
+                    json!({"version_info": {"helixscreen": {"version": "v1"}}})
+                }
+                MoonrakerProbe::ObjectsList => json!({"objects": []}),
+            };
+            moonraker_facts(moonraker, &answer).into_keys().collect()
+        }
+        Some(Probe::Ssh { fact, .. }) | Some(Probe::TcpPort { fact, .. }) => vec![fact],
+        _ => vec![],
+    }
+}
+
+/// After the point of no return the runner sends a step only once the probes since the commit
+/// (or the last restart) identify the printer again. For each printer the fleet recorded, every
+/// recipe it can run probes enough of those facts before each later step that acts on it.
+#[test]
+fn every_step_after_the_commit_is_preceded_by_probes_that_identify_the_printer_again() {
+    let m = staging();
+    let mut checked = 0;
+    for name in [
+        "k1c_helper_script",
+        "ad5m_forgex",
+        "ad5x_forgex",
+        "pi3_mainsailos",
+        "qidi_box",
+        "k2_plus",
+        "cb1_voron",
+    ] {
+        let recorded = fleet(name);
+        for p in m.printers.iter().filter(|p| answers_as(&m, &p.id, &recorded)) {
+            let mut ids: Vec<&str> = p.recipes.iter().map(|c| c.recipe.as_str()).collect();
+            for sel in [&p.restore, &p.remove, &p.restore_backup, &p.backup]
+                .into_iter()
+                .flatten()
+            {
+                ids.extend(sel.recipes());
+            }
+            for id in ids {
+                let steps = &m.recipes[id];
+                let Some(commit) = steps.iter().position(Step::commits) else {
+                    continue;
+                };
+                let mut keys: Vec<String> = Vec::new();
+                for (i, s) in steps.iter().enumerate().skip(commit + 1) {
+                    match s {
+                        Step::Probe { .. } => keys.extend(probed_keys(s)),
+                        Step::WaitFor { .. } => keys.clear(),
+                        _ if s.acts_on_printer() => {
+                            let seen: Facts = recorded
+                                .iter()
+                                .filter(|(k, _)| keys.contains(k))
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect();
+                            assert!(
+                                answers_as(&m, &p.id, &seen),
+                                "{name}: {id} step {i} acts on the {} with only {keys:?} probed since the commit",
+                                p.id
+                            );
+                            checked += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked >= 5, "{checked}");
 }
