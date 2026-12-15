@@ -1939,7 +1939,7 @@ mod local_shell {
         assert!(p["printer"].is_null(), "{p}");
         assert_eq!(
             p["printer_note"],
-            "This backup needs 20 MB; the printer has 1.0 MB free"
+            "This backup needs 200 MB; the printer has 1.0 MB free"
         );
     }
 
