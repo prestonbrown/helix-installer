@@ -186,6 +186,12 @@ pub trait PrinterFs: Send {
     /// Stops Moonraker (`run` false) or starts it and waits until it answers (`run` true),
     /// by the recipe's own commands.
     async fn moonraker(&mut self, run: bool) -> Result<(), String>;
+
+    /// Checks everything a stop of Moonraker needs, with nothing sent yet that changes the
+    /// printer.
+    async fn may_stop_moonraker(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Free space in a folder on this computer.
@@ -625,6 +631,7 @@ pub struct BackupJob {
     pub bytes_done: u64,
     pub bytes_total: u64,
     record: BackupRecord,
+    left_partial: bool,
     moonraker: Hold,
 }
 
@@ -654,10 +661,14 @@ async fn stop_moonraker(fs: &mut dyn PrinterFs, hold: &mut Hold) -> Result<bool,
             Ok(false)
         }
         Hold::Stopping => {
-            fs.moonraker(false)
-                .await
-                .map_err(|e| format!("Moonraker could not be stopped: {e}"))?;
+            let not_stopped = |e| format!("Moonraker could not be stopped: {e}");
+            if let Err(e) = fs.may_stop_moonraker().await {
+                *hold = Hold::Running;
+                return Err(not_stopped(e));
+            }
+            // From here the stop may take effect even when it reports an error.
             *hold = Hold::Stopped;
+            fs.moonraker(false).await.map_err(not_stopped)?;
             Ok(true)
         }
     }
@@ -667,10 +678,7 @@ async fn stop_moonraker(fs: &mut dyn PrinterFs, hold: &mut Hold) -> Result<bool,
 /// job holding it, so the run keeps its marker and starts it later.
 async fn release_after_error(fs: &mut dyn PrinterFs, hold: &mut Hold, e: String) -> String {
     match *hold {
-        Hold::Running => e,
-        // The stop may have run before it failed: the run checks later whether Moonraker
-        // answers, and starts it if not.
-        Hold::Stopping => e,
+        Hold::Running | Hold::Stopping => e,
         Hold::Stopped => match fs.moonraker(true).await {
             Ok(()) => {
                 *hold = Hold::Running;
@@ -754,8 +762,14 @@ impl BackupJob {
             next: 0,
             bytes_done: 0,
             record,
+            left_partial: false,
             moonraker: Hold::Running,
         }
+    }
+
+    /// An unfinished copy could not be removed from the printer.
+    pub fn left_partial(&self) -> bool {
+        self.left_partial
     }
 
     /// Moonraker is stopped for this backup, or about to be.
@@ -780,6 +794,7 @@ impl BackupJob {
                 let mut e = release_after_error(fs, &mut self.moonraker, e).await;
                 if let Place::Printer(p) = &self.partial {
                     if let Err(left) = fs.remove_partial(p).await {
+                        self.left_partial = true;
                         e = format!("{e}; the unfinished copy {p} is left on the printer: {left}");
                     }
                 }
@@ -1548,6 +1563,8 @@ pub struct RestoreJob {
     db_checked: usize,
     /// The database was put back as it was after the restore failed.
     rolled_back: bool,
+    /// Moonraker could not be stopped, so the restore ended before it changed anything.
+    stop_failed: bool,
     next: usize,
     pub bytes_done: u64,
     pub bytes_total: u64,
@@ -1567,6 +1584,7 @@ impl RestoreJob {
             db_done: false,
             db_checked: 0,
             rolled_back: false,
+            stop_failed: false,
             next: 0,
             bytes_done: 0,
             bytes_total,
@@ -1598,7 +1616,7 @@ impl RestoreJob {
     /// How to put the database back, while the restore may have changed it and has not
     /// finished writing it.
     pub fn db_undo(&self) -> Option<DbUndo> {
-        if self.db_done || self.rolled_back || !self.touches_db() {
+        if self.db_done || self.rolled_back || self.stop_failed || !self.touches_db() {
             return None;
         }
         let moves = self.plan.db_moves.clone();
@@ -1627,6 +1645,11 @@ impl RestoreJob {
             .filter(|w| w.part == Part::Database)
             .count();
         files > 0 && self.db_checked == files
+    }
+
+    /// The restore failed before it changed anything: Moonraker could not be stopped.
+    pub fn stop_failed(&self) -> bool {
+        self.stop_failed
     }
 
     /// The restore failed and the database is as it was before it.
@@ -1675,7 +1698,9 @@ impl RestoreJob {
         fs: &mut dyn PrinterFs,
     ) -> Result<Option<(f32, String)>, String> {
         if !self.moved_db && self.touches_db() {
-            if !stop_moonraker(fs, &mut self.moonraker).await? {
+            let stopped = stop_moonraker(fs, &mut self.moonraker).await;
+            self.stop_failed = stopped.is_err();
+            if !stopped? {
                 return Ok(Some(self.progress()));
             }
             for (from, to) in &self.plan.db_moves {

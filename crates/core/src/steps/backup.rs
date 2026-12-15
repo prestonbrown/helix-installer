@@ -806,14 +806,19 @@ impl PrinterFs for SshFs<'_, '_> {
             .map_err(|e| format!("could not remove {path}: {e}"))
     }
 
-    async fn moonraker(&mut self, run: bool) -> Result<(), String> {
-        let Some(service) = self.service.clone() else {
-            return Err("the recipe does not say how to stop and start Moonraker".into());
-        };
-        if !run {
-            check_not_printing(self.ctx).await?;
+    async fn may_stop_moonraker(&mut self) -> Result<(), String> {
+        if self.service.is_none() {
+            return Err(NO_SERVICE.into());
         }
         // Known before the stop: finding it later asks Moonraker, which is gone by then.
+        self.part_dir(Part::Database).await?;
+        check_not_printing(self.ctx).await
+    }
+
+    async fn moonraker(&mut self, run: bool) -> Result<(), String> {
+        let Some(service) = self.service.clone() else {
+            return Err(NO_SERVICE.into());
+        };
         let db_dir = if run {
             None
         } else {
@@ -915,6 +920,8 @@ impl SshFs<'_, '_> {
         }
     }
 }
+
+const NO_SERVICE: &str = "the recipe does not say how to stop and start Moonraker";
 
 /// How long `database_released_script` waits for the database to be let go.
 const DB_RELEASE_WAIT_S: u32 = 45;
@@ -1400,9 +1407,17 @@ async fn copy(
         Err(e) => {
             job.discard();
             ctx.log(format!("backup failed: {e}"));
+            let help = if job.holds_moonraker() {
+                "Moonraker is not running on the printer. Try again starts it, then makes the \
+                 backup."
+            } else if job.left_partial() {
+                "The printer's own files are as they were. Try the backup again."
+            } else {
+                "Nothing was changed on the printer. Try the backup again."
+            };
             StepOutcome::Failed {
                 reason: format!("the backup did not finish: {e}"),
-                help: Some("Nothing was changed on the printer. Try the backup again.".into()),
+                help: Some(help.into()),
             }
         }
     }
@@ -1748,7 +1763,7 @@ async fn write_back(
             }
         }
     }
-    let kept_db = if ctx.kept_db.is_empty() && !job.rolled_back() {
+    let kept_db = if ctx.kept_db.is_empty() && !job.rolled_back() && !job.stop_failed() {
         mine
     } else {
         ctx.kept_db.clone()
@@ -1808,6 +1823,15 @@ async fn write_back(
         Err(e) => {
             ctx.log(format!("restore failed: {e}"));
             let help = match kept_db.first() {
+                _ if job.stop_failed() => Some(
+                    if job.holds_moonraker() {
+                        "Moonraker is not running on the printer. Try again starts it, then \
+                         writes the backup back."
+                    } else {
+                        "Nothing was changed on the printer. Try the restore again."
+                    }
+                    .into(),
+                ),
                 Some(k) => Some(format!(
                     "The printer's database from before the restore is kept as {k}."
                 )),

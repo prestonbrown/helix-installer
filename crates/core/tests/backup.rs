@@ -1985,7 +1985,89 @@ mod local_shell {
         );
     }
 
+    /// Moonraker ignores the stop: the wait for its database ends with it still open. What the
+    /// printer is left with, and what the user reads, follow whether it starts again.
+    #[tokio::test]
+    async fn a_moonraker_that_keeps_its_database_open_is_started_again_before_the_report() {
+        for starts in [true, false] {
+            let lab = Lab::new();
+            lab.moonraker_has_open(&lab.printer.join("database"));
+            lab.stub("sleep", "exit 0");
+            let mut recipe = lab.backup_recipe(json!(["computer"]));
+            if !starts {
+                recipe[1]["moonraker"]["start"] = json!("echo 'no such service' >&2; exit 1");
+            }
+            let mut r = lab.runner(recipe, Disk(vec![]));
+            backup_prompt(&settle(&mut r, None).await);
+            let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+            let Event::Failed { reason, help, .. } = &ev else {
+                panic!("{ev:?}")
+            };
+            let help = help.as_deref().unwrap_or_default();
+            assert!(reason.contains("still had its database open"), "{reason}");
+            assert_eq!(r.state().moonraker_stopped.is_some(), !starts);
+            assert_eq!(help.contains("Nothing was changed"), starts, "{help}");
+            if starts {
+                assert_eq!(lab.service_log(), "stop\nstart\n");
+            } else {
+                assert!(help.contains("Moonraker is not running"), "{help}");
+            }
+        }
+    }
+
+    /// A restore whose stop does not take leaves the live database alone, a journal Moonraker
+    /// made since the restore was planned included.
+    #[tokio::test]
+    async fn a_restore_that_cannot_stop_moonraker_changes_nothing() {
+        let lab = Lab::new();
+        let wal = lab.printer.join("database/moonraker-sql.db-wal");
+        std::fs::write(&wal, "backed up").unwrap();
+        let service = lab.service();
+        let mut r = restore_started_after(&lab, service, || {
+            std::fs::remove_file(&wal).unwrap();
+        })
+        .await;
+        std::fs::write(&wal, "live journal").unwrap();
+        lab.moonraker_has_open(&lab.printer.join("database"));
+        lab.stub("sleep", "exit 0");
+        let ev = settle(&mut r, None).await;
+        let Event::Failed { reason, help, .. } = &ev else {
+            panic!("{ev:?}")
+        };
+        assert!(reason.contains("still had its database open"), "{reason}");
+        let help = help.as_deref().unwrap_or_default();
+        assert!(help.contains("Nothing was changed"), "{help}");
+        assert_eq!(std::fs::read_to_string(&wal).unwrap(), "live journal");
+        assert!(kept_aside(&lab).is_empty());
+        assert!(lab.service_log().ends_with("stop\nstart\n"));
+    }
+
+    /// The print check comes before the stop: Moonraker keeps running and is not started again.
+    #[tokio::test]
+    async fn a_stop_that_is_not_sent_leaves_moonraker_alone() {
+        let lab = Lab::new();
+        let recipe = lab.backup_recipe(json!(["computer"]));
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        until_moonraker_held(&lab, &mut r).await;
+        lab.print_state("printing");
+        let ev = settle(&mut r, None).await;
+        assert!(
+            matches!(&ev, Event::Failed { help: Some(h), .. } if h.contains("Nothing was changed")),
+            "{ev:?}"
+        );
+        assert_eq!(lab.service_log(), "");
+        assert!(r.state().moonraker_stopped.is_none());
+    }
+
     impl Lab {
+        /// A command on the printer's PATH that does `body`.
+        fn stub(&self, name: &str, body: &str) {
+            use std::os::unix::fs::PermissionsExt;
+            let path = self.bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
         /// Moonraker runs with the database in `dir` open.
         fn moonraker_has_open(&self, dir: &Path) {
             let p = self.ssh.proc.as_ref().unwrap().join("700");
