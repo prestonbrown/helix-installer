@@ -1713,7 +1713,10 @@ mod local_shell {
         std::fs::create_dir_all(&live).unwrap();
         std::fs::write(live.join("moonraker-sql.db"), "live history").unwrap();
         lab.moonraker_has_open(&live);
-        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        let mut recipe = lab.backup_recipe(json!(["computer"]));
+        let proc = lab.ssh.proc.as_ref().unwrap();
+        recipe[1]["moonraker"]["stop"] = json!(format!("rm -r '{}/700'", proc.display()));
+        let mut r = lab.runner(recipe, Disk(vec![]));
         backup_prompt(&settle(&mut r, None).await);
         let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
         assert!(matches!(ev, Event::Done), "{ev:?}");
