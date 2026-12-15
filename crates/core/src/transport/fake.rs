@@ -303,6 +303,8 @@ struct SshState {
     jobs: HashMap<String, JobScript>,
     next_job: u32,
     drop_next_session_after: Option<u32>,
+    /// `connect` calls left that find the host unreachable, as while it restarts.
+    down_for: u32,
     connects: u32,
     sudo_password: Option<String>,
     job_pid: Option<u32>,
@@ -377,6 +379,10 @@ impl FakeSsh {
     pub fn drop_after(&self, n: u32) {
         lock(&self.state).drop_next_session_after = Some(n);
     }
+    /// The next `n` connects find the host unreachable, as while it restarts.
+    pub fn down_for(&self, n: u32) {
+        lock(&self.state).down_for = n;
+    }
     /// Every command passed to `exec` or `spawn_detached`.
     pub fn commands(&self) -> Vec<String> {
         lock(&self.state)
@@ -419,6 +425,10 @@ impl Ssh for FakeSsh {
     async fn connect(&self, host: &Host, login: &Login) -> Result<Box<dyn SshSession>> {
         let mut st = lock(&self.state);
         st.connects += 1;
+        if st.down_for > 0 {
+            st.down_for -= 1;
+            return Err(TransportError::Unreachable);
+        }
         if !st.accepted.iter().any(|(a, _, _)| *a == host.addr)
             && !st.keys.iter().any(|(a, _, _)| *a == host.addr)
         {

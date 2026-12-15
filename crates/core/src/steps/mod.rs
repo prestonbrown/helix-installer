@@ -120,12 +120,15 @@ pub struct Session {
         std::collections::HashMap<(String, String), crate::manifest::Artifact>,
     /// A backup or restore under way, or waiting on the user.
     pub(crate) backup: Option<backup::State>,
+    /// `ssh_login` found the printer not answering and showed that it waits for it.
+    pub(crate) waiting_back: bool,
 }
 
 impl Session {
     /// Called when a step becomes current or is retried.
     pub(crate) fn begin_step(&mut self) {
         self.defaults_tried = false;
+        self.waiting_back = false;
         self.prepared_install = None;
         if let Some(backup::State::Copying(job)) = self.backup.take() {
             job.discard();
