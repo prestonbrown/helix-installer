@@ -35,6 +35,9 @@ pub const FORMAT: u32 = 1;
 /// A printer's config and database often sit on a small overlay (/etc on a COSMOS CC1 has about
 /// 110 MB), so this keeps room for the printer's own logs and database, not a large margin.
 pub const HEADROOM: u64 = 20 * 1000 * 1000;
+/// Room a backup kept on the printer leaves free: it stays there for good and shares the disk
+/// with Moonraker's database and logs.
+pub const PRINTER_BACKUP_HEADROOM: u64 = 200 * 1000 * 1000;
 /// The printer's database files keep this suffix when a restore replaces them.
 pub const BEFORE_RESTORE: &str = ".before-restore";
 /// Bytes a backup or restore moves per runner call before it reports progress.
@@ -219,10 +222,15 @@ pub fn host_free(disk: &dyn HostDisk, dir: &Path) -> std::io::Result<u64> {
     }
 }
 
-/// What writing `bytes` to one filesystem needs free there, for a backup on this computer or
-/// the printer and for a restore: the bytes, a fifth more, and `HEADROOM`.
-pub fn space_need(bytes: u64) -> u64 {
-    bytes + bytes.div_ceil(5) + HEADROOM
+/// What writing `bytes` to one filesystem needs free there: the bytes, a fifth more, and
+/// `HEADROOM`. A backup kept on the printer (`Target::Printer`) leaves
+/// `PRINTER_BACKUP_HEADROOM`; a backup on the computer and every restore pass `Target::Computer`.
+pub fn space_need(bytes: u64, target: Target) -> u64 {
+    let headroom = match target {
+        Target::Printer => PRINTER_BACKUP_HEADROOM,
+        Target::Computer => HEADROOM,
+    };
+    bytes + bytes.div_ceil(5) + headroom
 }
 
 /// `n` bytes as a person reads them, in powers of 1000 like file managers show.
@@ -1444,7 +1452,7 @@ pub async fn plan_restore(
         e.0 += w.size;
     }
     for (mount, (bytes, free)) in by_fs {
-        let need = space_need(bytes);
+        let need = space_need(bytes, Target::Computer);
         if need > free {
             return Err(short_text(
                 "restore",
@@ -1772,9 +1780,17 @@ mod tests {
 
     #[test]
     fn need_adds_a_fifth_and_20_mb() {
-        assert_eq!(space_need(1_000_000_000), 1_200_000_000 + 20_000_000);
-        assert_eq!(space_need(0), 20_000_000);
-        assert_eq!(space_need(1), 2 + 20_000_000);
+        let on = |b| space_need(b, Target::Computer);
+        assert_eq!(on(1_000_000_000), 1_200_000_000 + 20_000_000);
+        assert_eq!(on(0), 20_000_000);
+        assert_eq!(on(1), 2 + 20_000_000);
+    }
+
+    #[test]
+    fn a_backup_kept_on_the_printer_needs_200_mb_beyond_a_fifth() {
+        let on = |b| space_need(b, Target::Printer);
+        assert_eq!(on(1_000_000_000), 1_200_000_000 + 200_000_000);
+        assert_eq!(on(0), 200_000_000);
     }
 
     #[test]

@@ -1244,8 +1244,8 @@ async fn rooms(
     let computer = Room::new(
         dir.display().to_string(),
         host_free(host.disk.as_ref(), &dir).ok(),
-        space_need(all),
-        space_need(small),
+        space_need(all, Target::Computer),
+        space_need(small, Target::Computer),
     );
     let Some(pdir) = spec
         .printer_dir
@@ -1274,7 +1274,12 @@ async fn rooms(
             )
         }
     };
-    let room = Room::new(place, Some(free), space_need(all), space_need(small));
+    let room = Room::new(
+        place,
+        Some(free),
+        space_need(all, Target::Printer),
+        space_need(small, Target::Printer),
+    );
     if !room.fits(Scope::DatabaseAndConfig) {
         let note = short_text("backup", room.need_small, "the printer", free);
         return (computer, None, Some(note));
