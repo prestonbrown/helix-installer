@@ -1,6 +1,8 @@
 //! What HelixScreen has in a printer's config folder, and what a restore does with it.
 
-use super::{join, sha256_bytes, tempfile_path, FileRecord, Found, Part, Place, PrinterFs, Write};
+use super::{
+    join, sha256_bytes, tempfile_path, within, FileRecord, Found, Part, Place, PrinterFs, Write,
+};
 use serde::{Deserialize, Serialize};
 
 /// What HelixScreen leaves in a printer's config folder that only works while it is installed.
@@ -11,9 +13,14 @@ use serde::{Deserialize, Serialize};
 pub struct HelixFiles {
     /// Files on the printer; HelixScreen is installed when any of them is there.
     pub installed: Vec<String>,
-    /// HelixScreen's own files and folders, relative to the config folder.
+    /// HelixScreen's own files and folders, relative to the config folder. They belong to the
+    /// version that put them there, so a backup's are never written back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payload: Vec<String>,
+    /// The user's HelixScreen settings inside `payload`: files and folders that are written back
+    /// while HelixScreen is installed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSetting>,
 }
@@ -34,6 +41,14 @@ pub struct ScreenSetting {
 pub struct ScreenLines {
     pub file: String,
     pub starts: Vec<String>,
+}
+
+impl HelixFiles {
+    /// Whether a restore leaves out `path`, a file in the config folder.
+    pub(super) fn leaves_out(&self, path: &str, installed: bool) -> bool {
+        let one_of = |list: &[String]| list.iter().any(|p| within(p, path));
+        one_of(&self.payload) && !(installed && one_of(&self.settings))
+    }
 }
 
 /// `line` starts as `start` does, spaces aside.

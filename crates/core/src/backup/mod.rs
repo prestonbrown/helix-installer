@@ -1242,14 +1242,10 @@ pub async fn plan_restore(
         let real = fs.resolve(&dir).await?;
         roots.insert(*part, (dir, real));
     }
-    let mut own: &[String] = &[];
     let mut installed = false;
     if let Some(helix) = rules.helix.filter(|_| roots.contains_key(&Part::Config)) {
         for p in &helix.installed {
             installed |= fs.stat(p).await?.is_some();
-        }
-        if !installed {
-            own = &helix.payload;
         }
     }
     let live_db = match roots.get(&Part::Config) {
@@ -1264,7 +1260,9 @@ pub async fn plan_restore(
         .filter(|f| {
             f.part != Part::Config
                 || !(is_database_file(&f.path, live_db.as_deref())
-                    || own.iter().any(|p| within(p, &f.path)))
+                    || rules
+                        .helix
+                        .is_some_and(|h| h.leaves_out(&f.path, installed)))
         })
         .collect();
     let mut targets = Vec::with_capacity(files.len());
