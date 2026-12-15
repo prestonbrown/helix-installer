@@ -2100,7 +2100,7 @@
       },
       {
         "type": "probe",
-        "ssh": "v=/opt/config/mod_data/variables.cfg ; p=/opt/config/printer.cfg ; if [ ! -s /opt/config/mod_data/helixscreen_prev_display ] && grep -Eq \"^[[:space:]]*display[[:space:]]*=[[:space:]]*'(STOCK|FEATHER|GUPPY)'\" \"$v\" 2>/dev/null && grep -Eq '^[[:space:]]*\\[include[[:space:]][^]]*/headless\\.cfg\\]' \"$p\" 2>/dev/null ; then echo yes ; else echo no ; fi",
+        "ssh": "v=/opt/config/mod_data/variables.cfg ; p=/opt/config/printer.cfg ; k='^[[:space:]]*display[[:space:]]*=' ; run= ; for i in stock:STOCK feather:FEATHER guppy:GUPPY headless:HEADLESS ; do grep -q \"^[[:space:]]*\\[include[[:space:]][^]]*/${i%%:*}\\.cfg\\]\" \"$p\" 2>/dev/null && { run=${i#*:} ; break ; } ; done ; if [ ! -f \"$v\" ] || [ -z \"$run\" ] ; then echo no ; elif ! grep -q \"$k\" \"$v\" ; then [ \"$run\" = HEADLESS ] && echo yes || echo no ; elif [ ! -s /opt/config/mod_data/helixscreen_prev_display ] && grep -Eq \"$k[[:space:]]*'(STOCK|FEATHER|GUPPY|HEADLESS)'\" \"$v\" && ! grep -q \"$k[[:space:]]*'$run'\" \"$v\" ; then echo yes ; else echo no ; fi",
         "fact": "forgex_reboot_pending"
       },
       {
@@ -2604,6 +2604,18 @@
         "type": "probe",
         "ssh": "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no",
         "fact": "helix_installed"
+      },
+      {
+        "type": "probe",
+        "ssh": "v=/usr/data/config/mod_data/variables.cfg ; p=/usr/data/config/printer.cfg ; k='^[[:space:]]*display[[:space:]]*=' ; run= ; for i in stock:STOCK feather:FEATHER guppy:GUPPY headless:HEADLESS ; do grep -q \"^[[:space:]]*\\[include[[:space:]][^]]*/${i%%:*}\\.cfg\\]\" \"$p\" 2>/dev/null && { run=${i#*:} ; break ; } ; done ; if [ ! -f \"$v\" ] || [ -z \"$run\" ] ; then echo no ; elif ! grep -q \"$k\" \"$v\" ; then [ \"$run\" = HEADLESS ] && echo yes || echo no ; elif [ ! -s /usr/data/config/mod_data/helixscreen_prev_display ] && grep -Eq \"$k[[:space:]]*'(STOCK|FEATHER|GUPPY|HEADLESS)'\" \"$v\" && ! grep -q \"$k[[:space:]]*'$run'\" \"$v\" ; then echo yes ; else echo no ; fi",
+        "fact": "forgex_reboot_pending"
+      },
+      {
+        "type": "require",
+        "fact": "forgex_reboot_pending",
+        "equals": "false",
+        "reason": "Forge-X switches the printer's screen only when it starts, and it has not restarted since its screen last changed. Reboot the printer, then try again.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
       {
         "type": "helix_install",
@@ -3448,7 +3460,7 @@
     "ad5x_forgex_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
       },
       {
         "type": "ssh_login",
@@ -3480,6 +3492,22 @@
         "uninstall": true,
         "commits": true,
         "dir": "/usr/data"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 900,
+        "message": "The printer is restarting so Forge-X's screen starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       }
     ],
     "cc1_remove": [
