@@ -1318,6 +1318,15 @@ pub async fn plan_restore(
             content: None,
         });
     }
+    if let (Some(_), false, Some((root, _))) = (rules.helix, installed, roots.get(&Part::Config)) {
+        if helix::drop_updater(fs, found, root, &mut writes).await? {
+            left_out.push(
+                "HelixScreen's entry in the Moonraker config was not written back: HelixScreen is \
+                 not installed"
+                    .into(),
+            );
+        }
+    }
     if let (Some(screen), Some((root, _))) = (
         rules.helix.and_then(|h| h.screen.as_ref()),
         roots.get(&Part::Config),

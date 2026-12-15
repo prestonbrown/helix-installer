@@ -196,3 +196,246 @@ pub(super) async fn keep_screen(
     }
     Ok(kept)
 }
+
+/// Whether `line` is the header of section `name`, as Moonraker reads one.
+fn is_header(line: &[u8], name: &str) -> bool {
+    let Some(rest) = line.strip_prefix(b"[") else {
+        return false;
+    };
+    let Some(end) = rest.iter().position(|b| *b == b']') else {
+        return false;
+    };
+    rest[..end].trim_ascii() == name.as_bytes()
+}
+
+const UPDATER: &str = "update_manager helixscreen";
+/// The same section as the installer switches it off: every line behind `#~ `, up to `OFF_END`.
+const OFF_START: &[u8] = b"#~ [update_manager helixscreen]";
+const OFF_END: &[u8] = b"#~ # end [update_manager helixscreen]";
+
+/// Drops the comment lines that end `out`, and one blank line above them: what HelixScreen's
+/// installer writes above its section.
+fn drop_comment_above(out: &mut Vec<&[u8]>) {
+    while out.last().is_some_and(|l| l.trim_ascii().starts_with(b"#")) {
+        out.pop();
+    }
+    if out.last().is_some_and(|l| l.trim_ascii().is_empty()) {
+        out.pop();
+    }
+}
+
+/// `conf` without `[update_manager helixscreen]`, on or switched off, and the comment above it.
+/// Blank and comment lines between its last option and the next section stay. `None` when it
+/// has no such section.
+fn without_updater(conf: &[u8]) -> Option<Vec<u8>> {
+    let all: Vec<&[u8]> = lines(conf).collect();
+    let mut out: Vec<&[u8]> = Vec::with_capacity(all.len());
+    let mut i = 0;
+    while i < all.len() {
+        let line = all[i];
+        let mut end = i;
+        if is_header(line, UPDATER) {
+            end = i + 1;
+            let body = all[end..].iter().take_while(|l| !l.starts_with(b"["));
+            for (n, l) in body.enumerate() {
+                let l = l.trim_ascii();
+                if !l.is_empty() && !l.starts_with(b"#") {
+                    end = i + n + 2;
+                }
+            }
+        } else if line.trim_ascii_end() == OFF_START {
+            // Only a whole block: one that was edited by hand is the user's.
+            let mut body = all[i + 1..].iter();
+            let last = body.position(|l| {
+                l.trim_ascii_end() == OFF_END || !l.starts_with(b"#~ ") || l.starts_with(b"#~ [")
+            });
+            if let Some(n) = last.filter(|n| all[i + 1 + n].trim_ascii_end() == OFF_END) {
+                end = i + n + 2;
+            }
+        }
+        if end > i {
+            drop_comment_above(&mut out);
+            i = end;
+        } else {
+            out.push(line);
+            i += 1;
+        }
+    }
+    (out.len() < all.len()).then(|| out.concat())
+}
+
+/// What an `[include ...]` line names, as written.
+fn included(line: &[u8]) -> Option<&str> {
+    let rest = line.strip_prefix(b"[include ")?;
+    let end = rest.iter().position(|b| *b == b']')?;
+    std::str::from_utf8(&rest[..end]).ok().map(str::trim)
+}
+
+/// `name`, as `file` includes it, relative to the config folder. `None` for a path that leads
+/// out of it.
+fn include_path(file: &str, name: &str) -> Option<String> {
+    let mut at: Vec<&str> = file.split('/').collect();
+    at.pop();
+    for part in name.split('/') {
+        match part {
+            "" if at.is_empty() => return None,
+            "" | "." => {}
+            ".." => {
+                at.pop()?;
+            }
+            p => at.push(p),
+        }
+    }
+    Some(at.join("/"))
+}
+
+/// Whether the path `name` fits `pattern`, whose `*` stands for any text inside one folder.
+fn fits(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((head, tail)) => name.strip_prefix(head).is_some_and(|rest| {
+            let folder = rest.find('/').unwrap_or(rest.len());
+            (0..=folder)
+                .filter(|n| rest.is_char_boundary(*n))
+                .any(|n| fits(tail, &rest[n..]))
+        }),
+    }
+}
+
+/// Takes HelixScreen's update entry out of the Moonraker config a restore writes, and says
+/// whether there was one: with HelixScreen not installed, Moonraker would offer an update of
+/// nothing. The files are `moonraker.conf` (a firmware's `user.moonraker.conf` too) and what
+/// they include. A file that held only the entry is left out together with its include, unless
+/// the printer has the file now.
+pub(super) async fn drop_updater(
+    fs: &mut dyn PrinterFs,
+    found: &Found,
+    config_dir: &str,
+    writes: &mut Vec<Write>,
+) -> Result<bool, String> {
+    let config = found.record.files.iter();
+    let config: Vec<&FileRecord> = config.filter(|f| f.part == Part::Config).collect();
+    let mut texts: Vec<(&str, Vec<u8>)> = Vec::new();
+    let mut read: Vec<&str> = config
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|p| p.ends_with("moonraker.conf"))
+        .collect();
+    while let Some(path) = read.pop() {
+        if texts.iter().any(|(p, _)| *p == path) {
+            continue;
+        }
+        let text = read_bytes(fs, &found.place.file(Part::Config, path)).await?;
+        for name in lines(&text).filter_map(included) {
+            let Some(pattern) = include_path(path, name) else {
+                continue;
+            };
+            let named = config.iter().map(|f| f.path.as_str());
+            read.extend(named.filter(|f| fits(&pattern, f)));
+        }
+        texts.push((path, text));
+    }
+
+    let written = |path: &str| {
+        let to = join(config_dir, path);
+        writes.iter().any(|w| w.to == to)
+    };
+    // Every include of `path` is a line of its own in a file this restore writes.
+    let includes_can_go = |path: &str| {
+        texts.iter().all(|(by, text)| {
+            lines(text)
+                .filter_map(|l| include_path(by, included(l)?))
+                .filter(|pattern| fits(pattern, path))
+                .all(|pattern| pattern == path && written(by))
+        })
+    };
+    let mut changed: Vec<&str> = Vec::new();
+    let mut gone: Vec<&str> = Vec::new();
+    let mut without: Vec<(&str, Vec<u8>)> = Vec::new();
+    for (path, text) in &texts {
+        let Some(rest) = without_updater(text).filter(|_| written(path)) else {
+            continue;
+        };
+        let only_it = rest.trim_ascii().is_empty() && !path.ends_with("moonraker.conf");
+        let to = join(config_dir, path);
+        if only_it && includes_can_go(path) && fs.stat(&to).await?.is_none() {
+            gone.push(path);
+        }
+        changed.push(path);
+        without.push((path, rest));
+    }
+    for (path, rest) in without {
+        if let Some(t) = texts.iter_mut().find(|(p, _)| *p == path) {
+            t.1 = rest;
+        }
+    }
+    let dropped = !changed.is_empty();
+    for (path, text) in &mut texts {
+        let kept: Vec<&[u8]> = lines(text)
+            .filter(|l| {
+                let file = included(l).and_then(|name| include_path(path, name));
+                !file.is_some_and(|f| gone.contains(&f.as_str()))
+            })
+            .collect();
+        let kept = kept.concat();
+        if kept.len() < text.len() {
+            *text = kept;
+            changed.push(path);
+        }
+    }
+    writes.retain(|w| !gone.iter().any(|g| w.to == join(config_dir, g)));
+    for (path, text) in texts.into_iter().filter(|(p, _)| changed.contains(p)) {
+        let to = join(config_dir, path);
+        if let Some(w) = writes.iter_mut().find(|w| w.to == to) {
+            backed_up(fs, w).await?;
+            write_instead(w, text);
+        }
+    }
+    Ok(dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stripped(conf: &str) -> Option<String> {
+        without_updater(conf.as_bytes()).map(|b| String::from_utf8(b).unwrap())
+    }
+
+    #[test]
+    fn the_update_entry_goes_with_its_comment_and_nothing_else_does() {
+        let written = "\n# HelixScreen Update Manager\n# NOTE: type: web\n\
+                       [update_manager helixscreen]\ntype: web\npath: /opt/helixscreen\n";
+        let off = "\n# HelixScreen Update Manager\n#~ [update_manager helixscreen]\n\
+                   #~ type: web\n#~ # end [update_manager helixscreen]\n";
+        let before = "[server]\nport: 7125\r\n# mine\n\n";
+        let after = "\n# about mainsail\n[update_manager mainsail]\ntype: web";
+        for entry in [written, off] {
+            assert_eq!(
+                stripped(&format!("{before}{entry}{after}")).as_deref(),
+                Some(format!("{before}{after}").as_str())
+            );
+            assert_eq!(stripped(entry).as_deref(), Some(""));
+        }
+        assert_eq!(stripped(&format!("{before}{after}")), None);
+        // Another client's section, and a switched-off block cut short by hand.
+        assert_eq!(stripped("[update_manager helixscreen2]\ntype: web\n"), None);
+        assert_eq!(
+            stripped("#~ [update_manager helixscreen]\n#~ type: web\n[server]\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn includes_are_found_from_the_file_that_names_them() {
+        assert_eq!(
+            include_path("mod/moonraker.conf", "../user/*.conf").as_deref(),
+            Some("user/*.conf")
+        );
+        assert_eq!(include_path("moonraker.conf", "../x.conf"), None);
+        assert_eq!(include_path("moonraker.conf", "/etc/x.conf"), None);
+        assert!(fits("user/*.conf", "user/helix.conf"));
+        assert!(!fits("user/*.conf", "user/old/helix.conf"));
+        assert!(!fits("*.conf", "helix.cfg"));
+    }
+}

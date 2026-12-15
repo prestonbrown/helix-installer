@@ -92,6 +92,7 @@ fn lint_at(m: &Manifest, asset_root: &Path, level: Level) -> Vec<LintError> {
         .collect();
 
     lint_app_version(m, &mut err);
+    lint_restore_knows_helix(m, &mut err);
 
     for (id, a) in &m.artifacts {
         if a.sha256.len() != 64
@@ -234,6 +235,21 @@ fn lint_backup_firmware(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, St
                     "has more than one restore_backup recipe, so every backup and restore names \
                      its firmware, but {name:?} does not"
                 ),
+            );
+        }
+    }
+}
+
+/// A restore leaves out what only works with HelixScreen there, so every one says how to tell.
+fn lint_restore_knows_helix(m: &Manifest, err: &mut impl FnMut(&str, String)) {
+    for (name, steps) in &m.recipes {
+        let blind = |s: &Step| matches!(s, Step::RestoreBackup { helix: None, .. });
+        if steps.iter().any(blind) {
+            err(
+                name,
+                "restore_backup has no helix.installed, so a restore without HelixScreen would \
+                 put its update entry back"
+                    .into(),
             );
         }
     }

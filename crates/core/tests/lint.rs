@@ -1086,9 +1086,18 @@ fn with_backups(version: &str) -> Value {
         {"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": true}
     ]);
     v["recipes"]["put_back"] = json!([
-        {"type": "restore_backup", "moonraker": service(), "commits": true}
+        {"type": "restore_backup", "moonraker": service(), "commits": true,
+         "helix": {"installed": ["/etc/init.d/S99helixscreen"]}}
     ]);
     v
+}
+
+#[test]
+fn a_restore_says_how_to_tell_whether_helixscreen_is_installed() {
+    let mut v = with_backups("0.2.0");
+    let restore = v["recipes"]["put_back"][0].as_object_mut().unwrap();
+    restore.remove("helix");
+    only(v, "no helix.installed");
 }
 
 /// `with_backups` plus a "Back up this printer" recipe made of `steps`.
@@ -1281,7 +1290,7 @@ fn restores_to_names_only_removal_recipes() {
 #[test]
 fn writing_a_backup_back_is_a_change_that_needs_the_commit() {
     let mut v = with_backups("0.2.0");
-    v["recipes"]["put_back"] = json!([{"type": "restore_backup", "moonraker": service()}]);
+    v["recipes"]["put_back"] = json!([{"type": "restore_backup", "moonraker": service(), "helix": {"installed": ["/etc/init.d/S99helixscreen"]}}]);
     only(v, "changes the printer but no step has commits: true");
 }
 

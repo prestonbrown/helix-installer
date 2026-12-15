@@ -879,6 +879,73 @@ async fn a_restore_puts_back_helixscreens_settings_and_never_its_program() {
     }
 }
 
+/// Without HelixScreen its update entry stays out of the Moonraker config, in whichever file
+/// it is; a file that held nothing else goes with its include. Every other byte is the backup's.
+#[tokio::test]
+async fn without_helixscreen_its_update_entry_is_not_restored() {
+    let entry = "\n# HelixScreen Update Manager\n[update_manager helixscreen]\ntype: web\n";
+    let main = "[server]\nport: 7125\n[include helix.conf]\n[include user/*.conf]\n";
+    let mine = "# mine\n[timelapse]\n";
+    let backed_up = [
+        ("moonraker.conf", format!("{main}{entry}")),
+        ("helix.conf", entry.to_string()),
+        ("user/mine.conf", format!("{mine}{entry}")),
+        ("user/only.conf", entry.to_string()),
+        // No file of Moonraker's.
+        ("notes.txt", entry.to_string()),
+    ];
+    let include = "[include helix.conf]\n";
+    let blank = Some(String::new());
+    let left = |main: String, helix: Option<String>| {
+        [
+            Some(main),
+            helix,
+            Some(mine.to_string()),
+            blank.clone(),
+            Some(entry.to_string()),
+        ]
+    };
+    let whole = backed_up.clone().map(|(_, text)| Some(text));
+    for (installed, helix_conf_there, want) in [
+        (false, false, left(main.replace(include, ""), None)),
+        // The printer has the file now: its include stays.
+        (false, true, left(main.into(), blank.clone())),
+        (true, false, whole),
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let mut p = MemPrinter::new();
+        for (file, text) in &backed_up {
+            p.put(&format!("{CFG}/{file}"), text.as_bytes(), 100);
+        }
+        let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+            .await
+            .unwrap();
+        for (file, _) in &backed_up {
+            p.m().files.remove(&format!("{CFG}/{file}"));
+        }
+        if helix_conf_there {
+            p.put(&format!("{CFG}/helix.conf"), b"[x]\n", 50);
+        }
+        let helix = helix_files("k1_restore_backup");
+        if installed {
+            p.put(&helix.installed[0], b"#!/bin/sh\n", 200);
+        }
+        let rules = RestoreRules {
+            helix: Some(&helix),
+            ..Default::default()
+        };
+        let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
+        assert_eq!(plan.left_out.is_empty(), installed, "{:?}", plan.left_out);
+        let mut job = RestoreJob::new(plan, false);
+        while job.tick(&mut p).await.unwrap().is_some() {}
+        for ((file, _), want) in backed_up.iter().zip(want) {
+            let got = p.read(&format!("{CFG}/{file}"));
+            let got = got.map(|b| String::from_utf8(b).unwrap());
+            assert_eq!(got, want, "{file} installed={installed} {helix_conf_there}");
+        }
+    }
+}
+
 /// A backup from before HelixScreen, put back while HelixScreen is installed: the next boot
 /// still starts HelixScreen, and the rest of the config is the backup's.
 #[tokio::test]

@@ -3378,7 +3378,12 @@
           "stop": "systemctl stop moonraker",
           "start": "systemctl start moonraker"
         },
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/systemd/system/helixscreen.service"
+          ]
+        }
       }
     ],
     "qidi_restore_backup": [
@@ -3403,7 +3408,12 @@
           "stop": "systemctl stop moonraker",
           "start": "systemctl start moonraker"
         },
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/systemd/system/helixscreen.service"
+          ]
+        }
       }
     ],
     "k2_restore_backup": [
@@ -3434,7 +3444,12 @@
           "stop": "/etc/init.d/moonraker stop",
           "start": "/etc/init.d/moonraker start"
         },
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/S99helixscreen"
+          ]
+        }
       }
     ],
     "k1_restore_backup": [
@@ -3454,7 +3469,12 @@
           "stop": "/etc/init.d/S56moonraker_service stop",
           "start": "/etc/init.d/S56moonraker_service start"
         },
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/S99helixscreen"
+          ]
+        }
       }
     ],
     "ad5x_forgex_remove": [
@@ -3792,7 +3812,12 @@
           "stop": "/etc/init.d/moonraker stop",
           "start": "/etc/init.d/moonraker start"
         },
-        "commits": true
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/helixscreen"
+          ]
+        }
       }
     ],
     "ad5x_forgex_restore_backup": [
