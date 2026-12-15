@@ -1214,6 +1214,10 @@ async fn a_database_in_another_format_than_the_printers_is_refused_before_anythi
 /// the printers' Linux userland (busybox or GNU `stat`, `df`, `sha256sum`), so they run only where
 /// this computer's shell is Linux too.
 #[cfg(target_os = "linux")]
+#[path = "support/script.rs"]
+mod script;
+
+#[cfg(target_os = "linux")]
 mod local_shell {
     use super::*;
     use helix_installer_core::backup::HostDisk;
@@ -1390,7 +1394,6 @@ mod local_shell {
         /// What curl and wget on the printer get from Moonraker's `print_stats` query; `None`
         /// fails, as when the tool is missing or Moonraker refuses this host.
         fn local_query(&self, curl: Option<&str>, wget: Option<&str>) {
-            use std::os::unix::fs::PermissionsExt;
             for (tool, state) in [("curl", curl), ("wget", wget)] {
                 let body = match state {
                 Some(s) => format!(
@@ -1399,8 +1402,7 @@ mod local_shell {
                 None => "#!/bin/sh\nexit 7\n".into(),
             };
                 let path = self.bin.join(tool);
-                std::fs::write(&path, body).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                super::script::write_script(&path, &body);
             }
         }
 
@@ -1416,16 +1418,13 @@ mod local_shell {
         /// The printer's `df` reports `free_kb` available for every folder.
         fn printer_free_kb(&self, free_kb: u64) {
             let df = self.bin.join("df");
-            std::fs::write(
+            super::script::write_script(
                 &df,
-                format!(
+                &format!(
                     "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
                  echo \"/dev/mmcblk0p7 9999999 1 {free_kb} 1% /\"\n"
                 ),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
+            );
         }
 
         fn env(&self) -> Env {
@@ -1961,17 +1960,14 @@ mod local_shell {
         let lab = Lab::new();
         let sudo_log = lab.printer.join("sudo.log");
         let sudo = lab.bin.join("sudo");
-        std::fs::write(
+        super::script::write_script(
             &sudo,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ \"$1\" = -n ] || exit 1\nshift\n[ \"$1\" = true ] && exit 0\n\
                  echo \"$*\" >> '{}'\nexec \"$@\"\n",
                 sudo_log.display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let mut recipe = lab.backup_recipe(json!(["computer"]));
         recipe[0]["logins"] = json!([{"user": "pi", "password": "pw"}]);
         let mut r = lab.runner(recipe, Disk(vec![]));
@@ -2089,10 +2085,8 @@ mod local_shell {
     impl Lab {
         /// A command on the printer's PATH that does `body`.
         fn stub(&self, name: &str, body: &str) {
-            use std::os::unix::fs::PermissionsExt;
             let path = self.bin.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            super::script::write_script(&path, &format!("#!/bin/sh\n{body}\n"));
         }
 
         /// Moonraker runs with the database in `dir` open.
@@ -2354,13 +2348,10 @@ mod local_shell {
     /// backup's, so the one it replaced stays.
     #[tokio::test]
     async fn a_restored_database_the_printer_cannot_check_leaves_the_old_one_kept() {
-        use std::os::unix::fs::PermissionsExt;
         let lab = Lab::new();
         let mut r = restore_started(&lab, lab.service()).await;
         // What the check reads on a printer without the tool.
-        let tool = lab.bin.join("sha256sum");
-        std::fs::write(&tool, "#!/bin/sh\necho none\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        lab.stub("sha256sum", "echo none");
         let ev = settle(&mut r, None).await;
         assert!(matches!(ev, Event::Done), "{ev:?}");
         let first = format!("moonraker-sql.db{BEFORE_RESTORE}");

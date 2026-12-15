@@ -2,6 +2,9 @@
 
 #[path = "support/release_list.rs"]
 mod release_list;
+#[cfg(unix)]
+#[path = "support/script.rs"]
+mod script;
 
 use async_trait::async_trait;
 use helix_installer_core::bundle::support_bundle;
@@ -2227,7 +2230,8 @@ struct ProbeRun {
     stdout: String,
     ran_binary: bool,
     took: Duration,
-    /// Every `sleep` the probe started, and whether it still ran once the probe returned.
+    /// Every `sleep` the probe started, and whether it still ran `SLEEP_GONE_WITHIN` after the
+    /// probe returned.
     sleeps_alive: Vec<bool>,
 }
 
@@ -2277,7 +2281,6 @@ fn run_version_probe_with(
     busybox_applets: &[&str],
     running: Running,
 ) -> ProbeRun {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let stubs = dir.path().join("stubs");
     let tree = dir.path().join("helixscreen");
@@ -2287,8 +2290,7 @@ fn run_version_probe_with(
     std::fs::create_dir_all(tree.join("bin")).unwrap();
     let exe = tree.join("bin").join(running.name);
     let script = |path: &std::path::Path, body: String| {
-        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script::write_script(path, &format!("#!/bin/sh\n{body}\n"));
     };
     let mut process = None;
     let pid = if running.name == "helix-screen" && running.exe_readable {
@@ -2296,8 +2298,6 @@ fn run_version_probe_with(
     } else {
         // A shell whose argv[0] names the binary, so `/proc/<pid>/cmdline` points at it. Not a
         // link to sleep: a multi-call coreutils (uutils) picks its tool by argv[0] and exits.
-        // Not a copy: a file this process just wrote can still be open for writing in a child
-        // another test is forking, and exec refuses it (ETXTBSY).
         use std::os::unix::process::CommandExt;
         let child = std::process::Command::new("/bin/sh")
             .arg0(&exe)
@@ -2348,6 +2348,7 @@ fn run_version_probe_with(
         .output()
         .unwrap();
     let took = started.elapsed();
+    let returned = std::time::Instant::now();
     if let Some(mut child) = process {
         let _ = child.kill();
         let _ = child.wait();
@@ -2356,11 +2357,13 @@ fn run_version_probe_with(
         .unwrap_or_default()
         .lines()
         .map(|pid| {
-            std::process::Command::new("kill")
-                .args(["-0", pid])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
+            while is_running(pid) {
+                if returned.elapsed() > SLEEP_GONE_WITHIN {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
         })
         .collect();
     ProbeRun {
@@ -2369,6 +2372,20 @@ fn run_version_probe_with(
         took,
         sleeps_alive,
     }
+}
+
+/// How long a killed `sleep` may take to be gone: the kernel ends it, and init reaps it, after
+/// the probe that killed it has returned. Shorter than any `sleep` left to run on.
+#[cfg(unix)]
+const SLEEP_GONE_WITHIN: Duration = Duration::from_secs(2);
+
+#[cfg(unix)]
+fn is_running(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[cfg(unix)]
