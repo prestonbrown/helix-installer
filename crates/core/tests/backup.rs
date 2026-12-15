@@ -1388,6 +1388,7 @@ mod local_shell {
             };
             lab.print_state("standby");
             lab.local_query(None, None);
+            lab.moonraker_has_open(&lab.printer.join("database"));
             lab
         }
 
@@ -1442,9 +1443,33 @@ mod local_shell {
         fn service(&self) -> Value {
             let log = self.printer.join("service.log");
             json!({
-                "stop": format!("echo stop >> '{}'", log.display()),
-                "start": format!("echo start >> '{}'", log.display()),
+                "stop": format!("echo stop >> '{}'; {}", log.display(), self.moonraker_ends()),
+                "start": format!("echo start >> '{}'; {}", log.display(), self.moonraker_begins()),
             })
+        }
+
+        /// The process whose files `moonraker_has_open` lists.
+        fn moonraker_process(&self) -> PathBuf {
+            self.ssh.proc.as_ref().unwrap().join("700")
+        }
+
+        /// What a stop and a start of Moonraker do to its process.
+        fn moonraker_ends(&self) -> String {
+            let proc = self.ssh.proc.as_ref().unwrap().display().to_string();
+            format!("mv '{proc}/700' '{proc}/stopped'")
+        }
+
+        /// A stop command that Moonraker does not follow.
+        fn ignored_stop(&self) -> String {
+            format!(
+                "echo stop >> '{}'",
+                self.printer.join("service.log").display()
+            )
+        }
+
+        fn moonraker_begins(&self) -> String {
+            let proc = self.ssh.proc.as_ref().unwrap().display().to_string();
+            format!("[ ! -d '{proc}/stopped' ] || mv '{proc}/stopped' '{proc}/700'")
         }
 
         fn runner(&self, recipe: Value, disk: Disk) -> Runner {
@@ -1977,19 +2002,21 @@ mod local_shell {
         let through_sudo = std::fs::read_to_string(&sudo_log).unwrap_or_default();
         assert!(through_sudo.contains("echo stop"), "{through_sudo:?}");
         assert!(through_sudo.contains("echo start"), "{through_sudo:?}");
+        // So does the wait for the database: another user's open files show only to root.
+        assert!(through_sudo.contains("held()"), "{through_sudo:?}");
     }
 
     #[tokio::test]
     async fn the_database_is_copied_only_after_moonraker_has_exited() {
         // A stop command that returns at once (start-stop-daemon -K on a K1) while Moonraker
         // still holds its database open and writes it on the way out.
-        let mut lab = Lab::new();
-        lab.ssh.proc = None;
+        let lab = Lab::new();
         let db = lab.printer.join("database/moonraker-sql.db");
         let mut recipe = lab.backup_recipe(json!(["computer"]));
         recipe[1]["moonraker"]["stop"] = json!(format!(
-            "sh -c 'exec 3>>\"$1\"; sleep 1; echo last-write >&3' stopping '{}' >/dev/null 2>&1 &",
-            db.display()
+            "{{ sleep 1; echo last-write >> '{}'; {}; }} >/dev/null 2>&1 &",
+            db.display(),
+            lab.moonraker_ends()
         ));
         let mut r = lab.runner(recipe, Disk(vec![]));
         backup_prompt(&settle(&mut r, None).await);
@@ -2014,9 +2041,9 @@ mod local_shell {
     async fn a_moonraker_that_keeps_its_database_open_is_started_again_before_the_report() {
         for starts in [true, false] {
             let lab = Lab::new();
-            lab.moonraker_has_open(&lab.printer.join("database"));
             lab.stub("sleep", "exit 0");
             let mut recipe = lab.backup_recipe(json!(["computer"]));
+            recipe[1]["moonraker"]["stop"] = json!(lab.ignored_stop());
             if !starts {
                 recipe[1]["moonraker"]["start"] = json!("echo 'no such service' >&2; exit 1");
             }
@@ -2045,13 +2072,13 @@ mod local_shell {
         let lab = Lab::new();
         let wal = lab.printer.join("database/moonraker-sql.db-wal");
         std::fs::write(&wal, "backed up").unwrap();
-        let service = lab.service();
+        let mut service = lab.service();
+        service["stop"] = json!(lab.ignored_stop());
         let mut r = restore_started_after(&lab, service, || {
             std::fs::remove_file(&wal).unwrap();
         })
         .await;
         std::fs::write(&wal, "live journal").unwrap();
-        lab.moonraker_has_open(&lab.printer.join("database"));
         lab.stub("sleep", "exit 0");
         let ev = settle(&mut r, None).await;
         let Event::Failed { reason, help, .. } = &ev else {
@@ -2091,10 +2118,65 @@ mod local_shell {
 
         /// Moonraker runs with the database in `dir` open.
         fn moonraker_has_open(&self, dir: &Path) {
-            let p = self.ssh.proc.as_ref().unwrap().join("700");
+            let p = self.moonraker_process();
+            let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(p.join("fd")).unwrap();
             std::fs::write(p.join("cmdline"), "python3\0/srv/moonraker/moonraker.py\0").unwrap();
             std::os::unix::fs::symlink(dir.join("moonraker-sql.db"), p.join("fd/9")).unwrap();
+        }
+    }
+
+    /// The database folder is looked up as root when the login cannot see Moonraker's open
+    /// files, and is never guessed when root cannot see them either, or finds no Moonraker.
+    #[tokio::test]
+    async fn a_login_that_cannot_see_moonrakers_files_looks_through_sudo_or_refuses() {
+        use std::os::unix::fs::PermissionsExt;
+        let hidden = std::fs::Permissions::from_mode(0o000);
+        for (sudo_sees, runs) in [(true, true), (false, true), (true, false)] {
+            let lab = Lab::new();
+            let live = lab.printer.join("elsewhere/database");
+            std::fs::create_dir_all(&live).unwrap();
+            std::fs::write(live.join("moonraker-sql.db"), "live history").unwrap();
+            lab.moonraker_has_open(&live);
+            let fd = lab.moonraker_process().join("fd");
+            std::fs::set_permissions(&fd, hidden.clone()).unwrap();
+            if !runs {
+                std::fs::remove_dir(&fd).unwrap_or_default();
+                std::fs::write(lab.moonraker_process().join("cmdline"), "sh\0").unwrap();
+            }
+            let see = if sudo_sees {
+                format!("chmod 700 '{}' 2>/dev/null", fd.display())
+            } else {
+                ":".into()
+            };
+            lab.stub(
+                "sudo",
+                &format!("shift; [ \"$1\" = true ] && exit 0; {see}; exec \"$@\""),
+            );
+            let mut recipe = lab.backup_recipe(json!(["computer"]));
+            recipe[0]["logins"] = json!([{"user": "pi", "password": "pw"}]);
+            let mut r = lab.runner(recipe, Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            if sudo_sees && runs {
+                backup_prompt(&ev);
+                let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+                assert!(matches!(ev, Event::Done), "{ev:?}");
+                let kept = r.state().finish_notes[0].path.clone().unwrap();
+                let db = Path::new(&kept).join("database/moonraker-sql.db");
+                assert_eq!(std::fs::read_to_string(db).unwrap(), "live history");
+            } else {
+                let Event::Failed { reason, .. } = &ev else {
+                    panic!("{ev:?}")
+                };
+                let why = if runs {
+                    "cannot be seen"
+                } else {
+                    "no Moonraker process"
+                };
+                assert!(reason.contains(why), "{reason}");
+                assert_eq!(lab.service_log(), "");
+            }
+            let _ = std::fs::set_permissions(&fd, std::fs::Permissions::from_mode(0o700));
         }
     }
 

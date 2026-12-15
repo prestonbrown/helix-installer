@@ -3,7 +3,7 @@
 //! `backup` and `restore_backup`: the steps around `crate::backup`, with the printer reached
 //! over SSH (files, free space, mounts) and Moonraker (its file roots and database folder).
 
-use super::printing::{self, PrintState, PRINTING_HELP};
+use super::printing::{self, PrintState, MOONRAKER_ARG, PRINTING_HELP};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
@@ -16,6 +16,7 @@ use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
 use crate::runner::{unix_secs, Input, Prompt};
 use crate::transport::ssh_russh::sh_quote;
+use crate::transport::ExecOutput;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -287,7 +288,7 @@ pub fn db_dir_script(data: &str, legacy: Option<&str>, proc: &str) -> String {
          if [ ! -e \"$d/moonraker-sql.db\" ] && [ -f \"$l/data.mdb\" ] && \
          [ \"$(readlink -f \"$l\")\" != \"$(readlink -f \"$d\" 2>/dev/null)\" ]; then \
          custom=0; for f in {proc}/[0-9]*/cmdline; do \
-         tr '\\000' '\\n' < \"$f\" 2>/dev/null | awk '/moonraker[.]py$/ || /^moonraker$/ {{ m = 1 }} \
+         tr '\\000' '\\n' < \"$f\" 2>/dev/null | awk -v re='{MOONRAKER_ARG}' '$0 ~ re {{ m = 1 }} \
          /^(-d|--datapath)/ {{ d = 1 }} END {{ exit !(m && d) }}' && {{ custom=1; break; }}; done; \
          [ $custom = 0 ] && d=$l; fi; \
          printf '%s\\n' \"$d\"",
@@ -297,24 +298,26 @@ pub fn db_dir_script(data: &str, legacy: Option<&str>, proc: &str) -> String {
     )
 }
 
+/// Exit code of `open_db_dir_script` when Moonraker runs and this login cannot see its files.
+const BLIND: i32 = 3;
+
 /// Prints the folder the running Moonraker has its database open in: `expected` when it is that
 /// one, by whatever path, else the folder the open file is in. Moonraker keeps its database open
 /// for as long as it runs, so `expected` holding nothing Moonraker has open means it is the
-/// wrong folder, and with no other to name this fails. `expected` stands when no Moonraker runs,
-/// or when this login cannot see another user's open files. `proc` is where the running
-/// processes are listed.
+/// wrong folder, and with no other to name this fails. Prints nothing when no Moonraker runs,
+/// and exits `BLIND` when this login cannot see a Moonraker's open files. `proc` is where the
+/// running processes are listed.
 pub fn open_db_dir_script(expected: &str, proc: &str) -> String {
     format!(
         "d={}; seen=; blind=; open=; many=; \
          for p in {}/[0-9]*; do \
-         tr '\\000' '\\n' < \"$p/cmdline\" 2>/dev/null | \
-         grep -Eq '/moonraker[.]py$|^moonraker([.]py)?$' || continue; \
+         tr '\\000' '\\n' < \"$p/cmdline\" 2>/dev/null | grep -Eq '{MOONRAKER_ARG}' || continue; \
          ls \"$p/fd/\" >/dev/null 2>&1 || {{ blind=1; continue; }}; seen=1; \
          for f in \"$p\"/fd/*; do l=$(readlink \"$f\" 2>/dev/null); \
          case \"$l\" in */moonraker-sql.db|*/data.mdb) ;; *) continue;; esac; o=${{l%/*}}; \
          if [ \"$o\" = \"$d\" ] || [ \"$o\" -ef \"$d\" ]; then printf '%s\\n' \"$d\"; exit 0; fi; \
          [ -n \"$open\" ] && [ \"$open\" != \"$o\" ] && many=1; open=$o; done; done; \
-         if [ -n \"$blind\" ] || [ -z \"$seen\" ]; then printf '%s\\n' \"$d\"; exit 0; fi; \
+         [ -n \"$blind\" ] && exit {BLIND}; [ -z \"$seen\" ] && exit 0; \
          if [ -z \"$many\" ] && [ -n \"$open\" ] && [ -d \"$open\" ]; then \
          printf '%s\\n' \"$open\"; exit 0; fi; \
          echo \"Moonraker is running, but not on the database in $d, and the folder it uses \
@@ -618,16 +621,10 @@ impl PrinterFs for SshFs<'_, '_> {
                     Some(d) => d,
                     None => self.usual_db_dir().await?,
                 };
-                let out = self
-                    .sh(&open_db_dir_script(&expected, "/proc"), LONG)
+                let found = self
+                    .open_db_dir(expected)
                     .await
                     .map_err(|e| format!("could not find Moonraker's database folder: {e}"))?;
-                let found = out.trim_end_matches('\n').to_string();
-                if found != expected {
-                    self.ctx.log(format!(
-                        "Moonraker has its database open in {found}, not in {expected}"
-                    ));
-                }
                 self.found_db = Some(found.clone());
                 Ok(found)
             }
@@ -832,29 +829,9 @@ impl PrinterFs for SshFs<'_, '_> {
             Some(self.part_dir(Part::Database).await?)
         };
         let cmd = if run { &service.start } else { &service.stop };
-        // With no password to give, sudo needs none; a login that is not root still needs it
-        // to stop a system service.
-        let as_root = self.ctx.login().is_some_and(|l| l.user == "root");
-        let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
-            (Ok(s), None) if as_root => s.exec(cmd, None, SHORT).await,
-            (Ok(s), None) => {
-                let line = format!("sudo -n sh -c {}", sh_quote(cmd));
-                s.exec(&line, None, SHORT).await
-            }
-            (Ok(s), Some(pw)) => {
-                let line = format!("sudo -S -p '' sh -c {}", sh_quote(cmd));
-                s.exec(&line, Some(format!("{pw}\n").as_bytes()), SHORT)
-                    .await
-            }
-            (Err(e), _) => Err(e),
-        };
-        match ran {
-            Ok(out) if out.exit == 0 => {}
-            Ok(out) => return Err(format!("exit {}: {}", out.exit, out.stderr.trim())),
-            Err(e) => {
-                self.ctx.drop_ssh();
-                return Err(e.to_string());
-            }
+        let out = self.exec_as_root(cmd, SHORT).await?;
+        if out.exit != 0 {
+            return Err(format!("exit {}: {}", out.exit, out.stderr.trim()));
         }
         if !run {
             return match db_dir {
@@ -880,6 +857,83 @@ impl PrinterFs for SshFs<'_, '_> {
 }
 
 impl SshFs<'_, '_> {
+    /// Runs `cmd` as root: as it is for a root login, else through sudo.
+    async fn exec_as_root(&mut self, cmd: &str, wait: Duration) -> Result<ExecOutput, String> {
+        // With no password to give, sudo needs none; a login that is not root still needs it.
+        let as_root = self.ctx.login().is_some_and(|l| l.user == "root");
+        let ran = match (self.ctx.ssh().await, self.sudo_password.clone()) {
+            (Ok(s), None) if as_root => s.exec(cmd, None, wait).await,
+            (Ok(s), None) => {
+                let line = format!("sudo -n sh -c {}", sh_quote(cmd));
+                s.exec(&line, None, wait).await
+            }
+            (Ok(s), Some(pw)) => {
+                let line = format!("sudo -S -p '' sh -c {}", sh_quote(cmd));
+                s.exec(&line, Some(format!("{pw}\n").as_bytes()), wait)
+                    .await
+            }
+            (Err(e), _) => Err(e),
+        };
+        ran.map_err(|e| {
+            self.ctx.drop_ssh();
+            e.to_string()
+        })
+    }
+
+    /// The folder the running Moonraker has its database open in, looked for as root when this
+    /// login cannot see. `expected` is the recipe's folder, else the one Moonraker's own rule
+    /// gives; only the recipe's stands when no Moonraker process is found.
+    async fn open_db_dir(&mut self, expected: String) -> Result<String, String> {
+        let script = open_db_dir_script(&expected, "/proc");
+        let ran = match self.ctx.ssh().await {
+            Ok(s) => s.exec(&script, None, LONG).await,
+            Err(e) => Err(e),
+        };
+        let mut out = ran.map_err(|e| {
+            self.ctx.drop_ssh();
+            e.to_string()
+        })?;
+        let mut who = "";
+        let missing = |o: &ExecOutput| o.exit == BLIND || (o.exit == 0 && o.stdout.is_empty());
+        if missing(&out) && self.ctx.login().is_some_and(|l| l.user != "root") {
+            out = self.exec_as_root(&script, LONG).await?;
+            who = ", seen through sudo";
+        }
+        let found = out.stdout.trim_end_matches('\n');
+        match out.exit {
+            0 if !found.is_empty() => {
+                let not = if found == expected {
+                    String::new()
+                } else {
+                    format!(", not in {expected}")
+                };
+                self.ctx.log(format!(
+                    "Moonraker has its database open in {found}{not}{who}"
+                ));
+                Ok(found.to_string())
+            }
+            0 if self.db_dir.is_some() => {
+                self.ctx.log(format!(
+                    "no Moonraker process was found, so its database is taken to be in {expected}, \
+                     this firmware's folder"
+                ));
+                Ok(expected)
+            }
+            0 => Err("no Moonraker process was found to ask which folder it uses".into()),
+            BLIND => Err(format!("Moonraker's open files cannot be seen{}", {
+                if who.is_empty() {
+                    ""
+                } else {
+                    ", not even through sudo"
+                }
+            })),
+            exit => Err(match out.stderr.trim() {
+                "" => format!("exit {exit}"),
+                said => said.to_string(),
+            }),
+        }
+    }
+
     /// The database folder by Moonraker's own rule (`db_dir_script`).
     async fn usual_db_dir(&mut self) -> Result<String, String> {
         let legacy = self
@@ -903,27 +957,14 @@ impl SshFs<'_, '_> {
     /// A stop command may return while Moonraker still writes its database on the way out
     /// (start-stop-daemon -K returns once the signal is sent).
     async fn database_released(&mut self, db_dir: &str) -> Result<(), String> {
-        let ran = match self.ctx.ssh().await {
-            Ok(s) => {
-                s.exec(
-                    &database_released_script(db_dir, "/proc", DB_RELEASE_WAIT_S),
-                    None,
-                    LONG,
-                )
-                .await
-            }
-            Err(e) => Err(e),
-        };
-        match ran {
-            Ok(out) if out.exit == 0 => Ok(()),
-            Ok(_) => Err(format!(
+        // As root: another user's open files are hidden from this login.
+        let script = database_released_script(db_dir, "/proc", DB_RELEASE_WAIT_S);
+        match self.exec_as_root(&script, LONG).await?.exit {
+            0 => Ok(()),
+            _ => Err(format!(
                 "Moonraker still had its database open {DB_RELEASE_WAIT_S} seconds after it was \
                  stopped"
             )),
-            Err(e) => {
-                self.ctx.drop_ssh();
-                Err(e.to_string())
-            }
         }
     }
 }
@@ -934,8 +975,8 @@ const NO_SERVICE: &str = "the recipe does not say how to stop and start Moonrake
 const DB_RELEASE_WAIT_S: u32 = 45;
 
 /// Exits 0 once no open file descriptor of the processes listed in `proc` points into
-/// `db_dir`, 1 after `wait_s` seconds. A chrooted Moonraker may have the database open by a second path to the same folder,
-/// so a database file open elsewhere is compared by device and inode.
+/// `db_dir`, 1 after `wait_s` seconds. A chrooted Moonraker may have the
+/// database open by a second path to the same folder, so a database file open elsewhere is compared by device and inode.
 fn database_released_script(db_dir: &str, proc: &str, wait_s: u32) -> String {
     format!(
         "db={}; held() {{ for f in {}/[0-9]*/fd/*; do \
@@ -2274,14 +2315,16 @@ mod printer_shell {
         fs::write(stale.join("data.mdb"), "old").unwrap();
         fs::write(live.join("moonraker-sql.db"), "live").unwrap();
 
-        // No Moonraker runs: the expected folder stands.
-        assert_eq!(open_db_dir(&stale, &proc).unwrap(), stale.to_str().unwrap());
+        // No Moonraker runs: there is no folder to name.
+        assert_eq!(open_db_dir(&stale, &proc).unwrap(), "");
 
         // Another program's database says nothing about Moonraker's.
         process(&proc, 1, "sqlite3\0x\0", &[&live.join("moonraker-sql.db")]);
-        assert_eq!(open_db_dir(&stale, &proc).unwrap(), stale.to_str().unwrap());
+        assert_eq!(open_db_dir(&stale, &proc).unwrap(), "");
 
-        process(&proc, 2, MOONRAKER, &[&live.join("moonraker-sql.db")]);
+        // As COSMOS starts it.
+        let module = "/usr/bin/python3\0-m\0moonraker.moonraker\0-d\0/etc/klipper\0";
+        process(&proc, 2, module, &[&live.join("moonraker-sql.db")]);
         assert_eq!(open_db_dir(&stale, &proc).unwrap(), live.to_str().unwrap());
         assert_eq!(open_db_dir(&live, &proc).unwrap(), live.to_str().unwrap());
 
