@@ -159,6 +159,28 @@
       "backup": "qidi_backup"
     },
     {
+      "id": "k2_systemd_image",
+      "name": "Creality K2 on a community firmware image",
+      "photo": "printers/creality-k2.png",
+      "identify": [
+        {
+          "cpu_arch": "armv7l",
+          "klipper_objects": {
+            "contains": "motor_control"
+          },
+          "os_distribution": {
+            "prefix": "Buildroot"
+          }
+        }
+      ],
+      "recipes": [],
+      "fallback": {
+        "refuse": true,
+        "doc": "https://helixscreen.org/guide/install-k2/"
+      },
+      "refused": true
+    },
+    {
       "id": "k2",
       "name": "Creality K2 / K2 Plus / K2 Pro",
       "photo": "printers/creality-k2.png",

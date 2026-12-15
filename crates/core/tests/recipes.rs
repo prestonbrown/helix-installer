@@ -4200,3 +4200,36 @@ fn every_printer_with_a_removal_can_be_backed_up_alone_as_its_removal_backs_it_u
     }
     assert!(seen >= 11, "{seen}");
 }
+
+/// The lab's K2 Plus runs a community systemd image (Buildroot), not Creality's OpenWrt
+/// firmware: the stock K2 recipes would stop Moonraker through an init script it lacks and
+/// write units over its own. It is refused with the K2 guide, in staging and in the published
+/// list alike, whether or not HelixScreen is on it; a stock K2 still gets its recipes.
+#[test]
+fn a_k2_on_the_community_systemd_image_is_refused_with_the_k2_guide() {
+    for m in [staging(), published()] {
+        let mut community = fleet("k2_plus_community");
+        for installed in [true, false] {
+            if !installed {
+                community.remove("helix_installed");
+            }
+            match identify(&m, &community) {
+                Identified::Refuse {
+                    printer_id, doc, ..
+                } => {
+                    assert_eq!(printer_id.as_deref(), Some("k2_systemd_image"));
+                    assert_eq!(doc, "https://helixscreen.org/guide/install-k2/");
+                }
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+            assert!(
+                matches!(identify_as(&m, "k2", &community), Identified::Refuse { .. }),
+                "picking K2 by hand does not get around it"
+            );
+        }
+        assert!(matches!(
+            identify(&m, &fleet("k2_plus")),
+            Identified::Recipe { ref printer_id, .. } if printer_id == "k2"
+        ));
+    }
+}

@@ -76,6 +76,7 @@
         "qidi_install": "qidi_update"
       }
     },
+    "k2_systemd_image": {},
     "k2": {
       "recipes": [
         "k2_update"
