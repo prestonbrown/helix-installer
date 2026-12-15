@@ -2,7 +2,7 @@
 
 //! The signed manifest that carries every piece of printer knowledge the installer acts on.
 
-use crate::backup::{HelixFiles, Part, Service, Target};
+use crate::backup::{safe_relative, ConfigLeaveOut, HelixFiles, Part, Service, Target};
 use crate::cache::sha256_hex;
 use crate::fs_atomic::write_atomic;
 use crate::manifest_sig::verify_signature;
@@ -652,6 +652,9 @@ pub enum Step {
         /// was taken on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         firmware: Option<String>,
+        /// Software in the config folder the config part leaves out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leave_out: Option<ConfigLeaveOut>,
         #[serde(default)]
         commits: bool,
     },
@@ -841,8 +844,11 @@ impl Step {
                 printer_dir,
                 moonraker,
                 db_dir,
+                leave_out,
                 ..
             } => {
+                let unsafe_path =
+                    |l: &ConfigLeaveOut| l.paths.iter().chain(&l.keep).any(|p| !safe_relative(p));
                 if parts.is_empty() || targets.is_empty() {
                     Some("backup needs at least one part and one target")
                 } else if targets.contains(&Target::Printer) != printer_dir.is_some() {
@@ -855,6 +861,8 @@ impl Step {
                     Some("backup's db_dir is an absolute path")
                 } else if db_dir.is_none() && moonraker.as_ref().is_some_and(runs_in_chroot) {
                     Some(CHROOT_DB_DIR)
+                } else if leave_out.as_ref().is_some_and(unsafe_path) {
+                    Some("backup's leave_out names plain paths inside the config folder")
                 } else {
                     None
                 }

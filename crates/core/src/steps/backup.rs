@@ -8,9 +8,10 @@ use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
     self, firmware_fit, host_backups, host_free, host_need, human_bytes, plan_restore,
-    printer_backups, printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord, DbUndo,
-    FileEntry, FirmwareFit, Found, FreeSpace, HelixFiles, HostDisk, Origin, Part, PartSize, Place,
-    PrinterFs, RestoreJob, RestorePlan, RestoreRules, Scope, Service, Survey, Target, Tick,
+    printer_backups, printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord,
+    ConfigLeaveOut, DbUndo, FileEntry, FirmwareFit, Found, FreeSpace, HelixFiles, HostDisk, Origin,
+    Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, RestoreRules, Scope, Service,
+    Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -195,6 +196,7 @@ pub struct Spec<'s> {
     /// The firmware this recipe is for, on a printer with more than one.
     pub firmware: Option<&'s str>,
     pub helix: Option<&'s HelixFiles>,
+    pub leave_out: Option<&'s ConfigLeaveOut>,
 }
 
 /// `PrinterFs` over the run's SSH session and Moonraker.
@@ -1062,6 +1064,7 @@ pub(crate) async fn restart_held_moonraker(
         db_dir: None,
         firmware: None,
         helix: None,
+        leave_out: None,
     };
     let mut fs = SshFs::new(ctx, &spec, sudo_password.clone());
     let undone = match &hold.db_undo {
@@ -1214,7 +1217,7 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
             }
         }
     }
-    let survey = match backup::survey(&mut fs, spec.parts, spec.printer_dir).await {
+    let survey = match backup::survey(&mut fs, spec.parts, spec.printer_dir, spec.leave_out).await {
         Ok(s) => s,
         Err(e) => {
             return StepOutcome::Failed {

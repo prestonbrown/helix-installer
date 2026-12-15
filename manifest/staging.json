@@ -3256,7 +3256,28 @@
           "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
         },
-        "firmware": "Forge-X"
+        "firmware": "Forge-X",
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
+        }
       },
       {
         "type": "helix_install",
@@ -3312,7 +3333,12 @@
           "start": "chroot /data/.mod/.zmod /etc/init.d/S65moonraker start"
         },
         "db_dir": "/opt/config/mod_data/database",
-        "firmware": "ZMOD"
+        "firmware": "ZMOD",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
       },
       {
         "type": "wait_for",
@@ -3355,7 +3381,12 @@
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
         },
-        "db_dir": "/usr/data/config/mod_data/database"
+        "db_dir": "/usr/data/config/mod_data/database",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
       },
       {
         "type": "wait_for",
@@ -3514,6 +3545,27 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
         }
       },
       {
@@ -3663,6 +3715,11 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
         }
       },
       {
@@ -4090,7 +4147,12 @@
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
         },
-        "db_dir": "/usr/data/config/mod_data/database"
+        "db_dir": "/usr/data/config/mod_data/database",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
       }
     ],
     "ad5x_forgex_backup": [
@@ -4121,6 +4183,27 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
         }
       }
     ],
@@ -4153,7 +4236,28 @@
           "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
           "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
         },
-        "firmware": "Forge-X"
+        "firmware": "Forge-X",
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
+        }
       }
     ],
     "ad5m_zmod_backup": [
@@ -4181,7 +4285,12 @@
           "start": "chroot /data/.mod/.zmod /etc/init.d/S65moonraker start"
         },
         "db_dir": "/opt/config/mod_data/database",
-        "firmware": "ZMOD"
+        "firmware": "ZMOD",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
       }
     ],
     "u1_backup": [
@@ -4259,6 +4368,11 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
         }
       }
     ]

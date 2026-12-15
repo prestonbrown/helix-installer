@@ -6,9 +6,9 @@
 
 use async_trait::async_trait;
 use helix_installer_core::backup::{
-    host_backups, plan_restore, printer_backups, BackupJob, FileEntry, Found, FreeSpace,
-    HelixFiles, Origin, Part, Place, PrinterFs, RestoreJob, RestoreRules, Scope, Survey, Tick,
-    BEFORE_RESTORE, RECORD_NAME,
+    host_backups, plan_restore, printer_backups, BackupJob, ConfigLeaveOut, FileEntry, Found,
+    FreeSpace, HelixFiles, Origin, Part, Place, PrinterFs, RestoreJob, RestoreRules, Scope, Survey,
+    Tick, BEFORE_RESTORE, RECORD_NAME,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -296,7 +296,7 @@ fn origin() -> Origin {
 const ALL: [Part; 3] = [Part::Database, Part::Config, Part::Gcodes];
 
 async fn survey_of(p: &mut MemPrinter) -> Survey {
-    helix_installer_core::backup::survey(p, &ALL, Some(".helix-backups"))
+    helix_installer_core::backup::survey(p, &ALL, Some(".helix-backups"), None)
         .await
         .unwrap()
 }
@@ -1124,7 +1124,7 @@ async fn the_config_part_never_holds_a_database_kept_inside_the_config_folder() 
         .any(|f| f.part == Part::Database && f.path == "moonraker-sql.db"));
 
     // A config-only backup leaves it out too.
-    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None)
+    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None, None)
         .await
         .unwrap();
     assert!(
@@ -1133,6 +1133,40 @@ async fn the_config_part_never_holds_a_database_kept_inside_the_config_folder() 
             .iter()
             .all(|f| !f.path.contains("database")),
         "{s:?}"
+    );
+}
+
+/// A mod's config folder holds the mod's own tree and HelixScreen's program: the config part
+/// leaves both out and keeps the user's config and HelixScreen settings.
+#[tokio::test]
+async fn the_config_part_leaves_out_software_and_keeps_the_settings_inside_it() {
+    let (mut p, _) = nested_db_printer();
+    for (path, bytes) in [
+        ("mod/.bin/busybox", &b"program"[..]),
+        ("mod/macros/start.cfg", b"mod macro"),
+        ("mod_data/helixscreen/bin/helix-screen", b"program"),
+        ("mod_data/helixscreen/config/settings.json", b"{}"),
+        ("modules/user.cfg", b"user"),
+    ] {
+        p.put(&format!("{CFG}/{path}"), bytes, 100);
+    }
+    let leave_out = ConfigLeaveOut {
+        paths: vec!["mod".into(), "mod_data/helixscreen".into()],
+        keep: vec!["mod_data/helixscreen/config/settings.json".into()],
+    };
+    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None, Some(&leave_out))
+        .await
+        .unwrap();
+    let paths: Vec<&str> = s.parts[0].files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "macros/start.cfg",
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/variables.cfg",
+            "modules/user.cfg",
+            "printer.cfg",
+        ]
     );
 }
 
@@ -1337,12 +1371,12 @@ async fn a_backup_whose_database_part_holds_no_files_is_not_restored() {
 async fn an_empty_database_folder_is_refused_and_no_backup_is_made() {
     let mut p = MemPrinter::new();
     p.m().files.retain(|path, _| !path.starts_with(DB));
-    let err = helix_installer_core::backup::survey(&mut p, &ALL, None)
+    let err = helix_installer_core::backup::survey(&mut p, &ALL, None, None)
         .await
         .unwrap_err();
     assert!(err.contains("holds no files"), "{err}");
     // Without the database part, the rest is still backed up.
-    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None).await;
+    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None, None).await;
     assert!(s.is_ok(), "{s:?}");
 }
 

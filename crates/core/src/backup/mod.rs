@@ -337,12 +337,36 @@ fn empty_db(dir: &str) -> String {
     )
 }
 
+/// Software a reinstall puts back that sits in the printer's config folder: a mod's own tree,
+/// HelixScreen's program. A backup's config part leaves `paths` out, all but the user's files
+/// inside them named in `keep`. Paths are relative to the config folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigLeaveOut {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
+}
+
+impl ConfigLeaveOut {
+    pub fn leaves_out(&self, path: &str) -> bool {
+        left_out_of(&self.paths, &self.keep, path)
+    }
+}
+
+/// `path` is within one of `paths` and not within one of `keep`.
+fn left_out_of(paths: &[String], keep: &[String], path: &str) -> bool {
+    let one_of = |list: &[String]| list.iter().any(|p| within(p, path));
+    one_of(paths) && !one_of(keep)
+}
+
 /// Lists every part the recipe names. The gcodes listing leaves out `printer_dir`, where
-/// backups kept on the printer live.
+/// backups kept on the printer live, and the config listing what `leave_out` names.
 pub async fn survey(
     fs: &mut dyn PrinterFs,
     parts: &[Part],
     printer_dir: Option<&str>,
+    leave_out: Option<&ConfigLeaveOut>,
 ) -> Result<Survey, String> {
     let mut out = Vec::new();
     let mut ordered = parts.to_vec();
@@ -355,6 +379,9 @@ pub async fn survey(
         if part == Part::Config {
             let live_db = fs.database_under(&dir).await?;
             files.retain(|f| !is_database_file(&f.path, live_db.as_deref()));
+            if let Some(l) = leave_out {
+                files.retain(|f| !l.leaves_out(&f.path));
+            }
         }
         // A database kept aside by an earlier restore is not part of the printer's state.
         files.retain(|f| part != Part::Database || !f.path.contains(BEFORE_RESTORE));

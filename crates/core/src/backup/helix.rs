@@ -1,7 +1,8 @@
 //! What HelixScreen has in a printer's config folder, and what a restore does with it.
 
 use super::{
-    join, sha256_bytes, tempfile_path, within, FileRecord, Found, Part, Place, PrinterFs, Write,
+    join, left_out_of, sha256_bytes, tempfile_path, FileRecord, Found, Part, Place, PrinterFs,
+    Write,
 };
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +47,8 @@ pub struct ScreenLines {
 impl HelixFiles {
     /// Whether a restore leaves out `path`, a file in the config folder.
     pub(super) fn leaves_out(&self, path: &str, installed: bool) -> bool {
-        let one_of = |list: &[String]| list.iter().any(|p| within(p, path));
-        one_of(&self.payload) && !(installed && one_of(&self.settings))
+        let keep: &[String] = if installed { &self.settings } else { &[] };
+        left_out_of(&self.payload, keep, path)
     }
 }
 

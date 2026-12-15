@@ -5,6 +5,7 @@
 
 #[path = "support/release_list.rs"]
 mod release_list;
+use helix_installer_core::backup::ConfigLeaveOut;
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
     answers_as, backup_for, identify, identify_as, remove_for, restore_backup_for, restore_for,
@@ -4264,6 +4265,51 @@ fn each_removal_backs_up_the_database_folder_its_printer_uses() {
         });
         assert_eq!(db_dir, Some(want.map(String::from)), "{id}");
     }
+}
+
+/// A Forge-X or Z-Mod config folder holds the mod's own tree, and on Forge-X HelixScreen's
+/// program: every removal's backup leaves out what its restore never writes back, keeping the
+/// HelixScreen settings the restore does. Other printers' config folders hold only config.
+#[test]
+fn mod_printers_back_up_config_without_the_software_in_it() {
+    let m = staging();
+    let restore_helix = |id: &str| {
+        m.recipes[id]
+            .iter()
+            .find_map(|s| match s {
+                Step::RestoreBackup { helix, .. } => helix.clone(),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut seen = 0;
+    for (id, steps) in m.recipes.iter().filter(|(id, _)| id.ends_with("_remove")) {
+        let Some(leave_out) = steps.iter().find_map(|s| match s {
+            Step::Backup { leave_out, .. } => Some(leave_out.clone()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let want = match id.as_str() {
+            "ad5m_remove" | "ad5x_forgex_remove" => {
+                let h = restore_helix(&id.replace("_remove", "_restore_backup"));
+                let mut paths = vec!["mod".to_string()];
+                paths.extend(h.payload);
+                Some(ConfigLeaveOut {
+                    paths,
+                    keep: h.settings,
+                })
+            }
+            "ad5m_zmod_remove" | "ad5x_remove" | "creator5_remove" => Some(ConfigLeaveOut {
+                paths: vec!["mod".into()],
+                keep: vec![],
+            }),
+            _ => None,
+        };
+        seen += usize::from(want.is_some());
+        assert_eq!(leave_out, want, "{id}");
+    }
+    assert_eq!(seen, 5);
 }
 
 /// "Back up this printer" takes the backup the printer's removal takes (parts, targets, space
