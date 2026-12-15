@@ -7,7 +7,7 @@
 //   E2E_APP      the app binary (target/debug/helix_installer_app)
 //   E2E_HOST     the printer's address, found by discovery or typed in by hand
 //   E2E_TASK     install (default: the card's Install or Update button), remove, restore_backup,
-//                or look: print the printer's card and press nothing
+//                backup (Back up this printer), or look: print the printer's card and press nothing
 //   E2E_MODEL    the start of the model's name to pick when typing the address in (default
 //                "Klipper host")
 //   E2E_MODEL_ID the model to answer "Which model is this?" or "Which printer is this?" with
@@ -52,7 +52,7 @@ const NETWORK = process.env.E2E_NETWORK ?? "";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 if (!USE_KEY && !PASSWORD) fail("no password: set E2E_PW_VAR, or E2E_KEY=1");
-if (!["install", "remove", "restore_backup", "look"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
+if (!["install", "remove", "restore_backup", "backup", "look"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
 if (!["computer", "printer"].includes(BACKUP)) fail(`unknown E2E_BACKUP ${BACKUP}`);
 if (!["all", "database_and_config"].includes(SCOPE)) fail(`unknown E2E_BACKUP_SCOPE ${SCOPE}`);
 mkdirSync(SHOTS, { recursive: true });
@@ -197,6 +197,7 @@ async function startFrom(text) {
       install: "contains(@class,'primary')",
       remove: "normalize-space(.)='Remove HelixScreen'",
       restore_backup: "normalize-space(.)='Restore from a backup'",
+      backup: "normalize-space(.)='Back up this printer'",
     }[TASK];
     let buttons = await find(`${card}//div[contains(@class,'go')]//button[${label}]`);
     if (buttons.length === 0 && TASK === "install" && MODEL_ID) {
@@ -434,7 +435,7 @@ async function main() {
         } else if (heading === "Your printer needs your password") {
           if (text.includes("didn't accept")) fail("the printer refused the sudo password");
           await sudo();
-        } else if (heading === "Back up your printer first") {
+        } else if (heading === "Back up your printer first" || heading === "Back up your printer") {
           await backup(text);
         } else if (heading === "Which backup should go back on the printer?") {
           await chooseBackup(text);
@@ -454,7 +455,7 @@ async function main() {
           await pressPrimary("confirm", text);
         } else if (prompt === "ask") {
           await answer(heading, text);
-        } else if (text.includes("Getting the install ready")) {
+        } else if (/Getting (the install )?ready/.test(text)) {
           await shot("getting-ready");
         } else if (await find("//section//div[contains(@class,'bar')]").then((b) => b.length > 0)) {
           await shot(`progress-${slug(heading)}`);
