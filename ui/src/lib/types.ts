@@ -79,6 +79,8 @@ export interface KeptBackup {
   bytes: number;
   created_unix: number;
   parts: Part[];
+  /** False when the app holds no SSH login to this printer, which a delete needs. */
+  can_delete: boolean;
 }
 
 export interface BackupOption {

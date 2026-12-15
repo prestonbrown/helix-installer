@@ -166,12 +166,28 @@ async function searchNetwork() {
   await click((await find("//button[normalize-space(.)='Search this network']"))[0]);
 }
 
+const SEARCH_DONE = (t) => t.includes("Choose your printer") && !t.includes("Looking for printers");
+/** How long, and how often, a run on a known printer searches again while it is rebooting. */
+const BACK_WAIT_MS = 90_000;
+const BACK_POLL_MS = 3_000;
+
+/** Searches again every few seconds until `HOST` is listed, for a printer that is still booting. */
+async function waitForPrinterBack(text) {
+  const end = Date.now() + BACK_WAIT_MS;
+  while (!text.includes(HOST) && Date.now() < end) {
+    log(`discovery did not list ${HOST}; waiting for your printer to come back`);
+    await sleep(BACK_POLL_MS);
+    const again = await find("//button[normalize-space(.)='Search again']");
+    if (again.length !== 1) break;
+    await click(again[0]);
+    text = await waitFor("the printer search to finish", SEARCH_DONE, 90_000);
+  }
+  return text;
+}
+
 async function pickPrinter() {
-  let text = await waitFor(
-    "the printer search to finish",
-    (t) => t.includes("Choose your printer") && !t.includes("Looking for printers"),
-    90_000,
-  );
+  let text = await waitFor("the printer search to finish", SEARCH_DONE, 90_000);
+  if (TASK !== "install") text = await waitForPrinterBack(text);
   if (!text.includes(HOST) && NETWORK) {
     await searchNetwork();
     text = await waitFor(

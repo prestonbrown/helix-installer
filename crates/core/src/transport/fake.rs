@@ -33,6 +33,8 @@ struct MoonrakerState {
     /// Answers `printer_info` gives in turn, the last one repeated; `None` is unreachable.
     printer_info_script: HashMap<String, std::collections::VecDeque<Option<Value>>>,
     json_script: HashMap<(String, String), std::collections::VecDeque<Option<Value>>>,
+    /// HTTP statuses `get_json` answers with by (addr, path).
+    json_status: HashMap<(String, String), u16>,
     printer_info_calls: HashMap<String, u32>,
     /// `printer_info` calls left that find the host restarting (unreachable), per address.
     down_for: HashMap<String, u32>,
@@ -129,6 +131,12 @@ impl FakeMoonraker {
         lock(&self.state)
             .json_script
             .insert((addr.into(), path.into()), answers.into());
+    }
+    /// `get_json(path)` answers this HTTP status for `addr`, ahead of `set_json`.
+    pub fn set_json_status(&self, addr: &str, path: &str, status: u16) {
+        lock(&self.state)
+            .json_status
+            .insert((addr.into(), path.into()), status);
     }
     /// What `get_json(path)` answers for `addr`; an unset path is a 404, except the
     /// `print_stats` query of a printer with `set_printer_info`, which says it is idle.
@@ -248,6 +256,9 @@ impl Moonraker for FakeMoonraker {
     }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
         let mut st = lock(&self.state);
+        if let Some(status) = st.json_status.get(&(host.addr.clone(), path.to_string())) {
+            return Err(TransportError::Http(*status));
+        }
         if let Some(q) = st
             .json_script
             .get_mut(&(host.addr.clone(), path.to_string()))

@@ -592,15 +592,16 @@ pub fn remove_partial_script(path: &str) -> String {
 /// Removes the finished backup folder `name` in `dir` (`backup::backup_folder_in` names it).
 /// Refuses a name that is not one plain folder name, a symbolic link, and a folder with no backup
 /// record; a folder already gone is fine. `rm -r` removes links inside without following them.
+/// The backup folder `dir` goes too once it is empty (`rmdir` never removes a full one).
 pub fn remove_backup_script(dir: &str, name: &str) -> String {
     format!(
         "d={}; n={}; p=\"$d/$n\"; \
          case \"$n\" in ''|.*|*/*) echo \"$n is not a backup folder name\" >&2; exit 1;; esac; \
          [ -L \"$p\" ] && {{ echo \"$p is a symbolic link\" >&2; exit 1; }}; \
-         [ -e \"$p\" ] || exit 0; \
+         [ -e \"$p\" ] || {{ rmdir -- \"$d\" 2>/dev/null; exit 0; }}; \
          [ -d \"$p\" ] && [ -f \"$p/{record}\" ] && [ ! -L \"$p/{record}\" ] \
          || {{ echo \"$p is not a backup\" >&2; exit 1; }}; \
-         rm -rf -- \"$p\"",
+         rm -rf -- \"$p\" && {{ rmdir -- \"$d\" 2>/dev/null; true; }}",
         sh_quote(dir.trim_end_matches('/')),
         sh_quote(name),
         record = backup::RECORD_NAME,
@@ -1927,6 +1928,8 @@ pub struct KeptBackup {
     pub bytes: u64,
     pub created_unix: u64,
     pub parts: Vec<Part>,
+    /// Whether the app holds an SSH login to this printer, which a delete needs.
+    pub can_delete: bool,
 }
 
 /// Moonraker's root-relative name of the folder `printer_dir` among the print files.
@@ -1951,9 +1954,37 @@ async fn gcodes_root(env: &Env, host: &Host) -> Result<String, String> {
 /// so are hidden and unfinished ones.
 pub async fn kept_on_printer(
     env: &Env,
+    manifest: &crate::manifest::Manifest,
     host: &Host,
+    printer_id: &str,
+    recipe: &[crate::manifest::Step],
     printer_dir: &str,
-) -> Result<Vec<KeptBackup>, String> {
+) -> (Result<Vec<KeptBackup>, String>, Vec<String>) {
+    let mut held = super::Detached::default();
+    let mut ctx = held.ctx(env, manifest, host, printer_id, recipe);
+    let mut listed = list_kept(&mut ctx, printer_dir).await;
+    if let Ok(list) = &mut listed {
+        if !list.is_empty() {
+            let can = ssh_login_held(&mut ctx).await;
+            list.iter_mut().for_each(|k| k.can_delete = can);
+        }
+    }
+    (listed, held.log.into_iter().map(|e| e.text).collect())
+}
+
+/// Whether the recipe's default logins give the app an SSH login to the printer.
+async fn ssh_login_held(ctx: &mut StepCtx<'_>) -> bool {
+    match ctx.try_default_logins().await {
+        Ok(()) => ctx.login().is_some(),
+        Err(e) => {
+            ctx.log(format!("no SSH login to the printer: {e}"));
+            false
+        }
+    }
+}
+
+async fn list_kept(ctx: &mut StepCtx<'_>, printer_dir: &str) -> Result<Vec<KeptBackup>, String> {
+    let (env, host) = (ctx.env, ctx.host);
     let root = gcodes_root(env, host).await?;
     let rel = kept_dir(printer_dir);
     let dir = format!(
@@ -1967,7 +1998,8 @@ pub async fn kept_on_printer(
         .await;
     let listing = match listing {
         Ok(v) => v,
-        Err(crate::transport::TransportError::Http(404)) => return Ok(Vec::new()),
+        // Moonraker answers 400, not 404, for a folder that does not exist.
+        Err(crate::transport::TransportError::Http(400 | 404)) => return Ok(Vec::new()),
         Err(e) => return Err(format!("could not list {dir}: {e}")),
     };
     let names = listing
@@ -1977,6 +2009,7 @@ pub async fn kept_on_printer(
         .flatten()
         .filter_map(|d| d.get("dirname").and_then(Value::as_str));
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     for name in names {
         let path = format!("{dir}/{name}");
         if backup::backup_folder_in(&dir, &path).is_err() {
@@ -1989,21 +2022,30 @@ pub async fn kept_on_printer(
             .ok()
             .and_then(|v| serde_json::from_value::<BackupRecord>(v).ok())
             .filter(|r| r.complete && r.format == backup::FORMAT);
-        if let Some(r) = record {
-            out.push(KeptBackup {
-                path,
-                bytes: r.bytes(),
-                created_unix: r.created_unix,
-                parts: r.parts,
-            });
+        let Some(r) = record else { continue };
+        if !backup::is_folder_of(name, &r) {
+            skipped.push(path);
+            continue;
         }
+        out.push(KeptBackup {
+            path,
+            bytes: r.bytes(),
+            created_unix: r.created_unix,
+            parts: r.parts,
+            can_delete: true,
+        });
+    }
+    for path in skipped {
+        ctx.log(format!(
+            "{path} is not listed: its name is not its backup record's own printer and time"
+        ));
     }
     out.sort_by_key(|k| std::cmp::Reverse(k.created_unix));
     Ok(out)
 }
 
-/// Deletes the backup folder `path` kept on the printer in `printer_dir`, after the print check
-/// every printer command makes. Refused for any path that is not one finished backup folder
+/// Deletes the backup folder `path` kept on the printer in `printer_dir` over SSH, after the
+/// print check every printer command makes, with the guarded script a put-back uses. Refused for any path that is not one finished backup folder
 /// directly inside it (`backup::backup_folder_in`). Returns what it did, for the app's log.
 pub async fn delete_kept(
     env: &Env,
@@ -2036,12 +2078,12 @@ async fn delete_kept_in(
     );
     let name = backup::backup_folder_in(&dir, path)?;
     check_not_printing(ctx).await?;
-    let rel = format!("{}/{name}", kept_dir(printer_dir));
-    ctx.env
-        .moonraker
-        .delete_dir(ctx.host, &rel)
+    if !ssh_login_held(ctx).await {
+        return Err("the app holds no SSH login to this printer".into());
+    }
+    remove_on_printer(ctx, &remove_backup_script(&dir, &name))
         .await
-        .map_err(|e| format!("Moonraker did not delete {path}: {e}"))?;
+        .map_err(|e| format!("could not delete {path}: {e}"))?;
     ctx.log(format!("deleted {path} from the printer's card"));
     Ok(())
 }
@@ -2459,6 +2501,31 @@ mod printer_shell {
             "keep"
         );
         sh(&remove_backup_script(d, "q2-1"));
+    }
+
+    #[test]
+    fn the_folder_for_backups_goes_with_the_last_backup_in_it_and_never_before() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(".helix_backups");
+        for n in ["q2-1", "q2-2"] {
+            fs::create_dir_all(dir.join(n)).unwrap();
+            fs::write(dir.join(n).join(backup::RECORD_NAME), "{}").unwrap();
+        }
+        let d = dir.to_str().unwrap();
+        sh(&remove_backup_script(d, "q2-1"));
+        assert!(dir.join("q2-2").is_dir(), "another backup is still in it");
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+        sh(&remove_backup_script(d, "q2-2"));
+        assert!(
+            dir.join("notes.txt").is_file(),
+            "a folder with anything else stays"
+        );
+        fs::remove_file(dir.join("notes.txt")).unwrap();
+        fs::create_dir_all(dir.join("q2-3")).unwrap();
+        fs::write(dir.join("q2-3").join(backup::RECORD_NAME), "{}").unwrap();
+        sh(&remove_backup_script(d, "q2-3"));
+        assert!(!dir.exists(), "the emptied backup folder is removed");
+        sh(&remove_backup_script(d, "q2-3"));
     }
 
     #[test]

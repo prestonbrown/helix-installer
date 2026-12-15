@@ -544,6 +544,13 @@ pub fn backup_name(printer_id: &str, unix: u64) -> String {
     format!("{}-{}", name_safe(printer_id), utc_stamp(unix))
 }
 
+/// Whether the folder `name` is the one this backup was written to: the name `backup_name`
+/// gives for the record's own printer and creation time. A folder that merely holds a copy of
+/// a record is not that backup.
+pub fn is_folder_of(name: &str, record: &BackupRecord) -> bool {
+    name == backup_name(&record.printer_id, record.created_unix)
+}
+
 /// The name a backup is built under: its own name and the run building it, so a sweep can
 /// tell a run's own unfinished backup from one an earlier run left.
 fn partial_name(name: &str, run_id: &str) -> String {
