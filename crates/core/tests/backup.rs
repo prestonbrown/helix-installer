@@ -648,6 +648,7 @@ async fn a_target_that_leads_outside_its_root_is_refused() {
 const ON_FORGE_X: RestoreRules = RestoreRules {
     firmware: Some("Forge-X"),
     helix: None,
+    leave_out: None,
 };
 
 #[tokio::test]
@@ -1938,7 +1939,7 @@ mod local_shell {
         assert!(p["printer"].is_null(), "{p}");
         assert_eq!(
             p["printer_note"],
-            "This backup needs 20 MB; the printer has 1.0 MB free"
+            "This backup needs 200 MB; the printer has 1.0 MB free"
         );
     }
 
@@ -2895,4 +2896,75 @@ mod local_shell {
         let ev = settle(&mut r, None).await;
         assert!(matches!(ev, Event::Done), "{ev:?}");
     }
+}
+
+/// A backup taken before the mod tree was left out still holds it; a restore must not write
+/// the old scripts over the printer's new ones.
+#[tokio::test]
+async fn a_restore_skips_what_the_matching_backup_leaves_out() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    p.put(
+        &format!("{CFG}/mod/macros/start.cfg"),
+        b"old mod macro",
+        100,
+    );
+    p.put(&format!("{CFG}/modules/user.cfg"), b"user v1", 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    p.put(
+        &format!("{CFG}/mod/macros/start.cfg"),
+        b"new mod macro!",
+        50,
+    );
+    p.put(&format!("{CFG}/modules/user.cfg"), b"user v2!", 50);
+    let leave_out = ConfigLeaveOut {
+        paths: vec!["mod".into()],
+        keep: vec![],
+    };
+    let rules = RestoreRules {
+        leave_out: Some(&leave_out),
+        ..Default::default()
+    };
+    let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
+    let to: Vec<&str> = plan.writes.iter().map(|w| w.to.as_str()).collect();
+    assert!(to.iter().any(|t| t.ends_with("modules/user.cfg")), "{to:?}");
+    assert!(!to.iter().any(|t| t.contains("/mod/")), "{to:?}");
+}
+
+/// Dated and compressed rotations are logs too, and a `logs` folder is a log folder only in the
+/// config: print files the user keeps in a folder of that name are written back.
+#[tokio::test]
+async fn a_restore_skips_dated_log_rotations_and_not_print_files_in_a_logs_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let logs = [
+        "klippy.log.2026-12-15",
+        "moonraker.log.2026-12-15",
+        "x.log.1.gz",
+        "logs/old.txt",
+    ];
+    for l in logs {
+        p.put(&format!("{CFG}/{l}"), b"log v1", 100);
+    }
+    p.put(&format!("{GC}/logs/benchy.gcode"), b"G28 v1", 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    for l in logs {
+        p.put(&format!("{CFG}/{l}"), b"log v2!", 50);
+    }
+    p.put(&format!("{GC}/logs/benchy.gcode"), b"G28 v2!", 50);
+    let plan = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
+    let to: Vec<&str> = plan.writes.iter().map(|w| w.to.as_str()).collect();
+    for l in logs {
+        assert!(!to.iter().any(|t| t.ends_with(l)), "{l} written: {to:?}");
+    }
+    assert!(
+        to.iter().any(|t| t.ends_with("logs/benchy.gcode")),
+        "{to:?}"
+    );
 }

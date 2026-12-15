@@ -4626,3 +4626,28 @@ fn a_printer_whose_restore_puts_a_database_back_backs_its_database_up() {
     }
     assert!(checked >= 6, "{checked}");
 }
+
+/// A restore leaves out exactly what the backup of the same printer leaves out: one list, said
+/// twice, so an old backup never writes the mod's tree back.
+#[test]
+fn a_restore_leaves_out_what_its_backup_leaves_out() {
+    let m = staging();
+    let leave_out_of = |id: &str| {
+        m.recipes[id].iter().find_map(|s| match s {
+            Step::Backup { leave_out, .. } | Step::RestoreBackup { leave_out, .. } => {
+                leave_out.clone()
+            }
+            _ => None,
+        })
+    };
+    for (restore, backup) in [
+        ("ad5m_restore_backup", "ad5m_remove"),
+        ("ad5x_forgex_restore_backup", "ad5x_forgex_remove"),
+        ("ad5m_zmod_restore_backup", "ad5m_zmod_remove"),
+        ("creator5_restore_backup", "creator5_remove"),
+    ] {
+        let want = leave_out_of(backup);
+        assert!(want.is_some(), "{backup}");
+        assert_eq!(leave_out_of(restore), want, "{restore}");
+    }
+}

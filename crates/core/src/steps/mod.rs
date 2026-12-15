@@ -564,6 +564,7 @@ pub(crate) async fn run_builtin(
             db_dir,
             firmware,
             helix,
+            leave_out,
             ..
         } => {
             let spec = backup::Spec {
@@ -574,7 +575,7 @@ pub(crate) async fn run_builtin(
                 db_dir: db_dir.as_deref(),
                 firmware: firmware.as_deref(),
                 helix: helix.as_ref(),
-                leave_out: None,
+                leave_out: leave_out.as_ref(),
             };
             backup::restore(ctx, &spec, input).await
         }

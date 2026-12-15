@@ -35,6 +35,9 @@ pub const FORMAT: u32 = 1;
 /// A printer's config and database often sit on a small overlay (/etc on a COSMOS CC1 has about
 /// 110 MB), so this keeps room for the printer's own logs and database, not a large margin.
 pub const HEADROOM: u64 = 20 * 1000 * 1000;
+/// Room a backup kept on the printer leaves free: it stays there for good and shares the disk
+/// with Moonraker's database and logs.
+pub const PRINTER_BACKUP_HEADROOM: u64 = 200 * 1000 * 1000;
 /// The printer's database files keep this suffix when a restore replaces them.
 pub const BEFORE_RESTORE: &str = ".before-restore";
 /// Bytes a backup or restore moves per runner call before it reports progress.
@@ -219,10 +222,15 @@ pub fn host_free(disk: &dyn HostDisk, dir: &Path) -> std::io::Result<u64> {
     }
 }
 
-/// What writing `bytes` to one filesystem needs free there, for a backup on this computer or
-/// the printer and for a restore: the bytes, a fifth more, and `HEADROOM`.
-pub fn space_need(bytes: u64) -> u64 {
-    bytes + bytes.div_ceil(5) + HEADROOM
+/// What writing `bytes` to one filesystem needs free there: the bytes, a fifth more, and
+/// `HEADROOM`. A backup kept on the printer (`Target::Printer`) leaves
+/// `PRINTER_BACKUP_HEADROOM`; a backup on the computer and every restore pass `Target::Computer`.
+pub fn space_need(bytes: u64, target: Target) -> u64 {
+    let headroom = match target {
+        Target::Printer => PRINTER_BACKUP_HEADROOM,
+        Target::Computer => HEADROOM,
+    };
+    bytes + bytes.div_ceil(5) + headroom
 }
 
 /// `n` bytes as a person reads them, in powers of 1000 like file managers show.
@@ -592,19 +600,27 @@ fn is_database_file(path: &str, live_db: Option<&str>) -> bool {
     live_db.is_some_and(|d| within(d, path)) || DB_FILES.iter().any(|n| name.starts_with(n))
 }
 
-/// A log the printer writes, which a restore never puts back over the printer's own: anything
-/// in a `log` or `logs` folder, and `*.log` files with their rotations (`init.log.3`).
-pub fn is_log(path: &str) -> bool {
+/// A log the printer writes, which a restore never puts back over the printer's own: in the
+/// config, anything in a `log` or `logs` folder; in any part, `*.log` files with their
+/// rotations (`init.log.3`, `klippy.log.2026-12-15`, `x.log.1.gz`). A print file in a folder
+/// named `logs` is the user's own.
+pub fn is_log(part: Part, path: &str) -> bool {
     let mut parts = path.split('/').rev();
     let name = parts.next().unwrap_or(path);
-    if parts.any(|d| d == "log" || d == "logs") {
+    if part != Part::Gcodes && parts.any(|d| d == "log" || d == "logs") {
         return true;
     }
-    let rotation = name
-        .rsplit_once('.')
-        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()));
-    let base = rotation.map_or(name, |(b, _)| b);
-    base.len() > ".log".len() && base.ends_with(".log")
+    let rotation = |seg: &str| {
+        let numbered =
+            |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+        numbered(seg) || matches!(seg, "gz" | "bz2" | "xz" | "zst" | "zip")
+    };
+    let segments: Vec<&str> = name.split('.').collect();
+    segments.iter().enumerate().skip(1).any(|(i, seg)| {
+        *seg == "log"
+            && segments[i + 1..].iter().all(|s| rotation(s))
+            && !segments[..i].join(".").is_empty()
+    })
 }
 
 fn within(root: &str, path: &str) -> bool {
@@ -1172,6 +1188,9 @@ pub struct RestoreRules<'a> {
     pub firmware: Option<&'a str>,
     /// What HelixScreen leaves in this printer's config folder.
     pub helix: Option<&'a HelixFiles>,
+    /// What the matching backup leaves out of the config part; a backup that still holds
+    /// those files (one taken before it left them out) does not write them back.
+    pub leave_out: Option<&'a ConfigLeaveOut>,
 }
 
 /// How a backup taken on one firmware fits a printer running another: each keeps its own
@@ -1298,13 +1317,14 @@ pub async fn plan_restore(
         .filter(|f| {
             f.part != Part::Config
                 || !(is_database_file(&f.path, live_db.as_deref())
+                    || rules.leave_out.is_some_and(|l| l.leaves_out(&f.path))
                     || rules
                         .helix
                         .is_some_and(|h| h.leaves_out(&f.path, installed)))
         })
         .collect();
     let with_logs = files.len();
-    files.retain(|f| f.part == Part::Database || !is_log(&f.path));
+    files.retain(|f| f.part == Part::Database || !is_log(f.part, &f.path));
     if files.len() < with_logs {
         left_out.push("Log files were not written back; the printer keeps its own".into());
     }
@@ -1440,7 +1460,7 @@ pub async fn plan_restore(
         e.0 += w.size;
     }
     for (mount, (bytes, free)) in by_fs {
-        let need = space_need(bytes);
+        let need = space_need(bytes, Target::Computer);
         if need > free {
             return Err(short_text(
                 "restore",
@@ -1768,9 +1788,17 @@ mod tests {
 
     #[test]
     fn need_adds_a_fifth_and_20_mb() {
-        assert_eq!(space_need(1_000_000_000), 1_200_000_000 + 20_000_000);
-        assert_eq!(space_need(0), 20_000_000);
-        assert_eq!(space_need(1), 2 + 20_000_000);
+        let on = |b| space_need(b, Target::Computer);
+        assert_eq!(on(1_000_000_000), 1_200_000_000 + 20_000_000);
+        assert_eq!(on(0), 20_000_000);
+        assert_eq!(on(1), 2 + 20_000_000);
+    }
+
+    #[test]
+    fn a_backup_kept_on_the_printer_needs_200_mb_beyond_a_fifth() {
+        let on = |b| space_need(b, Target::Printer);
+        assert_eq!(on(1_000_000_000), 1_200_000_000 + 200_000_000);
+        assert_eq!(on(0), 200_000_000);
     }
 
     #[test]
@@ -1820,8 +1848,10 @@ mod tests {
             "init.log",
             "init.log.3",
             "mod_data/app_startup_mcu.2.log",
+            "klippy.log.2026-12-15",
+            "x.log.1.gz",
         ] {
-            assert!(is_log(log), "{log}");
+            assert!(is_log(Part::Config, log), "{log}");
         }
         for not in [
             "printer.cfg",
@@ -1832,7 +1862,7 @@ mod tests {
             "log",
             "init.log.bak",
         ] {
-            assert!(!is_log(not), "{not}");
+            assert!(!is_log(Part::Config, not), "{not}");
         }
     }
 

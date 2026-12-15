@@ -726,6 +726,10 @@ pub enum Step {
         /// installed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         helix: Option<HelixFiles>,
+        /// What the matching backup leaves out of the config part, left out of the restore too:
+        /// an older backup may still hold those files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leave_out: Option<ConfigLeaveOut>,
         #[serde(default)]
         commits: bool,
     },
@@ -935,9 +939,15 @@ impl Step {
                 db_dir,
                 moonraker,
                 helix,
+                leave_out,
                 ..
             } => {
-                if helix.as_ref().is_some_and(|h| h.installed.is_empty()) {
+                if leave_out
+                    .as_ref()
+                    .is_some_and(|l| l.paths.iter().chain(&l.keep).any(|p| !safe_relative(p)))
+                {
+                    Some("restore_backup's leave_out names plain paths inside the config folder")
+                } else if helix.as_ref().is_some_and(|h| h.installed.is_empty()) {
                     Some("restore_backup's helix names the files that show HelixScreen installed")
                 } else if printer_dir.as_deref().is_some_and(|d| !hidden_folder(d)) {
                     Some("restore_backup's printer_dir is one hidden folder name")

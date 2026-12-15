@@ -225,3 +225,28 @@ fn a_password_that_is_not_a_plain_word_goes_everywhere() {
         "cp /home/<secret>/x /<secret>; chroot <secret>fs; ssh <secret>@host -p <secret>\n"
     );
 }
+
+/// JSON values, double-quoted arguments and `user/password` pairs leak the password even
+/// when the same line also names the word as a user.
+#[test]
+fn a_plain_word_password_goes_from_json_and_quoted_forms() {
+    let cases = [
+        (
+            r#"{"password": "root", "user": "root"}"#,
+            r#"{"password": "<secret>", "user": "root"}"#,
+        ),
+        (
+            r#"{"pass":"root","user":"root"}"#,
+            r#"{"pass":"<secret>","user":"root"}"#,
+        ),
+        (r#"ssh root@host "root""#, r#"ssh root@host "<secret>""#),
+        ("creds root/root", "creds root/<secret>"),
+        (
+            "connecting as root, auth root",
+            "connecting as root, auth <secret>",
+        ),
+    ];
+    for (log, want) in cases {
+        assert_eq!(redact(log, &["root"]), want, "{log}");
+    }
+}
