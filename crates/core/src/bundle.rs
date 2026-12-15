@@ -133,7 +133,7 @@ fn word_before(line: &str, i: usize) -> String {
     let token = before.rsplit(char::is_whitespace).next().unwrap_or("");
     token
         .trim_end_matches([':', '=', '\'', '"'])
-        .trim_start_matches('-')
+        .trim_start_matches(['-', '{', ',', '\'', '"'])
         .to_ascii_lowercase()
 }
 
@@ -153,6 +153,24 @@ fn password_position(line: &str, i: usize, len: usize) -> bool {
     if prev == Some('\'') && next == Some('\'') {
         return true;
     }
+    // `"root"`: a double-quoted value is a password unless a user key introduces it.
+    if prev == Some('"') && next == Some('"') && !word_before(line, i).ends_with("user") {
+        return true;
+    }
+    // `user/password` as one token.
+    if prev == Some('/') && next.is_none_or(|c| !c.is_alphanumeric() && c != '/') {
+        let token = line[..i - 1]
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or("");
+        if !token.is_empty()
+            && token
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            return true;
+        }
+    }
     if glued_to_option(line, i) {
         return true;
     }
@@ -169,7 +187,7 @@ fn password_position(line: &str, i: usize, len: usize) -> bool {
     let before = word_before(line, i);
     if matches!(
         before.as_str(),
-        "p" | "password" | "passwd" | "pass" | "pw" | "passphrase"
+        "p" | "password" | "passwd" | "pass" | "pw" | "pwd" | "passphrase" | "auth"
     ) {
         return true;
     }
