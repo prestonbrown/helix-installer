@@ -2932,3 +2932,39 @@ async fn a_restore_skips_what_the_matching_backup_leaves_out() {
     assert!(to.iter().any(|t| t.ends_with("modules/user.cfg")), "{to:?}");
     assert!(!to.iter().any(|t| t.contains("/mod/")), "{to:?}");
 }
+
+/// Dated and compressed rotations are logs too, and a `logs` folder is a log folder only in the
+/// config: print files the user keeps in a folder of that name are written back.
+#[tokio::test]
+async fn a_restore_skips_dated_log_rotations_and_not_print_files_in_a_logs_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    let logs = [
+        "klippy.log.2026-12-15",
+        "moonraker.log.2026-12-15",
+        "x.log.1.gz",
+        "logs/old.txt",
+    ];
+    for l in logs {
+        p.put(&format!("{CFG}/{l}"), b"log v1", 100);
+    }
+    p.put(&format!("{GC}/logs/benchy.gcode"), b"G28 v1", 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    for l in logs {
+        p.put(&format!("{CFG}/{l}"), b"log v2!", 50);
+    }
+    p.put(&format!("{GC}/logs/benchy.gcode"), b"G28 v2!", 50);
+    let plan = plan_restore(&mut p, &found, "s", &RestoreRules::default())
+        .await
+        .unwrap();
+    let to: Vec<&str> = plan.writes.iter().map(|w| w.to.as_str()).collect();
+    for l in logs {
+        assert!(!to.iter().any(|t| t.ends_with(l)), "{l} written: {to:?}");
+    }
+    assert!(
+        to.iter().any(|t| t.ends_with("logs/benchy.gcode")),
+        "{to:?}"
+    );
+}

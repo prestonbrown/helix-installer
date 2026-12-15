@@ -600,19 +600,27 @@ fn is_database_file(path: &str, live_db: Option<&str>) -> bool {
     live_db.is_some_and(|d| within(d, path)) || DB_FILES.iter().any(|n| name.starts_with(n))
 }
 
-/// A log the printer writes, which a restore never puts back over the printer's own: anything
-/// in a `log` or `logs` folder, and `*.log` files with their rotations (`init.log.3`).
-pub fn is_log(path: &str) -> bool {
+/// A log the printer writes, which a restore never puts back over the printer's own: in the
+/// config, anything in a `log` or `logs` folder; in any part, `*.log` files with their
+/// rotations (`init.log.3`, `klippy.log.2026-12-15`, `x.log.1.gz`). A print file in a folder
+/// named `logs` is the user's own.
+pub fn is_log(part: Part, path: &str) -> bool {
     let mut parts = path.split('/').rev();
     let name = parts.next().unwrap_or(path);
-    if parts.any(|d| d == "log" || d == "logs") {
+    if part != Part::Gcodes && parts.any(|d| d == "log" || d == "logs") {
         return true;
     }
-    let rotation = name
-        .rsplit_once('.')
-        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()));
-    let base = rotation.map_or(name, |(b, _)| b);
-    base.len() > ".log".len() && base.ends_with(".log")
+    let rotation = |seg: &str| {
+        let numbered =
+            |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+        numbered(seg) || matches!(seg, "gz" | "bz2" | "xz" | "zst" | "zip")
+    };
+    let segments: Vec<&str> = name.split('.').collect();
+    segments.iter().enumerate().skip(1).any(|(i, seg)| {
+        *seg == "log"
+            && segments[i + 1..].iter().all(|s| rotation(s))
+            && !segments[..i].join(".").is_empty()
+    })
 }
 
 fn within(root: &str, path: &str) -> bool {
@@ -1316,7 +1324,7 @@ pub async fn plan_restore(
         })
         .collect();
     let with_logs = files.len();
-    files.retain(|f| f.part == Part::Database || !is_log(&f.path));
+    files.retain(|f| f.part == Part::Database || !is_log(f.part, &f.path));
     if files.len() < with_logs {
         left_out.push("Log files were not written back; the printer keeps its own".into());
     }
@@ -1840,8 +1848,10 @@ mod tests {
             "init.log",
             "init.log.3",
             "mod_data/app_startup_mcu.2.log",
+            "klippy.log.2026-12-15",
+            "x.log.1.gz",
         ] {
-            assert!(is_log(log), "{log}");
+            assert!(is_log(Part::Config, log), "{log}");
         }
         for not in [
             "printer.cfg",
@@ -1852,7 +1862,7 @@ mod tests {
             "log",
             "init.log.bak",
         ] {
-            assert!(!is_log(not), "{not}");
+            assert!(!is_log(Part::Config, not), "{not}");
         }
     }
 
