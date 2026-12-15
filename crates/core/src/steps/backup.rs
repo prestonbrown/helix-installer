@@ -179,9 +179,9 @@ pub struct BackupPrompt {
 /// The state a backup or restore step keeps between runner calls, in memory only.
 pub(crate) enum State {
     Asked(Survey),
-    Copying(BackupJob),
+    Copying(Box<BackupJob>),
     Choosing(Vec<Found>),
-    Planned { found: Found, plan: RestorePlan },
+    Planned(Box<RestorePlan>),
     Restoring(Box<RestoreJob>),
 }
 
@@ -1213,7 +1213,7 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
         }
     }
     match ctx.session.backup.take() {
-        Some(State::Copying(job)) => return copy(ctx, spec, job, sudo_password).await,
+        Some(State::Copying(job)) => return copy(ctx, spec, *job, sudo_password).await,
         Some(State::Asked(survey)) => {
             if let Some(Input::Backup(answer)) = input {
                 return answered(ctx, spec, &host, survey, answer, sudo_password).await;
@@ -1419,7 +1419,7 @@ async fn answered(
         human_bytes(job.bytes_total),
         job.dest.describe()
     ));
-    ctx.session.backup = Some(State::Copying(job));
+    ctx.session.backup = Some(State::Copying(Box::new(job)));
     StepOutcome::Progress {
         title: "Backing up the printer".into(),
         detail: None,
@@ -1438,7 +1438,7 @@ async fn copy(
     hold_moonraker(ctx, spec, job.holds_moonraker(), Vec::new(), None);
     match ticked {
         Ok(Tick::Working { fraction, detail }) => {
-            ctx.session.backup = Some(State::Copying(job));
+            ctx.session.backup = Some(State::Copying(Box::new(job)));
             StepOutcome::Progress {
                 title: "Backing up the printer".into(),
                 detail: Some(detail),
@@ -1591,14 +1591,14 @@ pub async fn restore(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input
         (Some(State::Restoring(job)), _) => {
             return write_back(ctx, spec, *job, sudo_password).await
         }
-        (Some(State::Planned { found, plan }), Some(Input::Choice(c)))
+        (Some(State::Planned(plan)), Some(Input::Choice(c)))
             if c == KEEP_NEWER || c == REPLACE_NEWER =>
         {
-            return start_restore(ctx, &found, plan, c == KEEP_NEWER);
+            return start_restore(ctx, *plan, c == KEEP_NEWER);
         }
-        (Some(State::Planned { found, plan }), _) => {
+        (Some(State::Planned(plan)), _) => {
             let prompt = conflict_prompt(&plan);
-            ctx.session.backup = Some(State::Planned { found, plan });
+            ctx.session.backup = Some(State::Planned(plan));
             return StepOutcome::NeedInput(prompt);
         }
         (Some(State::Choosing(list)), Some(Input::Choice(c))) => {
@@ -1760,23 +1760,18 @@ async fn plan(
         ctx.log(left.clone());
     }
     if plan.conflicts.is_empty() {
-        return start_restore(ctx, &found, plan, false);
+        return start_restore(ctx, plan, false);
     }
     let prompt = conflict_prompt(&plan);
-    ctx.session.backup = Some(State::Planned { found, plan });
+    ctx.session.backup = Some(State::Planned(Box::new(plan)));
     StepOutcome::NeedInput(prompt)
 }
 
-fn start_restore(
-    ctx: &mut StepCtx<'_>,
-    found: &Found,
-    plan: RestorePlan,
-    keep_newer: bool,
-) -> StepOutcome {
+fn start_restore(ctx: &mut StepCtx<'_>, plan: RestorePlan, keep_newer: bool) -> StepOutcome {
     ctx.log(format!(
         "restoring {} files from {}{}",
         plan.writes.len(),
-        found.place.describe(),
+        plan.from.place.describe(),
         if keep_newer && !plan.conflicts.is_empty() {
             format!(
                 ", keeping {} newer files on the printer",
@@ -2025,7 +2020,6 @@ pub async fn delete_kept(
     if let Err(e) = &done {
         ctx.log(format!("{path} is not deleted: {e}"));
     }
-    drop(ctx);
     (done, held.log.into_iter().map(|e| e.text).collect())
 }
 
