@@ -1433,6 +1433,10 @@ async fn a_task_the_printer_list_does_not_give_is_refused() {
 /// finished backup (`q2-1`, 3 MB in two files), an older one, an unfinished one and a hidden
 /// folder.
 fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
+    AppCore::new(kept_config(f, data, src))
+}
+
+fn kept_config(f: &Fakes, data: &Path, src: &Path) -> AppConfig {
     let path = write_manifest_with_tasks(src);
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     v["recipes"]["put_back"][0]["printer_dir"] = json!(".helix_backups");
@@ -1491,14 +1495,14 @@ fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
             r,
         );
     }
-    AppCore::new(AppConfig {
+    AppConfig {
         discovery: Arc::new(Fixed(vec![Candidate::new(
             Host::new(ADDR),
             facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box" })),
         )])),
         app_version: "0.2.0".into(),
         ..config(f, data, Some(path))
-    })
+    }
 }
 
 const KEPT_DIR: &str = "/home/pi/printer_data/gcodes/.helix_backups";
@@ -1611,4 +1615,49 @@ fn a_removal_names_the_screen_it_read_from_the_printer_over_the_lists_guess() {
         restores_to(&m, &state).as_deref(),
         Some("FlashForge's own screen")
     );
+}
+
+#[tokio::test]
+async fn a_printer_without_a_backup_folder_logs_nothing_about_backups() {
+    for status in [400, 404] {
+        let f = Fakes::new();
+        kept_ssh(&f);
+        let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let logs = tempfile::tempdir().unwrap();
+        let log = Arc::new(AppLog::open(logs.path(), std::time::SystemTime::now()).unwrap());
+        let c = AppCore::new(AppConfig {
+            log: Some(log.clone()),
+            ..kept_config(&f, data.path(), src.path())
+        });
+        f.moonraker.set_json_status(
+            ADDR,
+            "/server/files/directory?path=gcodes/.helix_backups",
+            status,
+        );
+        let key = c.discover().await.unwrap()[0].key.clone();
+        assert!(c.printer_backups(&key).await.unwrap().is_empty());
+        let text = log.contents();
+        assert!(!text.contains("not listed"), "status {status}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn another_listing_error_is_still_logged() {
+    let f = Fakes::new();
+    kept_ssh(&f);
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let logs = tempfile::tempdir().unwrap();
+    let log = Arc::new(AppLog::open(logs.path(), std::time::SystemTime::now()).unwrap());
+    let c = AppCore::new(AppConfig {
+        log: Some(log.clone()),
+        ..kept_config(&f, data.path(), src.path())
+    });
+    f.moonraker.set_json_status(
+        ADDR,
+        "/server/files/directory?path=gcodes/.helix_backups",
+        500,
+    );
+    let key = c.discover().await.unwrap()[0].key.clone();
+    assert!(c.printer_backups(&key).await.unwrap().is_empty());
+    assert!(log.contents().contains("not listed"), "{}", log.contents());
 }

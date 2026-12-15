@@ -1998,7 +1998,8 @@ async fn list_kept(ctx: &mut StepCtx<'_>, printer_dir: &str) -> Result<Vec<KeptB
         .await;
     let listing = match listing {
         Ok(v) => v,
-        Err(crate::transport::TransportError::Http(404)) => return Ok(Vec::new()),
+        // Moonraker answers 400, not 404, for a folder that does not exist.
+        Err(crate::transport::TransportError::Http(400 | 404)) => return Ok(Vec::new()),
         Err(e) => return Err(format!("could not list {dir}: {e}")),
     };
     let names = listing
