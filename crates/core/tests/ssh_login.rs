@@ -19,17 +19,21 @@ const USER_PW: &str = "mine-pw-1234";
 
 struct Fakes {
     ssh: FakeSsh,
+    moonraker: Arc<FakeMoonraker>,
 }
 
 impl Fakes {
     fn new() -> Self {
         let ssh = FakeSsh::new();
         ssh.on_command("id -u", out("0\n"));
-        Fakes { ssh }
+        Fakes {
+            ssh,
+            moonraker: Arc::new(FakeMoonraker::new()),
+        }
     }
     fn env(&self) -> Env {
         Env {
-            moonraker: Arc::new(FakeMoonraker::new()),
+            moonraker: self.moonraker.clone(),
             ssh: Arc::new(self.ssh.clone()),
             drives: Arc::new(FakeDrives::new()),
             fetch: Arc::new(FakeFetch::new()),
@@ -185,10 +189,48 @@ async fn a_host_that_does_not_answer_is_not_a_wrong_password() {
             true
         )]),
     );
+    let ev = r.advance(None).await;
+    assert!(
+        matches!(&ev, Event::Progress { title, .. } if title == BACK),
+        "{ev:?}"
+    );
     match r.advance(None).await {
         Event::Failed { reason, .. } => assert!(reason.contains("unreachable"), "{reason}"),
         e => panic!("expected Failed, got {e:?}"),
     }
+    assert!(f.ssh.connect_count() > 10, "polled for the whole wait");
+}
+
+const BACK: &str = "Waiting for your printer to come back";
+
+/// A run started right after the printer restarted: SSH and Moonraker each answer only on the
+/// third try.
+#[tokio::test]
+async fn a_login_right_after_a_restart_waits_for_ssh_and_moonraker() {
+    let f = Fakes::new();
+    f.ssh.accept(ADDR, "root", ROOT_PW);
+    f.ssh.down_for(2);
+    f.moonraker.script_json(
+        ADDR,
+        "/server/info",
+        vec![None, None, Some(json!({"klippy_state": "ready"}))],
+    );
+    let steps = json!([login_step(
+        json!([{ "user": "root", "password": ROOT_PW }]),
+        false
+    )]);
+    let mut facts = Facts::new();
+    facts.insert("has_moonraker".into(), json!(true));
+    let st = RunState::new("run1", "k1", "r", Host::new(ADDR), facts);
+    let mut r = Runner::new(f.env(), manifest(steps), st);
+    let ev = r.advance(None).await;
+    assert!(
+        matches!(&ev, Event::Progress { title, .. } if title == BACK),
+        "{ev:?}"
+    );
+    let ev = r.advance(None).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(f.ssh.connect_count(), 3);
 }
 
 #[tokio::test]

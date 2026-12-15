@@ -218,6 +218,39 @@ describe("a removal or a restore", () => {
   });
 });
 
+describe("a restore from a backup kept on the printer", () => {
+  const notes = [
+    { step: 1, text: "The backup was written back: 151 files", warn: false },
+    { step: 1, text: "The backup on your printer was deleted to free up its space", warn: false },
+    {
+      step: 1,
+      text: "A copy of it is still on this computer, in this folder",
+      warn: false,
+      path: "/home/sam/.local/share/helixscreen-installer/backups/q2-20261215T112958Z",
+    },
+  ];
+  it("says the printer copy is gone and shows where the computer copy is", () => {
+    const s = finishScreen(null, null, "QIDI Q2", null, notes, "restore_backup");
+    expect(s.heading).toBe("Your backup is restored");
+    expect(s.lines).toEqual([
+      "Your QIDI Q2 may restart on its own.",
+      "The backup was written back: 151 files.",
+      "The backup on your printer was deleted to free up its space.",
+      "A copy of it is still on this computer, in this folder.",
+    ]);
+    expect(s.folder).toBe("/home/sam/.local/share/helixscreen-installer/backups/q2-20261215T112958Z");
+  });
+  it("warns when the printer copy could not be deleted", () => {
+    const kept = [
+      notes[0],
+      { step: 1, text: "The backup on your printer could not be deleted, so it still takes up space there", warn: true },
+    ];
+    const s = finishScreen(null, null, "QIDI Q2", null, kept, "restore_backup");
+    expect(s.warnings).toEqual(["The backup on your printer could not be deleted, so it still takes up space there."]);
+    expect(s.folder).toBeNull();
+  });
+});
+
 describe("a backup run", () => {
   it("is called a backup", () => {
     expect(runNoun("backup")).toBe("backup");

@@ -118,6 +118,10 @@ pub trait Moonraker: Send + Sync {
     async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String>;
     async fn gcode(&self, host: &Host, script: &str) -> Result<()>;
     async fn update_upgrade(&self, host: &Host, name: &str) -> Result<()>;
+    /// Deletes a folder and everything in it through Moonraker's file API: `path` is
+    /// root-relative (`gcodes/.helix_backups/q2-1`). Moonraker refuses a folder that holds the
+    /// file it is printing, and a symbolic link.
+    async fn delete_dir(&self, host: &Host, path: &str) -> Result<()>;
     /// Any read-only Moonraker endpoint (`/server/files/roots`, `/server/config`,
     /// `/server/info`), its `result` unwrapped.
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value>;

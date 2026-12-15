@@ -2038,6 +2038,139 @@ mod local_shell {
         );
     }
 
+    /// Backs the printer up onto itself and returns the folder the backup is in.
+    async fn backed_up_on_printer(lab: &Lab) -> PathBuf {
+        lab.printer_free_kb(50_000_000);
+        let recipe = lab.backup_recipe(json!(["computer", "printer"]));
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("printer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let shown = r.state().finish_notes[0].path.clone().unwrap();
+        let folder = PathBuf::from(shown.trim_end_matches(" on the printer"));
+        assert!(folder.join(RECORD_NAME).is_file(), "{}", folder.display());
+        folder
+    }
+
+    fn put_back_recipe(lab: &Lab) -> Value {
+        json!([
+            {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+            {"type": "restore_backup", "moonraker": lab.service(), "commits": true,
+             "printer_dir": ".helix-backups"},
+        ])
+    }
+
+    /// Puts back the listed backup whose detail contains `where_`, and returns how it ended.
+    async fn put_back_from(lab: &Lab, where_: &str) -> (Runner, Event) {
+        std::fs::write(lab.printer.join("database/moonraker-sql.db"), "fresh").unwrap();
+        std::fs::remove_file(lab.printer.join("config/printer.cfg")).unwrap();
+        let mut r = lab.runner(put_back_recipe(lab), Disk(vec![]));
+        let ev = settle(&mut r, None).await;
+        let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+            panic!("{ev:?}")
+        };
+        let pick = backups
+            .iter()
+            .find(|b| b.detail.contains(where_))
+            .unwrap_or_else(|| panic!("no backup {where_}: {backups:?}"));
+        let ev = settle(&mut r, Some(Input::Choice(pick.value.clone()))).await;
+        (r, ev)
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        let ok = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(from)
+            .arg(to)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+
+    #[tokio::test]
+    async fn a_put_back_from_the_printer_deletes_that_backup_there_and_nothing_else() {
+        let lab = Lab::new();
+        let folder = backed_up_on_printer(&lab).await;
+        let other = folder.with_file_name("k1-20200101T000000Z");
+        copy_dir(&folder, &other);
+        let record = other.join(RECORD_NAME);
+        let mut older: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        older["created_unix"] = json!(1_577_836_800);
+        std::fs::write(&record, older.to_string()).unwrap();
+
+        let (r, ev) = put_back_from(&lab, "on the printer").await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert_eq!(
+            std::fs::read_to_string(lab.printer.join("database/moonraker-sql.db")).unwrap(),
+            "history"
+        );
+        assert!(!folder.exists(), "the restored backup is deleted");
+        assert!(other.join(RECORD_NAME).is_file(), "another backup stays");
+        let notes = &r.state().finish_notes;
+        let deleted = notes
+            .iter()
+            .find(|n| n.text.contains("deleted"))
+            .unwrap_or_else(|| panic!("{notes:?}"));
+        assert!(!deleted.warn, "{deleted:?}");
+        assert!(
+            notes.iter().all(|n| n.path.is_none()),
+            "no copy on this computer to point at: {notes:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_put_back_from_the_printer_keeps_the_copy_on_this_computer_and_says_where() {
+        let lab = Lab::new();
+        let folder = backed_up_on_printer(&lab).await;
+        let copy = lab.backups.join(folder.file_name().unwrap());
+        copy_dir(&folder, &copy);
+
+        let (r, ev) = put_back_from(&lab, "on the printer").await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert!(!folder.exists());
+        assert!(copy.join(RECORD_NAME).is_file(), "the computer copy stays");
+        let notes = &r.state().finish_notes;
+        let shown = notes.iter().find_map(|n| n.path.clone());
+        assert_eq!(shown, Some(copy.display().to_string()), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.on_printer), "{notes:?}");
+    }
+
+    #[tokio::test]
+    async fn a_put_back_from_this_computer_deletes_nothing_on_the_printer() {
+        let lab = Lab::new();
+        let folder = backed_up_on_printer(&lab).await;
+        copy_dir(&folder, &lab.backups.join(folder.file_name().unwrap()));
+
+        let (r, ev) = put_back_from(&lab, "on this computer").await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        assert!(
+            folder.join(RECORD_NAME).is_file(),
+            "the printer's backup stays"
+        );
+        let notes = &r.state().finish_notes;
+        assert!(
+            notes.iter().all(|n| !n.text.contains("deleted")),
+            "{notes:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_put_back_that_fails_keeps_the_backup_on_the_printer() {
+        let lab = Lab::new();
+        let folder = backed_up_on_printer(&lab).await;
+        std::fs::write(folder.join("config/printer.cfg"), "[damaged]\n").unwrap();
+
+        let (r, ev) = put_back_from(&lab, "on the printer").await;
+        assert!(matches!(&ev, Event::Failed { .. }), "{ev:?}");
+        assert!(folder.join(RECORD_NAME).is_file(), "the backup stays");
+        assert!(r
+            .state()
+            .finish_notes
+            .iter()
+            .all(|n| !n.text.contains("deleted")));
+    }
+
     #[tokio::test]
     async fn a_backup_of_one_firmware_is_marked_and_refused_on_the_other() {
         let lab = Lab::new();

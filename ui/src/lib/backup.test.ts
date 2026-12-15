@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { backupTitle, canSend, leftOutLine, refusalLine, roomLine, shortLine, startChoice } from "./backup";
+import {
+  backupTitle,
+  canSend,
+  deleteQuestion,
+  keptLine,
+  leftOutLine,
+  refusalLine,
+  roomLine,
+  shortLine,
+  startChoice,
+} from "./backup";
 import type { BackupPrompt, BackupRoom } from "./types";
 
 const MB = 1_000_000;
@@ -100,5 +110,22 @@ describe("a backup on the restore screen", () => {
   });
   it("names the address alone when the printer gave no name", () => {
     expect(backupTitle({ ...b, host_name: null }, "Europe/Lisbon")).toBe("QIDI Q2 (192.168.1.50), Dec 12, 2026, 7:02 PM");
+  });
+});
+
+describe("a backup kept on the printer, on its card", () => {
+  const kept = {
+    path: "/home/mks/printer_data/gcodes/.helix_backups/qidi-20261215T112958Z",
+    bytes: 1.6 * GB,
+    created_unix: 1_797_334_198,
+    parts: ["database", "config"] as const,
+  };
+  it("is listed by when it was taken, in local time, and its size", () => {
+    expect(keptLine({ ...kept, parts: [...kept.parts] }, "UTC")).toBe("Dec 15, 2026, 11:29 AM, 1.6 GB");
+  });
+  it("is deleted only after a question that gives its size", () => {
+    expect(deleteQuestion({ ...kept, parts: [...kept.parts] })).toBe(
+      "Delete this backup from the printer? It frees 1.6 GB, and it can't be undone.",
+    );
   });
 });

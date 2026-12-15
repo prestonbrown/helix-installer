@@ -21,6 +21,7 @@ use helix_installer_core::steps::helix_install::{GITHUB_RELEASE_API, INSTALLED_V
 use helix_installer_core::steps::keep_gcodes::{
     restore_script, set_aside_pending, set_aside_script,
 };
+use helix_installer_core::steps::RESTORES_TO_FACT;
 use helix_installer_core::transport::fake::FakeSerial;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSsh,
@@ -1889,6 +1890,80 @@ fn a_forgex_display_change_waiting_on_a_reboot_is_seen_from_its_two_files() {
                 want,
                 "{recipe}: {asked:?} {printer_cfg:?} {record:?}"
             );
+        }
+    }
+}
+
+/// A Forge-X removal's read of the screen the printer starts after its restart.
+fn forgex_screen_probe(recipe: &str) -> String {
+    staging().recipes[recipe]
+        .iter()
+        .find_map(|s| match s {
+            Step::Probe {
+                ssh: Some(cmd),
+                fact: Some(f),
+                ..
+            } if f == RESTORES_TO_FACT => Some(cmd.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{recipe} reads the screen it puts back"))
+}
+
+/// A Forge-X removal names the screen its `display` setting starts after the restart: the lab's
+/// AD5M was set to STOCK, so FlashForge's own screen came back, not Forge-X's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_forgex_removal_names_the_screen_its_display_setting_starts() {
+    let cases: [(Option<&str>, &str); 7] = [
+        (Some("display = 'STOCK'"), "FlashForge's own screen"),
+        (Some("display = 'FEATHER'"), "Forge-X's Feather screen"),
+        (Some("display = 'GUPPY'"), "GuppyScreen"),
+        (
+            Some("display = 'HEADLESS'"),
+            "Forge-X's headless mode, with no screen",
+        ),
+        (Some("  display=STOCK"), "FlashForge's own screen"),
+        (Some("z_offset = 0.2"), "the printer's own screen"),
+        (None, "the printer's own screen"),
+    ];
+    for (recipe, config) in [
+        ("ad5m_remove", "/opt/config"),
+        ("ad5x_forgex_remove", "/usr/data/config"),
+    ] {
+        let steps = &staging().recipes[recipe];
+        let at = |want: fn(&Step) -> bool| steps.iter().position(want).unwrap();
+        let read = at(|s| matches!(s, Step::Probe { fact: Some(f), .. } if f == RESTORES_TO_FACT));
+        let uninstall = at(|s| {
+            matches!(
+                s,
+                Step::HelixInstall {
+                    uninstall: true,
+                    ..
+                }
+            )
+        });
+        let reboot =
+            at(|s| matches!(s, Step::SshRun { command, .. } if command.contains("reboot")));
+        assert!(
+            uninstall < read && read < reboot,
+            "{recipe}: read after the uninstall, before the restart"
+        );
+        let probe = forgex_screen_probe(recipe);
+        for (line, want) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::create_dir_all(root.join("mod_data")).unwrap();
+            if let Some(l) = line {
+                let text = format!("[Variables]\n{l}\n");
+                std::fs::write(root.join("mod_data/variables.cfg"), text).unwrap();
+            }
+            let o = std::process::Command::new("sh")
+                .args(["-c", &probe.replace(config, root.to_str().unwrap())])
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{recipe}: {o:?}");
+            let got = String::from_utf8(o.stdout).unwrap();
+            assert_eq!(got.trim(), want, "{recipe}: {line:?}");
         }
     }
 }

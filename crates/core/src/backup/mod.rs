@@ -651,6 +651,27 @@ fn sha256_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The name of the backup folder `path`, which must sit directly inside `dir`, the folder the
+/// recipe keeps backups in on the printer: one plain folder name, neither hidden nor an
+/// unfinished `.partial`. Anything else is refused, so a removal never reaches past `dir`.
+pub fn backup_folder_in(dir: &str, path: &str) -> Result<String, String> {
+    let refuse = |why: &str| Err(format!("{path:?} is not a backup in {dir:?}: {why}"));
+    let dir = dir.trim_end_matches('/');
+    if !dir.strip_prefix('/').is_some_and(safe_relative) {
+        return refuse("the backup folder is not a plain absolute path");
+    }
+    let Some(name) = path.strip_prefix(dir).and_then(|r| r.strip_prefix('/')) else {
+        return refuse("it is not inside it");
+    };
+    if !safe_relative(name) || name.contains('/') || name.contains('\n') {
+        return refuse("it is not one folder name");
+    }
+    if !finished(name) {
+        return refuse("it is hidden or unfinished");
+    }
+    Ok(name.to_string())
+}
+
 /// Where a backup is written or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
@@ -1173,6 +1194,8 @@ pub struct Conflict {
 /// What a restore will do, checked before it does anything.
 #[derive(Debug, Clone)]
 pub struct RestorePlan {
+    /// The backup being written back.
+    pub from: Found,
     pub writes: Vec<Write>,
     pub conflicts: Vec<Conflict>,
     /// Database files there now and the names they are kept under.
@@ -1471,6 +1494,7 @@ pub async fn plan_restore(
         }
     }
     Ok(RestorePlan {
+        from: found.clone(),
         writes,
         conflicts,
         db_moves,
@@ -1551,6 +1575,11 @@ impl RestoreJob {
 
     pub fn db_moves(&self) -> &[(String, String)] {
         &self.plan.db_moves
+    }
+
+    /// The backup this restore writes back.
+    pub fn from(&self) -> &Found {
+        &self.plan.from
     }
 
     /// Parts of the backup this restore leaves out, each with why.
@@ -1774,6 +1803,40 @@ async fn write_one(fs: &mut dyn PrinterFs, w: &Write, like: Option<&str>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_finished_folder_directly_inside_the_backup_folder_may_be_removed() {
+        let dir = "/home/mks/printer_data/gcodes/.helix_backups";
+        assert_eq!(
+            backup_folder_in(dir, &format!("{dir}/q2-20261215T112958Z")),
+            Ok("q2-20261215T112958Z".to_string())
+        );
+        assert_eq!(
+            backup_folder_in(&format!("{dir}/"), &format!("{dir}/q2-1")),
+            Ok("q2-1".to_string())
+        );
+        for path in [
+            String::new(),
+            dir.to_string(),
+            format!("{dir}/"),
+            format!("{dir}/.."),
+            format!("{dir}/../config"),
+            format!("{dir}/./q2-1"),
+            format!("{dir}/q2-1/config"),
+            format!("{dir}//q2-1"),
+            format!("{dir}/.hidden"),
+            format!("{dir}/q2-1-run{PARTIAL_SUFFIX}"),
+            format!("{dir}x/q2-1"),
+            "/home/mks/printer_data/gcodes/q2-1".to_string(),
+            "q2-1".to_string(),
+        ] {
+            assert!(backup_folder_in(dir, &path).is_err(), "{path:?}");
+        }
+        for bad_dir in ["", "/", "relative/.helix_backups", "/g/../.helix_backups"] {
+            let path = format!("{bad_dir}/q2-1");
+            assert!(backup_folder_in(bad_dir, &path).is_err(), "{bad_dir:?}");
+        }
+    }
 
     #[test]
     fn sizes_read_like_a_file_manager() {

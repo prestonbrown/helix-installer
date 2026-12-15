@@ -198,6 +198,17 @@ const shots = [
       await p.getByText("I started Moonraker myself").click();
     },
   ],
+  ["restored-printer", "restored_printer", async (p) => (await restore(p), p.getByText("Your backup is restored").waitFor())],
+  ["picker-kept", "picker_kept", async (p) => p.waitForSelector(".kept li >> nth=1")],
+  [
+    "picker-kept-confirm",
+    "picker_kept",
+    async (p) => {
+      await p.waitForSelector(".kept li >> nth=1");
+      await p.locator(".kept").getByRole("button", { name: "Delete", exact: true }).first().click();
+      await p.getByRole("button", { name: "Delete it" }).waitFor();
+    },
+  ],
   ["removed", "removed", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
   ["removed-restarted", "removed_restarted", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
   [

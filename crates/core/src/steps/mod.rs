@@ -80,6 +80,10 @@ pub trait StepHandler: Send + Sync {
 /// screen. A first install never sets it.
 pub const UPDATED_TO_FACT: &str = "helix_updated_to";
 
+/// The screen a removal puts back, read from the printer by the recipe (a probe with this fact)
+/// when the printer list's `restores_to` cannot know it. Wins over `restores_to`.
+pub const RESTORES_TO_FACT: &str = "restores_to";
+
 /// Logins the user may type before an SSH step gives up.
 pub(crate) const USER_LOGIN_TRIES: u32 = 3;
 
@@ -120,12 +124,15 @@ pub struct Session {
         std::collections::HashMap<(String, String), crate::manifest::Artifact>,
     /// A backup or restore under way, or waiting on the user.
     pub(crate) backup: Option<backup::State>,
+    /// `ssh_login` found the printer not answering and showed that it waits for it.
+    pub(crate) waiting_back: bool,
 }
 
 impl Session {
     /// Called when a step becomes current or is retried.
     pub(crate) fn begin_step(&mut self) {
         self.defaults_tried = false;
+        self.waiting_back = false;
         self.prepared_install = None;
         if let Some(backup::State::Copying(job)) = self.backup.take() {
             job.discard();
@@ -463,10 +470,64 @@ impl StepCtx<'_> {
     }
 }
 
-/// Removes what a run kept on the printer for a later step once the run is done: a dry run's
-/// uploads the install did not consume, and the logs of jobs that failed along the way. Runs
+/// What a printer command outside any run holds for one call: a `StepCtx` with no run behind
+/// it, whose log the caller reads afterwards.
+#[derive(Default)]
+pub(crate) struct Detached {
+    facts: Facts,
+    fresh: Facts,
+    job: Option<RemoteJob>,
+    pub(crate) log: Vec<LogEntry>,
+    finish_notes: Vec<FinishNote>,
+    session: Session,
+    moonraker_stopped: Option<crate::run_state::MoonrakerHold>,
+    kept_db: Vec<String>,
+}
+
+impl Detached {
+    /// A context for `printer_id` at `host`; `recipe` gives the default logins `ssh()` tries.
+    pub(crate) fn ctx<'a>(
+        &'a mut self,
+        env: &'a Env,
+        manifest: &'a Manifest,
+        host: &'a Host,
+        printer_id: &'a str,
+        recipe: &'a [Step],
+    ) -> StepCtx<'a> {
+        StepCtx {
+            env,
+            manifest,
+            host,
+            facts: &mut self.facts,
+            fresh: &mut self.fresh,
+            job: &mut self.job,
+            cache_dir: None,
+            backups: None,
+            channel_override: None,
+            release_pubkey: None,
+            calls: 0,
+            committed: false,
+            step: 0,
+            printer_id,
+            models: &[],
+            run_id: "",
+            recipe,
+            identity: None,
+            log: &mut self.log,
+            finish_notes: &mut self.finish_notes,
+            session: &mut self.session,
+            moonraker_stopped: &mut self.moonraker_stopped,
+            kept_db: &mut self.kept_db,
+        }
+    }
+}
+
+/// Removes what a run kept on the printer for a later step once the run is done: the printer
+/// backup a restore wrote back, a dry run's uploads the install did not consume, and the logs of
+/// jobs that failed along the way. Runs
 /// that never kept anything do not connect.
 pub(crate) async fn end_of_run(ctx: &mut StepCtx<'_>) {
+    backup::remove_restored(ctx).await;
     helix_install::remove_uploaded(ctx).await;
     job::remove_kept_logs(ctx).await;
 }
