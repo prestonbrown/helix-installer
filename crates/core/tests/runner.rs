@@ -1144,6 +1144,11 @@ async fn an_unreachable_probe_fails() {
 #[tokio::test]
 async fn moonraker_steps_send_gcode_and_upgrades_to_the_pinned_host() {
     let f = Fakes::new();
+    f.moonraker.set_json(
+        ADDR,
+        "/printer/objects/query?print_stats",
+        json!({"status": {"print_stats": {"state": "standby"}}}),
+    );
     let m = manifest(json!([
         { "type": "moonraker_gcode", "script": "DISPLAY_OFF HELIX=1" },
         { "type": "moonraker_update", "name": "helixscreen" }
@@ -1957,6 +1962,11 @@ async fn a_wait_after_the_probes_makes_their_facts_stale_again() {
 #[tokio::test]
 async fn the_committing_step_acts_on_the_identification_made_before_it() {
     let f = Fakes::new();
+    f.moonraker.set_json(
+        ADDR,
+        "/printer/objects/query?print_stats",
+        json!({"status": {"print_stats": {"state": "standby"}}}),
+    );
     let m = k1c_and_ad5m(json!([
         { "type": "moonraker_gcode", "script": "DISPLAY_OFF HELIX=1", "commits": true }
     ]));

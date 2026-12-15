@@ -4,13 +4,14 @@
 
 use super::job::{self, Followed};
 use super::sudo::{self, SudoPlan};
-use super::{StepCtx, StepOutcome};
+use super::{printing, StepCtx, StepOutcome};
 use crate::runner::Input;
 use crate::transport::TransportError;
 use std::time::Duration;
 
 /// `command` comes from the signed manifest only. `timeout_s` bounds how long the command may
-/// print nothing, not how long it may run.
+/// print nothing, not how long it may run. Nothing is sent to a printer that is printing: the
+/// commands recipes run restart it or replace its firmware.
 pub async fn run(
     ctx: &mut StepCtx<'_>,
     command: &str,
@@ -33,6 +34,9 @@ pub async fn run(
             Ok(SudoPlan::AsLoginUser) => None,
             Err(stop) => return stop,
         };
+        if let Some(refused) = printing::refuse_while_printing(ctx).await {
+            return refused;
+        }
         let started = match ctx.ssh().await {
             Ok(s) => s.spawn_detached(command, sudo_password.as_deref()).await,
             Err(e) => Err(e),

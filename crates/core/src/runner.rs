@@ -143,6 +143,8 @@ pub struct Runner {
     /// The step the probes before it were last re-run for, so a printer they do not identify
     /// stops the run instead of being probed again and again.
     replayed_for: Option<usize>,
+    /// The step this runner is the first to run: no earlier attempt of it can have acted.
+    first_attempt: Option<usize>,
     /// The step reporting progress and the largest fraction it has reported, so its bar never
     /// moves backwards: install.sh reuses a step number after a skip.
     progress_floor: Option<(usize, f32)>,
@@ -167,6 +169,7 @@ impl Runner {
             calls: 0,
             manifest_error: None,
             replayed_for: None,
+            first_attempt: None,
             progress_floor: None,
         }
     }
@@ -391,7 +394,7 @@ impl Runner {
                 && self.state.job.is_none()
             {
                 match input.take() {
-                    Some(Input::Choice(c)) if c == RERUN => {}
+                    Some(Input::Choice(c)) if c == RERUN => self.first_attempt = None,
                     Some(Input::Choice(c)) if c == STOP => {
                         let reason = "stopped: this step may already have run on the printer";
                         return self.fail(reason.into(), None);
@@ -436,6 +439,7 @@ impl Runner {
             }
             if self.state.started_step != Some(index) {
                 self.state.started_step = Some(index);
+                self.first_attempt = Some(index);
                 changed = true;
             }
             if changed {
@@ -446,6 +450,13 @@ impl Runner {
 
             let outcome = self.run_step(&manifest, step, input.take()).await;
             self.calls += 1;
+            if std::mem::take(&mut self.session.nothing_sent) && self.first_attempt == Some(index) {
+                self.state.started_step = None;
+                if step.commits() && self.state.committed {
+                    self.state.committed = false;
+                    self.log(index, "nothing was sent: the printer is as it was".into());
+                }
+            }
             if std::mem::take(&mut self.session.commit_requested) && !self.state.committed {
                 self.state.committed = true;
                 self.state.fresh.clear();

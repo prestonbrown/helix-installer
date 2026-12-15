@@ -11,6 +11,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+const PRINT_STATS: &str = "/printer/objects/query?print_stats";
+
 #[derive(Default)]
 struct MoonrakerState {
     printer_info: HashMap<String, Value>,
@@ -122,7 +124,8 @@ impl FakeMoonraker {
             .json_script
             .insert((addr.into(), path.into()), answers.into());
     }
-    /// What `get_json(path)` answers for `addr`; an unset path is a 404.
+    /// What `get_json(path)` answers for `addr`; an unset path is a 404, except the
+    /// `print_stats` query of a printer with `set_printer_info`, which says it is idle.
     pub fn set_json(&self, addr: &str, path: &str, v: Value) {
         lock(&self.state).json.insert((addr.into(), path.into()), v);
     }
@@ -234,10 +237,13 @@ impl Moonraker for FakeMoonraker {
         {
             return Err(TransportError::Unreachable);
         }
-        st.json
-            .get(&(host.addr.clone(), path.to_string()))
-            .cloned()
-            .ok_or(TransportError::Http(404))
+        if let Some(v) = st.json.get(&(host.addr.clone(), path.to_string())) {
+            return Ok(v.clone());
+        }
+        if path == PRINT_STATS && st.printer_info.contains_key(&host.addr) {
+            return Ok(serde_json::json!({"status": {"print_stats": {"state": "standby"}}}));
+        }
+        Err(TransportError::Http(404))
     }
 }
 

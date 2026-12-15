@@ -2,14 +2,19 @@
 
 //! `moonraker_gcode` and `moonraker_update`: one request each to the run's Moonraker.
 
-use super::{StepCtx, StepOutcome};
+use super::{printing, StepCtx, StepOutcome};
 use crate::run_state::DoneKind;
 use crate::version::ReleaseVersion;
 
 /// The update manager entry HelixScreen's installer writes.
 const HELIX_ENTRY: &str = "helixscreen";
 
+/// Sends one G-code command, never to a printer that is printing: the commands recipes send
+/// (ZMOD's screen and plugin switches) restart it.
 pub async fn gcode(ctx: &mut StepCtx<'_>, script: &str) -> StepOutcome {
+    if let Some(refused) = printing::refuse_while_printing(ctx).await {
+        return refused;
+    }
     match ctx.env.moonraker.gcode(ctx.host, script).await {
         Ok(()) => StepOutcome::Done,
         Err(e) => StepOutcome::failed(format!("Moonraker did not run {script}: {e}")),

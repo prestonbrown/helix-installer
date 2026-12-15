@@ -11,6 +11,7 @@ pub mod info;
 mod job;
 pub mod keep_gcodes;
 pub mod moonraker;
+pub mod printing;
 pub mod probe;
 pub mod progress;
 pub mod release;
@@ -98,6 +99,8 @@ pub struct Session {
     /// The current step asked to pass the point of no return before it changes anything; the
     /// runner records it on disk when the step returns.
     pub(crate) commit_requested: bool,
+    /// The step stopped before it sent the printer anything.
+    pub(crate) nothing_sent: bool,
     /// Logins the user typed that the printer refused since the last success.
     login_tries: u32,
     /// The recipe's default logins were already tried during this step run.
@@ -222,6 +225,12 @@ impl StepCtx<'_> {
     /// printer: the runner records it when the step returns, before the step is run again.
     pub(crate) fn commit_before_acting(&mut self) {
         self.session.commit_requested = true;
+    }
+
+    /// The step failed before it sent the printer anything: the runner need not ask whether it
+    /// already ran, and a commit made for this attempt is taken back.
+    pub(crate) fn nothing_sent(&mut self) {
+        self.session.nothing_sent = true;
     }
 
     pub fn login(&self) -> Option<&Login> {

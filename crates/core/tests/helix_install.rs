@@ -13,6 +13,7 @@ use helix_installer_core::steps::helix_install::{
     new_install_channel, releases_manifest_url, GITHUB_RELEASE_API, HELIX_INSTALL_SILENCE,
     INSTALLED_VERSION_PROBE,
 };
+use helix_installer_core::steps::printing::without_moonraker_script;
 use helix_installer_core::steps::progress::{parse_progress_line, ProgressEvent, StepStatus};
 use helix_installer_core::steps::{StepCtx, StepHandler, StepOutcome, UPDATED_TO_FACT};
 use helix_installer_core::transport::fake::FakeSerial;
@@ -136,6 +137,8 @@ fn garbage_and_the_bare_word_are_not_progress() {
 // ---------------------------------------------------------------- fixtures
 
 struct Fakes {
+    /// Says the printer is idle.
+    moonraker: Arc<FakeMoonraker>,
     ssh: FakeSsh,
     fetch: Arc<FakeFetch>,
     clock: Arc<FakeClock>,
@@ -199,7 +202,10 @@ impl Fakes {
         ssh.accept(ADDR, "root", PASSWORD);
         ssh.accept(ADDR, "pi", PASSWORD);
         ssh.accept(ADDR, "mks", PASSWORD);
+        let moonraker = Arc::new(FakeMoonraker::new());
+        moonraker.set_json(ADDR, PRINT_STATS, doing("standby"));
         Fakes {
+            moonraker,
             ssh,
             fetch,
             clock: Arc::new(FakeClock::new()),
@@ -214,7 +220,7 @@ impl Fakes {
 
     fn env(&self) -> Env {
         Env {
-            moonraker: Arc::new(FakeMoonraker::new()),
+            moonraker: self.moonraker.clone(),
             ssh: Arc::new(self.ssh.clone()),
             drives: Arc::new(FakeDrives::new()),
             fetch: self.fetch.clone(),
@@ -2755,4 +2761,136 @@ async fn a_release_list_with_any_other_trusted_comment_is_refused() {
             assert!(reason.contains("trusted comment"), "{comment:?}: {reason}");
         }
     }
+}
+
+// ---------------------------------------------------------------- nothing ends a print
+
+const PRINT_STATS: &str = "/printer/objects/query?print_stats";
+
+fn doing(state: &str) -> Value {
+    json!({"status": {"print_stats": {"state": state}}})
+}
+
+fn committed_run(command: &str) -> Value {
+    json!([{ "type": "ssh_run", "command": command, "timeout_s": 60, "commits": true }])
+}
+
+#[tokio::test]
+async fn a_restart_is_not_sent_to_a_printer_that_prints_and_goes_out_on_the_retry() {
+    for state in ["printing", "paused", "a word from next year"] {
+        let f = Fakes::standard(&[]);
+        f.moonraker.set_json(ADDR, PRINT_STATS, doing(state));
+        let mut r = f.runner("root", committed_run("reboot"), json!({}));
+        let (ev, _) = settle(&mut r).await;
+        let Event::Failed {
+            committed, reason, ..
+        } = &ev
+        else {
+            panic!("{state}: {ev:?}")
+        };
+        assert!(
+            reason.contains(&format!("the printer is {state}")),
+            "{ev:?}"
+        );
+        assert!(!committed, "{state}: nothing was sent");
+        assert!(job_calls(&f, "reboot").is_empty(), "{state}");
+
+        // The print is over: the retry sends it, with nothing to ask first.
+        f.moonraker.set_json(ADDR, PRINT_STATS, doing("complete"));
+        f.ssh.script_job(vec![("", Some(0))]);
+        let (ev, _) = settle(&mut r).await;
+        assert!(matches!(ev, Event::Done), "{state}: {ev:?}");
+        assert_eq!(job_calls(&f, "reboot").len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_print_started_before_the_retry_of_a_failed_restart_stops_it() {
+    let f = Fakes::standard(&[]);
+    f.ssh.script_job(vec![("FATAL: no\n", Some(1))]);
+    let mut r = f.runner("root", committed_run("reboot"), json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
+
+    f.moonraker.set_json(ADDR, PRINT_STATS, doing("printing"));
+    let (ev, _) = settle(&mut r).await;
+    assert!(matches!(ev, Event::NeedInput(_)), "it may have run: {ev:?}");
+    let mut ev = r.advance(Some(Input::Choice("retry".into()))).await;
+    while matches!(ev, Event::Progress { .. }) {
+        ev = r.advance(None).await;
+    }
+    let Event::Failed {
+        committed, reason, ..
+    } = &ev
+    else {
+        panic!("{ev:?}")
+    };
+    assert!(reason.contains("the printer is printing"), "{reason}");
+    assert!(committed, "the first attempt reached the printer");
+    assert_eq!(job_calls(&f, "reboot").len(), 1);
+}
+
+#[tokio::test]
+async fn a_gcode_that_restarts_the_printer_is_not_sent_to_one_that_prints() {
+    let f = Fakes::standard(&[]);
+    f.moonraker.set_json(ADDR, PRINT_STATS, doing("printing"));
+    let recipe = json!([{ "type": "moonraker_gcode", "script": "DISPLAY_ON", "commits": true }]);
+    let mut r = f.runner("root", recipe, json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        matches!(&ev, Event::Failed { committed: false, reason, .. } if reason.contains("printing")),
+        "{ev:?}"
+    );
+    assert!(f.moonraker.gcodes().is_empty());
+}
+
+#[tokio::test]
+async fn without_moonraker_the_printers_processes_and_klipper_decide() {
+    let klipper = |state: &str| format!("klipper\n{{\"id\": 1, \"result\": {}}}", doing(state));
+    for (runs, sent) in [
+        ("none\n".to_string(), true),
+        (klipper("standby"), true),
+        (klipper("printing"), false),
+        // Klipper runs and does not say, or Moonraker runs and does not answer.
+        ("klipper\n".to_string(), false),
+        ("moonraker\n".to_string(), false),
+    ] {
+        let f = Fakes::standard(&[]);
+        f.moonraker.script_json(ADDR, PRINT_STATS, vec![None]);
+        f.moonraker.script_json(ADDR, "/server/info", vec![None]);
+        f.ssh.on_command(
+            &without_moonraker_script("/proc"),
+            ExecOutput {
+                stdout: runs.clone(),
+                stderr: String::new(),
+                exit: 0,
+            },
+        );
+        f.ssh.script_job(vec![("", Some(0))]);
+        let mut r = f.runner("root", committed_run("reboot"), json!({}));
+        let (ev, _) = settle(&mut r).await;
+        assert_eq!(matches!(ev, Event::Done), sent, "{runs:?}: {ev:?}");
+        assert_eq!(job_calls(&f, "reboot").len(), usize::from(sent), "{runs:?}");
+    }
+
+    // Moonraker answers, but not about the print: what runs on the printer is not asked.
+    let f = Fakes::standard(&[]);
+    f.ssh.on_command(
+        &without_moonraker_script("/proc"),
+        ExecOutput {
+            stdout: "none\n".into(),
+            stderr: String::new(),
+            exit: 0,
+        },
+    );
+    f.moonraker.script_json(ADDR, PRINT_STATS, vec![None]);
+    f.moonraker
+        .set_json(ADDR, "/server/info", json!({"klippy_state": "ready"}));
+    let mut r = f.runner("root", committed_run("reboot"), json!({}));
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        matches!(&ev, Event::Failed { reason, .. } if reason.contains("could not read")),
+        "{ev:?}"
+    );
+    assert!(job_calls(&f, "reboot").is_empty());
 }

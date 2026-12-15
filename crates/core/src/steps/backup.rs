@@ -3,6 +3,7 @@
 //! `backup` and `restore_backup`: the steps around `crate::backup`, with the printer reached
 //! over SSH (files, free space, mounts) and Moonraker (its file roots and database folder).
 
+use super::printing::{self, PrintState, PRINTING_HELP};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
@@ -79,30 +80,17 @@ pub const BACKUP_FACT: &str = "backup_location";
 
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(600);
-/// Klipper's `print_stats.state` values in which nothing is printing, so Moonraker may stop.
-const IDLE_PRINT_STATES: [&str; 4] = ["standby", "complete", "cancelled", "error"];
 
-/// Why Moonraker must not be stopped now, from its `print_stats` query answer and, when that
-/// failed, its `/server/info`. Klipper that is not `ready` runs no print; a state this cannot
-/// read refuses.
-pub fn print_blocks_stop(stats: Option<&Value>, info: Option<&Value>) -> Option<String> {
-    if let Some(state) = stats
-        .and_then(|v| v.pointer("/status/print_stats/state"))
-        .and_then(Value::as_str)
-    {
-        return (!IDLE_PRINT_STATES.contains(&state)).then(|| {
-            format!(
-                "the printer is {state}: a backup or restore stops Moonraker, so it waits until \
-                 the printer is not printing"
-            )
-        });
-    }
-    match info
-        .and_then(|v| v.get("klippy_state"))
-        .and_then(Value::as_str)
-    {
-        Some(k) if k != "ready" => None,
-        _ => Some(
+/// Why Moonraker must not be stopped now, from what the printer says it is doing; a state that
+/// could not be read refuses.
+pub fn print_blocks_stop(state: &PrintState) -> Option<String> {
+    match state {
+        PrintState::Idle => None,
+        PrintState::Printing(doing) => Some(format!(
+            "the printer is {doing}: a backup or restore stops Moonraker, so it waits until the \
+             printer is not printing"
+        )),
+        PrintState::Unread => Some(
             "the installer could not read whether the printer is printing, so it does not stop \
              Moonraker"
                 .into(),
@@ -110,73 +98,13 @@ pub fn print_blocks_stop(stats: Option<&Value>, info: Option<&Value>) -> Option<
     }
 }
 
-/// Asks Moonraker on the printer itself for `print_stats`, with curl or else wget. Moonraker
-/// trusts its own host where it may not trust this computer.
-pub fn print_stats_script(port: u16) -> String {
-    format!(
-        "u='http://localhost:{port}/printer/objects/query?print_stats'; \
-         out=$(curl -s -m 10 \"$u\" 2>/dev/null) && [ -n \"$out\" ] || \
-         out=$(wget -q -T 10 -O - \"$u\" 2>/dev/null) && [ -n \"$out\" ] || exit 1; \
-         printf '%s' \"$out\""
-    )
-}
-
-/// The `print_stats` answer read on the printer over SSH, `None` when it could not be read.
-async fn print_stats_over_ssh(ctx: &mut StepCtx<'_>) -> Option<Value> {
-    let script = print_stats_script(ctx.host.moonraker_port);
-    let ran = match ctx.ssh().await {
-        Ok(s) => s.exec(&script, None, SHORT).await,
-        Err(_) => return None,
-    };
-    let out = match ran {
-        Ok(o) if o.exit == 0 => o.stdout,
-        Ok(_) => return None,
-        Err(_) => {
-            ctx.drop_ssh();
-            return None;
-        }
-    };
-    let v: Value = serde_json::from_str(&out).ok()?;
-    // Over HTTP, Moonraker wraps its answer in `result`.
-    let v = v.get("result").cloned().unwrap_or(v);
-    v.pointer("/status/print_stats/state")?;
-    Some(v)
-}
-
-/// `Err` with the reason when the printer may be printing (`print_blocks_stop`). Asked on the
-/// printer over SSH first, then from this computer.
+/// `Err` with the reason when the printer may be printing (`print_blocks_stop`).
 async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
-    let stats = match print_stats_over_ssh(ctx).await {
-        Some(v) => Some(v),
-        None => ctx
-            .env
-            .moonraker
-            .get_json(ctx.host, "/printer/objects/query?print_stats")
-            .await
-            .ok(),
-    };
-    // Klipper that is not ready answers the query with an empty `print_stats`; its
-    // `klippy_state` then says whether anything can be printing.
-    let has_state = stats
-        .as_ref()
-        .and_then(|v| v.pointer("/status/print_stats/state"))
-        .is_some();
-    let info = if has_state {
-        None
-    } else {
-        ctx.env
-            .moonraker
-            .get_json(ctx.host, "/server/info")
-            .await
-            .ok()
-    };
-    match print_blocks_stop(stats.as_ref(), info.as_ref()) {
+    match print_blocks_stop(&printing::ask_moonraker(ctx).await) {
         Some(reason) => Err(reason),
         None => Ok(()),
     }
 }
-
-const PRINTING_HELP: &str = "Let the print finish or cancel it, then try again.";
 
 /// How long Moonraker may take to answer after it is started.
 const MOONRAKER_START_TRIES: u32 = 45;
@@ -377,7 +305,7 @@ pub fn open_db_dir_script(expected: &str, proc: &str) -> String {
         "d={}; seen=; blind=; open=; many=; \
          for p in {}/[0-9]*; do \
          tr '\\000' '\\n' < \"$p/cmdline\" 2>/dev/null | \
-         grep -Eq '(^|/)moonraker([.]py)?$' || continue; \
+         grep -Eq '/moonraker[.]py$|^moonraker([.]py)?$' || continue; \
          ls \"$p/fd/\" >/dev/null 2>&1 || {{ blind=1; continue; }}; seen=1; \
          for f in \"$p\"/fd/*; do l=$(readlink \"$f\" 2>/dev/null); \
          case \"$l\" in */moonraker-sql.db|*/data.mdb) ;; *) continue;; esac; o=${{l%/*}}; \
@@ -1916,13 +1844,16 @@ mod tests {
     #[test]
     fn moonraker_stops_only_when_nothing_is_printing_or_unknown() {
         let stats = |s: &str| json!({"status": {"print_stats": {"state": s}}});
-        assert!(print_blocks_stop(Some(&stats("standby")), None).is_none());
-        assert!(print_blocks_stop(Some(&stats("printing")), None).is_some());
+        fn blocks(stats: Option<&Value>, info: Option<&Value>) -> Option<String> {
+            print_blocks_stop(&printing::print_state(stats, info))
+        }
+        assert!(blocks(Some(&stats("standby")), None).is_none());
+        assert!(blocks(Some(&stats("printing")), None).is_some());
         let not_ready = json!({"klippy_state": "error"});
-        assert!(print_blocks_stop(None, Some(&not_ready)).is_none());
+        assert!(blocks(None, Some(&not_ready)).is_none());
         let ready = json!({"klippy_state": "ready"});
-        assert!(print_blocks_stop(None, Some(&ready)).is_some());
-        assert!(print_blocks_stop(None, None).is_some());
+        assert!(blocks(None, Some(&ready)).is_some());
+        assert!(blocks(None, None).is_some());
     }
 
     #[test]

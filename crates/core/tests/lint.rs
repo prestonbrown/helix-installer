@@ -1330,3 +1330,28 @@ fn backup_shapes_are_checked() {
         );
     }
 }
+
+#[test]
+fn only_a_checked_step_may_restart_the_printer() {
+    for command in [
+        "reboot",
+        "( sleep 5 ; /sbin/reboot ) &",
+        "busybox reboot -f",
+        "/sbin/init 6",
+        "echo b > /proc/sysrq-trigger",
+    ] {
+        let mut v = with_backups("0.2.0");
+        let steps = v["recipes"]["remove"].as_array_mut().unwrap();
+        steps.insert(0, json!({"type": "probe", "ssh": command, "fact": "x"}));
+        only(v, "(probe) restarts the printer");
+
+        let mut v = with_backups("0.2.0");
+        v["recipes"]["remove"][0]["moonraker"]["start"] = json!(command);
+        only(v, "(backup) restarts the printer");
+    }
+    let mut v = with_backups("0.2.0");
+    let steps = v["recipes"]["remove"].as_array_mut().unwrap();
+    let probe = "test -e /tmp/reboot_pending && /etc/init.d/S99x status 6; echo no";
+    steps.insert(0, json!({"type": "probe", "ssh": probe, "fact": "x"}));
+    assert!(run(v, false).is_empty(), "a path or a name is no restart");
+}

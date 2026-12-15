@@ -660,6 +660,51 @@ fn release_checked_before(
     }
 }
 
+/// The engine asks whether the printer is printing before every `ssh_run` and `moonraker_gcode`,
+/// and only those two: no other command a recipe carries may restart the printer.
+fn restarts_only_when_checked(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String)) {
+    for (i, s) in steps.iter().enumerate() {
+        let commands: Vec<&str> = match s {
+            Step::Probe { ssh: Some(c), .. } => vec![c],
+            Step::Backup {
+                moonraker: Some(m), ..
+            }
+            | Step::RestoreBackup { moonraker: m, .. } => vec![&m.stop, &m.start],
+            _ => continue,
+        };
+        if commands.into_iter().any(restarts_printer) {
+            err(
+                id,
+                format!(
+                    "step {i} ({}) restarts the printer without the check that it is not \
+                     printing; restart it in an ssh_run step",
+                    s.type_name()
+                ),
+            );
+        }
+    }
+}
+
+/// A word in `command` restarts or turns off a Linux host.
+fn restarts_printer(command: &str) -> bool {
+    const WORDS: [&str; 6] = [
+        "reboot",
+        "poweroff",
+        "halt",
+        "shutdown",
+        "telinit",
+        "sysrq-trigger",
+    ];
+    let words: Vec<&str> = command
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| WORDS.contains(w))
+        || words
+            .windows(2)
+            .any(|w| w[0] == "init" && matches!(w[1], "0" | "6"))
+}
+
 /// What decides the release a `helix_install` resolves: its platform, channel and mode. A
 /// check resolves a new install.
 #[derive(PartialEq)]
@@ -791,6 +836,7 @@ fn lint_recipe(
             _ => {}
         }
     }
+    restarts_only_when_checked(id, steps, err);
     if let Some(&c) = commits.first() {
         stale_after_commit(id, steps, c, err);
         release_checked_before(id, steps, c, err);
