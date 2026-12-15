@@ -112,6 +112,11 @@ impl Rig {
         for channel in [Channel::Stable, Channel::Beta] {
             rig.publish(channel, "1.1.0");
         }
+        rig.moonraker.set_json(
+            ADDR,
+            "/printer/objects/query?print_stats",
+            json!({"status": {"print_stats": {"state": "standby"}}}),
+        );
         // ZMOD restarts the printer to load its plugin list.
         rig.moonraker.restart_on_gcode("ENABLE_EXTRA_PLUGINS", 3);
         rig

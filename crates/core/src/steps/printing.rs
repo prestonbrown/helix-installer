@@ -15,6 +15,9 @@ const IDLE_PRINT_STATES: [&str; 4] = ["standby", "complete", "cancelled", "error
 
 pub(crate) const PRINTING_HELP: &str = "Let the print finish or cancel it, then try again.";
 
+pub(crate) const UNREAD_HELP: &str =
+    "Wait until the printer has started and shows no print, then try again.";
+
 /// What the printer says it is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrintState {
@@ -25,7 +28,9 @@ pub enum PrintState {
 }
 
 /// The state in a `print_stats` query answer and, when that holds none, Moonraker's
-/// `/server/info`: Klipper that is not `ready` runs no print.
+/// `/server/info`. Only a Klipper that says it has stopped (`stops_prints`) runs no print:
+/// Moonraker also reports `disconnected` and `startup` while it has yet to connect to a Klipper
+/// that prints.
 pub fn print_state(stats: Option<&Value>, info: Option<&Value>) -> PrintState {
     if let Some(state) = state_in(stats) {
         return if IDLE_PRINT_STATES.contains(&state) {
@@ -34,13 +39,19 @@ pub fn print_state(stats: Option<&Value>, info: Option<&Value>) -> PrintState {
             PrintState::Printing(state.into())
         };
     }
-    match info
-        .and_then(|v| v.get("klippy_state"))
-        .and_then(Value::as_str)
-    {
-        Some(k) if k != "ready" => PrintState::Idle,
+    match klippy_state(info) {
+        Some(k) if stops_prints(k) => PrintState::Idle,
         _ => PrintState::Unread,
     }
+}
+
+fn klippy_state(info: Option<&Value>) -> Option<&str> {
+    info?.get("klippy_state")?.as_str()
+}
+
+/// Klipper's own states in which no print can run.
+fn stops_prints(klipper: &str) -> bool {
+    matches!(klipper, "shutdown" | "error")
 }
 
 fn state_in(stats: Option<&Value>) -> Option<&str> {
@@ -58,15 +69,19 @@ pub fn print_stats_script(port: u16) -> String {
     )
 }
 
-/// Says what runs on the printer when Moonraker does not answer: `moonraker`, else `klipper` and
-/// then Klipper's own answer to a `print_stats` query over its API socket (`klippy.py -a`), else
-/// `none`. `proc` is where the running processes are listed.
-pub fn without_moonraker_script(proc: &str) -> String {
+/// `grep -E` pattern for the argument that makes a process Moonraker: its script, its entry
+/// point, or the module after `-m`.
+pub(crate) const MOONRAKER_ARG: &str = "/moonraker[.]py$|^moonraker([.](py|moonraker))?$";
+
+/// Says what runs on the printer, one line each: `moonraker`, and `klipper` followed by that
+/// Klipper's own answer to a state query over its API socket (`klippy.py -a`), or by nothing
+/// when it gave none. `proc` is where the running processes are listed.
+pub fn processes_script(proc: &str) -> String {
     let ask = r#"import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(10)
 s.connect(sys.argv[1])
-s.sendall(b'{"id": 1, "method": "objects/query", "params": {"objects": {"print_stats": ["state"]}}}' + b"\x03")
+s.sendall(b'{"id": 1, "method": "objects/query", "params": {"objects": {"webhooks": ["state"], "print_stats": ["state"]}}}' + b"\x03")
 got = b""
 while b"\x03" not in got:
     more = s.recv(4096)
@@ -74,30 +89,67 @@ while b"\x03" not in got:
         sys.exit(1)
     got += more
 sys.stdout.write(got.split(b"\x03")[0].decode())"#;
+    // Klipper's own interpreter asks where the printer has no `python3` on the PATH.
     format!(
-        "k=; a=; for p in {}/[0-9]*; do \
+        "q={ask}; for p in {proc}/[0-9]*; do \
          c=$(tr '\\000' '\\n' < \"$p/cmdline\" 2>/dev/null); \
-         printf '%s\\n' \"$c\" | grep -Eq '/moonraker[.]py$|^moonraker([.]py)?$' && {{ echo moonraker; exit 0; }}; \
-         printf '%s\\n' \"$c\" | grep -Eq '(^|/)klippy[.]py$' && {{ k=1; \
-         a=$(printf '%s\\n' \"$c\" | awk 'n {{ print; exit }} $0 == \"-a\" {{ n = 1 }}'); }}; \
-         done; [ -n \"$k\" ] || {{ echo none; exit 0; }}; echo klipper; \
-         [ -n \"$a\" ] && python3 -c {} \"$a\" 2>/dev/null; exit 0",
-        sh_quote(proc),
-        sh_quote(ask),
+         printf '%s\\n' \"$c\" | grep -Eq '{MOONRAKER_ARG}' && echo moonraker; \
+         printf '%s\\n' \"$c\" | grep -Eq '(^|/)klippy[.]py$' || continue; \
+         a=$(printf '%s\\n' \"$c\" | awk 'n {{ print; exit }} \
+         /^--api-server=/ {{ sub(/^[^=]*=/, \"\"); print; exit }} \
+         $0 == \"-a\" || $0 == \"--api-server\" {{ n = 1 }}'); r=; \
+         [ -n \"$a\" ] && {{ r=$(python3 -c \"$q\" \"$a\" 2>/dev/null) || \
+         r=$(\"$p/exe\" -c \"$q\" \"$a\" 2>/dev/null); }}; \
+         printf 'klipper %s\\n' \"$r\"; done; exit 0",
+        ask = sh_quote(ask),
+        proc = sh_quote(proc),
     )
 }
 
-/// What `without_moonraker_script` found.
-pub fn state_without_moonraker(out: &str) -> PrintState {
-    let (running, answer) = out.split_once('\n').unwrap_or((out, ""));
-    match running.trim() {
-        // Nothing that could print is running.
-        "none" => PrintState::Idle,
-        "klipper" => {
-            let v: Option<Value> = serde_json::from_str(answer.trim()).ok();
-            print_state(v.as_ref().and_then(|v| v.get("result")), None)
+/// What `processes_script` found.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Processes {
+    pub moonraker: bool,
+    /// What each running Klipper said it is doing.
+    pub klippers: Vec<PrintState>,
+}
+
+impl Processes {
+    pub fn parse(out: &str) -> Processes {
+        Processes {
+            moonraker: out.lines().any(|l| l == "moonraker"),
+            klippers: out
+                .lines()
+                .filter_map(|l| l.strip_prefix("klipper"))
+                .map(klipper_says)
+                .collect(),
         }
-        _ => PrintState::Unread,
+    }
+
+    /// A printer with no Klipper running prints nothing. With several, one that prints or does
+    /// not say decides: a restart of the printer ends all of them.
+    pub fn print_state(&self) -> PrintState {
+        let busy = |p: &&PrintState| matches!(p, PrintState::Printing(_));
+        let k = &self.klippers;
+        k.iter()
+            .find(busy)
+            .or_else(|| k.iter().find(|p| **p == PrintState::Unread))
+            .cloned()
+            .unwrap_or(PrintState::Idle)
+    }
+}
+
+/// Klipper's answer over its socket. One that stopped keeps no `print_stats`, or an old one, so
+/// its own state comes first.
+fn klipper_says(answer: &str) -> PrintState {
+    let v: Option<Value> = serde_json::from_str(answer.trim()).ok();
+    let result = v.as_ref().and_then(|v| v.get("result"));
+    let own = result
+        .and_then(|r| r.pointer("/status/webhooks/state"))
+        .and_then(Value::as_str);
+    match own {
+        Some(k) if stops_prints(k) => PrintState::Idle,
+        _ => print_state(result, None),
     }
 }
 
@@ -126,9 +178,10 @@ async fn print_stats_over_ssh(ctx: &mut StepCtx<'_>) -> Option<Value> {
     Some(v)
 }
 
-/// What Moonraker says the printer is doing: asked on the printer over SSH first, then from
-/// this computer.
-pub(crate) async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> PrintState {
+/// What Moonraker says the printer is doing, asked on the printer over SSH first, then from this
+/// computer, and its `/server/info` when that names no state. `None` there with no state read
+/// means Moonraker does not answer.
+async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> (PrintState, Option<Value>) {
     let stats = match print_stats_over_ssh(ctx).await {
         Some(v) => Some(v),
         None => ctx
@@ -138,8 +191,6 @@ pub(crate) async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> PrintState {
             .await
             .ok(),
     };
-    // Klipper that is not ready answers the query with an empty `print_stats`; its
-    // `klippy_state` then says whether anything can be printing.
     let info = if state_in(stats.as_ref()).is_some() {
         None
     } else {
@@ -149,31 +200,54 @@ pub(crate) async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> PrintState {
             .await
             .ok()
     };
-    print_state(stats.as_ref(), info.as_ref())
+    (print_state(stats.as_ref(), info.as_ref()), info)
+}
+
+/// How long a Moonraker that has yet to connect to Klipper is waited for.
+const CONNECT_WAIT: Duration = Duration::from_secs(30);
+const CONNECT_POLL: Duration = Duration::from_secs(2);
+
+/// What the printer is doing. Moonraker's word on the print counts first. When it has none, as
+/// right after it starts or on a firmware without it, the printer's processes and Klipper's own
+/// socket answer; when they cannot either, Moonraker gets `CONNECT_WAIT` to connect.
+pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
+    let began = ctx.env.clock.now();
+    loop {
+        let (state, info) = ask_moonraker(ctx).await;
+        if state != PrintState::Unread {
+            return state;
+        }
+        // Connected to Klipper and still without a word on the print: asking again adds nothing,
+        // and a printer with no Klipper process to find has it elsewhere.
+        let ready = klippy_state(info.as_ref()) == Some("ready");
+        if let Some(out) = on_printer(ctx, &processes_script("/proc")).await {
+            let found = Processes::parse(&out);
+            let state = found.print_state();
+            ctx.log(format!(
+                "Moonraker does not say whether the printer is printing; on the printer, \
+                 Moonraker runs: {}, Klipper processes: {}, which say: {state:?}",
+                found.moonraker,
+                found.klippers.len()
+            ));
+            if state != PrintState::Unread && !(ready && found.klippers.is_empty()) {
+                return state;
+            }
+            if info.is_none() && !found.moonraker {
+                return PrintState::Unread;
+            }
+        }
+        let waited = ctx.env.clock.now().duration_since(began);
+        if ready || waited.map_or(true, |w| w >= CONNECT_WAIT) {
+            return PrintState::Unread;
+        }
+        ctx.env.clock.sleep(CONNECT_POLL).await;
+    }
 }
 
 /// Checks the printer right before the step sends it something that would end a print.
-/// `Some` is the step's refusal: nothing was sent, and the step can be tried again. With
-/// Moonraker not running, as on a firmware that has none yet, the printer's processes and
-/// Klipper's own socket answer instead; a Moonraker that runs and does not answer refuses.
+/// `Some` is the step's refusal: nothing was sent, and the step can be tried again.
 pub(crate) async fn refuse_while_printing(ctx: &mut StepCtx<'_>) -> Option<StepOutcome> {
-    let mut state = ask_moonraker(ctx).await;
-    // A Moonraker that answers anything is running: only its own word on the print counts.
-    let silent = ctx
-        .env
-        .moonraker
-        .get_json(ctx.host, "/server/info")
-        .await
-        .is_err();
-    if state == PrintState::Unread && silent {
-        if let Some(out) = on_printer(ctx, &without_moonraker_script("/proc")).await {
-            state = state_without_moonraker(&out);
-            ctx.log(format!(
-                "Moonraker does not say whether the printer is printing; running there: {}",
-                out.lines().next().unwrap_or("unknown")
-            ));
-        }
-    }
+    let state = read(ctx).await;
     let (reason, help) = match state {
         PrintState::Idle => return None,
         PrintState::Printing(doing) => (
@@ -184,7 +258,7 @@ pub(crate) async fn refuse_while_printing(ctx: &mut StepCtx<'_>) -> Option<StepO
             "the installer could not read whether the printer is printing, and this step would \
              end a print"
                 .into(),
-            "Check the printer is on and its web page opens, then try again.",
+            UNREAD_HELP,
         ),
     };
     ctx.nothing_sent();
@@ -209,13 +283,17 @@ mod printer_shell {
     }
 
     fn state(proc: &Path) -> PrintState {
+        processes(proc).print_state()
+    }
+
+    fn processes(proc: &Path) -> Processes {
         let out = std::process::Command::new("sh")
             .arg("-c")
-            .arg(without_moonraker_script(proc.to_str().unwrap()))
+            .arg(processes_script(proc.to_str().unwrap()))
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        state_without_moonraker(&String::from_utf8_lossy(&out.stdout))
+        Processes::parse(&String::from_utf8_lossy(&out.stdout))
     }
 
     #[test]
@@ -235,7 +313,14 @@ mod printer_shell {
 
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let klipper = std::thread::spawn(move || {
-            for said in ["printing", "standby"] {
+            for said in [
+                serde_json::json!({"webhooks": {"state": "ready"}, "print_stats": {"state": "printing"}}),
+                serde_json::json!({"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}),
+                // A config error: Klipper runs and has no print_stats.
+                serde_json::json!({"webhooks": {"state": "error"}, "print_stats": {}}),
+                serde_json::json!({"webhooks": {"state": "shutdown"}, "print_stats": {"state": "printing"}}),
+                serde_json::json!({"webhooks": {"state": "startup"}, "print_stats": {}}),
+            ] {
                 let (mut c, _) = listener.accept().unwrap();
                 let mut got = Vec::new();
                 let mut b = [0u8];
@@ -244,16 +329,34 @@ mod printer_shell {
                 }
                 let q: Value = serde_json::from_slice(&got).unwrap();
                 assert_eq!(q["method"], "objects/query");
+                assert!(q["params"]["objects"].get("webhooks").is_some());
                 let a = serde_json::json!({"id": q["id"], "result": {
-                    "eventtime": 1.0, "status": {"print_stats": {"state": said}}}});
+                    "eventtime": 1.0, "status": said}});
                 c.write_all(format!("{a}\x03").as_bytes()).unwrap();
             }
         });
         assert_eq!(state(&proc), PrintState::Printing("printing".into()));
         assert_eq!(state(&proc), PrintState::Idle);
+        assert_eq!(state(&proc), PrintState::Idle, "a config error");
+        assert_eq!(state(&proc), PrintState::Idle, "shut down");
+        assert_eq!(state(&proc), PrintState::Unread, "starting");
         klipper.join().unwrap();
+    }
 
-        process(&proc, 3, "python3\0/opt/moonraker/moonraker/moonraker.py\0");
-        assert_eq!(state(&proc), PrintState::Unread, "Moonraker runs");
+    #[test]
+    fn moonraker_is_known_by_its_script_its_entry_point_or_its_module() {
+        for (cmdline, is) in [
+            ("python3\0/opt/moonraker/moonraker/moonraker.py\0", true),
+            (
+                "/usr/bin/python3\0-m\0moonraker.moonraker\0-d\0/etc/klipper\0",
+                true,
+            ),
+            ("python3\0-m\0moonraker\0", true),
+            ("tail\0-f\0/board-resource/moonraker.log\0", false),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            process(t.path(), 7, cmdline);
+            assert_eq!(processes(t.path()).moonraker, is, "{cmdline:?}");
+        }
     }
 }

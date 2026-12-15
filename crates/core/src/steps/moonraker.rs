@@ -27,6 +27,10 @@ pub async fn update(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
             return done;
         }
     }
+    // Moonraker refuses an update only while it is connected to a Klipper that prints.
+    if let Some(refused) = printing::refuse_while_printing(ctx).await {
+        return refused;
+    }
     match ctx.env.moonraker.update_upgrade(ctx.host, name).await {
         Ok(()) => StepOutcome::Done,
         Err(e) => StepOutcome::failed(format!("Moonraker could not update {name}: {e}")),

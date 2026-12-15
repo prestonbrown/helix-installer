@@ -250,7 +250,7 @@ const q2Run = {
   printer_name: "QIDI Q2",
   address: "192.168.1.61",
   host_name: "linaro-alip",
-  guide: "https://helixscreen.org/guide/install-q2/",
+  guide: "https://helixscreen.org/guide/install-qidi/",
 };
 
 const backupParts = [

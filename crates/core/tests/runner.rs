@@ -1167,6 +1167,11 @@ async fn moonraker_steps_send_gcode_and_upgrades_to_the_pinned_host() {
 async fn a_moonraker_update_to_an_older_or_equal_version_ends_up_to_date_and_upgrades_nothing() {
     for (offered, upgrades) in [("v1.0.8", false), ("v1.1.0-rc.3", false), ("v1.1.0", true)] {
         let f = Fakes::new();
+        f.moonraker.set_json(
+            ADDR,
+            "/printer/objects/query?print_stats",
+            json!({"status": {"print_stats": {"state": "standby"}}}),
+        );
         f.moonraker.set_update_status(
             ADDR,
             json!({"version_info": {"helixscreen": {"version": "v1.0.0", "remote_version": offered}}}),

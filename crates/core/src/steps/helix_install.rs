@@ -7,6 +7,7 @@
 
 use super::download::{fetch_artifact, DownloadError};
 use super::job::{self, Followed};
+use super::printing;
 use super::progress::{parse_progress_line, ProgressEvent, StepStatus};
 use super::release::{self, safe_name, ReleaseManifest, ScriptSource};
 use super::sudo::{self, SudoPlan};
@@ -118,6 +119,12 @@ pub async fn run(
     }
     let prepared = ctx.session.prepared_install.take();
     if let Some(prepared) = prepared.filter(|p| p.step == ctx.step) {
+        // install.sh restarts services, and some removals restart the printer.
+        if !run.dry_run {
+            if let Some(refused) = printing::refuse_while_printing(ctx).await {
+                return refused;
+            }
+        }
         return match start(ctx, prepared).await {
             Ok(started) => {
                 *ctx.job = Some(started);

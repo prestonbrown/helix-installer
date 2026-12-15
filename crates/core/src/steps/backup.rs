@@ -100,7 +100,7 @@ pub fn print_blocks_stop(state: &PrintState) -> Option<String> {
 
 /// `Err` with the reason when the printer may be printing (`print_blocks_stop`).
 async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
-    match print_blocks_stop(&printing::ask_moonraker(ctx).await) {
+    match print_blocks_stop(&printing::read(ctx).await) {
         Some(reason) => Err(reason),
         None => Ok(()),
     }
@@ -1928,10 +1928,16 @@ mod tests {
         }
         assert!(blocks(Some(&stats("standby")), None).is_none());
         assert!(blocks(Some(&stats("printing")), None).is_some());
-        let not_ready = json!({"klippy_state": "error"});
-        assert!(blocks(None, Some(&not_ready)).is_none());
-        let ready = json!({"klippy_state": "ready"});
-        assert!(blocks(None, Some(&ready)).is_some());
+        for (klippy, stops) in [
+            ("error", true),
+            ("shutdown", true),
+            ("disconnected", false),
+            ("startup", false),
+            ("ready", false),
+        ] {
+            let info = json!({"klippy_state": klippy});
+            assert_eq!(blocks(None, Some(&info)).is_none(), stops, "{klippy}");
+        }
         assert!(blocks(None, None).is_some());
     }
 
