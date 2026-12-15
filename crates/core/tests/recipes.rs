@@ -21,6 +21,7 @@ use helix_installer_core::steps::helix_install::{GITHUB_RELEASE_API, INSTALLED_V
 use helix_installer_core::steps::keep_gcodes::{
     restore_script, set_aside_pending, set_aside_script,
 };
+#[cfg(target_os = "linux")]
 use helix_installer_core::steps::RESTORES_TO_FACT;
 use helix_installer_core::transport::fake::FakeSerial;
 use helix_installer_core::transport::fake::{
