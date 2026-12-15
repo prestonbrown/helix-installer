@@ -1861,17 +1861,17 @@ mod local_shell {
     #[tokio::test]
     async fn short_on_this_computer_refuses_with_the_numbers_then_another_folder_works() {
         let lab = Lab::new();
-        let disk = Disk(vec![(lab.backups.clone(), 100_000_000)]);
+        let disk = Disk(vec![(lab.backups.clone(), 15_000_000)]);
         let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), disk);
 
         let p = backup_prompt(&settle(&mut r, None).await);
-        assert_eq!(p["computer"]["free_bytes"], 100_000_000);
+        assert_eq!(p["computer"]["free_bytes"], 15_000_000);
         assert!(p["printer"].is_null() && p["printer_note"].is_null(), "{p}");
 
         let p = backup_prompt(&settle(&mut r, Some(answer("computer", "all", None, false))).await);
         assert_eq!(
             p["short"],
-            "This backup needs 200 MB; the folder has 100 MB free"
+            "This backup needs 20 MB; the folder has 15 MB free"
         );
         assert_eq!(
             std::fs::read_dir(&lab.backups).unwrap().count(),
@@ -1938,7 +1938,7 @@ mod local_shell {
         assert!(p["printer"].is_null(), "{p}");
         assert_eq!(
             p["printer_note"],
-            "This backup needs 200 MB; the printer has 1.0 MB free"
+            "This backup needs 20 MB; the printer has 1.0 MB free"
         );
     }
 

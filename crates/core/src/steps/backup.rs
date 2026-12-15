@@ -7,11 +7,10 @@ use super::printing::{self, PrintState, MOONRAKER_ARG, PRINTING_HELP};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome};
 use crate::backup::{
-    self, firmware_fit, host_backups, host_free, host_need, human_bytes, plan_restore,
-    printer_backups, printer_need, short_text, undo_db, utc_stamp, BackupJob, BackupRecord,
-    ConfigLeaveOut, DbUndo, FileEntry, FirmwareFit, Found, FreeSpace, HelixFiles, HostDisk, Origin,
-    Part, PartSize, Place, PrinterFs, RestoreJob, RestorePlan, RestoreRules, Scope, Service,
-    Survey, Target, Tick,
+    self, firmware_fit, host_backups, host_free, human_bytes, plan_restore, printer_backups,
+    short_text, space_need, undo_db, utc_stamp, BackupJob, BackupRecord, ConfigLeaveOut, DbUndo,
+    FileEntry, FirmwareFit, Found, FreeSpace, HelixFiles, HostDisk, Origin, Part, PartSize, Place,
+    PrinterFs, RestoreJob, RestorePlan, RestoreRules, Scope, Service, Survey, Target, Tick,
 };
 use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
@@ -1245,8 +1244,8 @@ async fn rooms(
     let computer = Room::new(
         dir.display().to_string(),
         host_free(host.disk.as_ref(), &dir).ok(),
-        host_need(all),
-        host_need(small),
+        space_need(all),
+        space_need(small),
     );
     let Some(pdir) = spec
         .printer_dir
@@ -1275,7 +1274,7 @@ async fn rooms(
             )
         }
     };
-    let room = Room::new(place, Some(free), printer_need(all), printer_need(small));
+    let room = Room::new(place, Some(free), space_need(all), space_need(small));
     if !room.fits(Scope::DatabaseAndConfig) {
         let note = short_text("backup", room.need_small, "the printer", free);
         return (computer, None, Some(note));

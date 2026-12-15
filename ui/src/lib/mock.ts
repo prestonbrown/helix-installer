@@ -262,8 +262,8 @@ const backupParts = [
 const computerRoom = {
   location: "/home/sam/.local/share/helixscreen-installer/backups",
   free_bytes: 212 * GB,
-  need_all: 1.63 * GB,
-  need_small: 255 * MB,
+  need_all: 1.64 * GB,
+  need_small: 80 * MB,
   fits_all: true,
   fits_small: true,
 };
@@ -271,8 +271,8 @@ const computerRoom = {
 const printerRoom = {
   location: "/home/mks/printer_data/gcodes/.helix_backups",
   free_bytes: 5.1 * GB,
-  need_all: 1.82 * GB,
-  need_small: 260 * MB,
+  need_all: 1.64 * GB,
+  need_small: 80 * MB,
   fits_all: true,
   fits_small: true,
 };
