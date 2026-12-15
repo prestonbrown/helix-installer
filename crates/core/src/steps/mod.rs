@@ -80,6 +80,10 @@ pub trait StepHandler: Send + Sync {
 /// screen. A first install never sets it.
 pub const UPDATED_TO_FACT: &str = "helix_updated_to";
 
+/// The screen a removal puts back, read from the printer by the recipe (a probe with this fact)
+/// when the printer list's `restores_to` cannot know it. Wins over `restores_to`.
+pub const RESTORES_TO_FACT: &str = "restores_to";
+
 /// Logins the user may type before an SSH step gives up.
 pub(crate) const USER_LOGIN_TRIES: u32 = 3;
 

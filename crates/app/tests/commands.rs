@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use helix_installer_app_lib::commands::{
-    printer_view, updated_to, AppConfig, AppCore, CandidateStatus, CommandError, Connection,
-    Discovery, ErrorKind,
+    printer_view, restores_to, updated_to, AppConfig, AppCore, CandidateStatus, CommandError,
+    Connection, Discovery, ErrorKind,
 };
 use helix_installer_core::app_log::AppLog;
 use helix_installer_core::discovery::Candidate;
@@ -1536,4 +1536,25 @@ async fn a_card_deletes_nothing_while_the_printer_prints_or_outside_its_backup_f
     let e = c.delete_printer_backup(&key, KEPT).await.unwrap_err();
     assert!(e.message.contains("printing"), "{}", e.message);
     assert_eq!(f.moonraker.deleted_dirs(), []);
+}
+
+/// The finish screen names the screen the run read from the printer over the printer list's
+/// guess, which is all it has when the run read none.
+#[test]
+fn a_removal_names_the_screen_it_read_from_the_printer_over_the_lists_guess() {
+    let mut v = manifest_json();
+    v["printers"][2]["restores_to"] = json!({ "shell": "the screen Forge-X is set to show" });
+    let m: helix_installer_core::manifest::Manifest = serde_json::from_value(v).unwrap();
+    let mut state = RunState::new("run1", "pi", "shell", Host::new(ADDR), Facts::new());
+    assert_eq!(
+        restores_to(&m, &state).as_deref(),
+        Some("the screen Forge-X is set to show")
+    );
+    state
+        .facts
+        .insert("restores_to".into(), json!("FlashForge's own screen"));
+    assert_eq!(
+        restores_to(&m, &state).as_deref(),
+        Some("FlashForge's own screen")
+    );
 }

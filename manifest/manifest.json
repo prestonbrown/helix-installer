@@ -1051,7 +1051,7 @@
     "ad5m_restore": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
       },
       {
         "type": "ssh_login",

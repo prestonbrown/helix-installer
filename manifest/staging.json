@@ -384,7 +384,7 @@
       "restore_backup": "ad5x_forgex_restore_backup",
       "backup": "ad5x_forgex_backup",
       "restores_to": {
-        "ad5x_forgex_remove": "Forge-X's own screen"
+        "ad5x_forgex_remove": "the screen Forge-X is set to show"
       }
     },
     {
@@ -570,7 +570,7 @@
         }
       ],
       "restores_to": {
-        "ad5m_remove": "Forge-X's own screen",
+        "ad5m_remove": "the screen Forge-X is set to show",
         "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
       }
     },
@@ -734,7 +734,7 @@
         }
       ],
       "restores_to": {
-        "ad5m_remove": "Forge-X's own screen",
+        "ad5m_remove": "the screen Forge-X is set to show",
         "ad5m_zmod_remove": "FlashForge's own screen, with ZMOD kept"
       }
     },
@@ -2274,7 +2274,7 @@
     "ad5m_restore": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
       },
       {
         "type": "ssh_login",
@@ -2721,7 +2721,7 @@
     "ad5x_forgex_restore": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
       },
       {
         "type": "ssh_login",
@@ -3226,7 +3226,7 @@
     "ad5m_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
       },
       {
         "type": "ssh_login",
@@ -3291,6 +3291,11 @@
         "moonraker": "objects_list"
       },
       {
+        "type": "probe",
+        "ssh": "v=/opt/config/mod_data/variables.cfg ; d=$(sed -n \"s/^[[:space:]]*display[[:space:]]*=[[:space:]]*'\\{0,1\\}\\([A-Z]*\\).*/\\1/p\" \"$v\" 2>/dev/null | tail -n 1) ; case \"$d\" in STOCK) echo \"FlashForge's own screen\" ;; FEATHER) echo \"Forge-X's Feather screen\" ;; GUPPY) echo \"GuppyScreen\" ;; HEADLESS) echo \"Forge-X's headless mode, with no screen\" ;; *) echo \"the printer's own screen\" ;; esac",
+        "fact": "restores_to"
+      },
+      {
         "type": "ssh_run",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
@@ -3299,7 +3304,7 @@
         "type": "wait_for",
         "target": "klipper_restart",
         "timeout_s": 900,
-        "message": "The printer is restarting so Forge-X's screen starts. Do not power off the printer.",
+        "message": "The printer is restarting so its screen starts. Do not power off the printer.",
         "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5m/",
         "expected_s": 240
       }
@@ -3516,7 +3521,7 @@
     "ad5x_forgex_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back Forge-X's own screen, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
       },
       {
         "type": "ssh_login",
@@ -3580,6 +3585,11 @@
         "moonraker": "objects_list"
       },
       {
+        "type": "probe",
+        "ssh": "v=/usr/data/config/mod_data/variables.cfg ; d=$(sed -n \"s/^[[:space:]]*display[[:space:]]*=[[:space:]]*'\\{0,1\\}\\([A-Z]*\\).*/\\1/p\" \"$v\" 2>/dev/null | tail -n 1) ; case \"$d\" in STOCK) echo \"FlashForge's own screen\" ;; FEATHER) echo \"Forge-X's Feather screen\" ;; GUPPY) echo \"GuppyScreen\" ;; HEADLESS) echo \"Forge-X's headless mode, with no screen\" ;; *) echo \"the printer's own screen\" ;; esac",
+        "fact": "restores_to"
+      },
+      {
         "type": "ssh_run",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
@@ -3588,7 +3598,7 @@
         "type": "wait_for",
         "target": "klipper_restart",
         "timeout_s": 900,
-        "message": "The printer is restarting so Forge-X's screen starts. Do not power off the printer.",
+        "message": "The printer is restarting so its screen starts. Do not power off the printer.",
         "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       }
     ],

@@ -34,7 +34,7 @@ use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus}
 use helix_installer_core::runner::{Event, Input, Runner};
 use helix_installer_core::steps::backup::{self as backup_step, BackupHost, KeptBackup};
 use helix_installer_core::steps::keep_gcodes;
-use helix_installer_core::steps::UPDATED_TO_FACT;
+use helix_installer_core::steps::{RESTORES_TO_FACT, UPDATED_TO_FACT};
 use helix_installer_core::transport::Env;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -397,6 +397,19 @@ pub fn updated_to(state: &RunState) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The screen a removal run puts back, for the finish screen: as the run read it from the
+/// printer (`RESTORES_TO_FACT`), else as the printer list says.
+pub fn restores_to(m: &Manifest, state: &RunState) -> Option<String> {
+    let read = state.facts.get(RESTORES_TO_FACT).and_then(Value::as_str);
+    if let Some(screen) = read.and_then(clean_name) {
+        return Some(screen);
+    }
+    m.printers
+        .iter()
+        .find(|p| p.id == state.printer_id)
+        .and_then(|p| p.restores_to.get(&state.recipe_id).cloned())
+}
+
 /// The longest name shown or logged for a printer: a DNS label's length.
 const MAX_NAME_LEN: usize = 63;
 
@@ -502,11 +515,7 @@ fn run_info(r: &Runner) -> RunInfo {
         set_aside: keep_gcodes::set_aside_pending(&state.facts)
             .map(|(count, path)| SetAside { count, path }),
         task: run_kind(m, &state.printer_id, &state.recipe_id),
-        restores_to: m
-            .printers
-            .iter()
-            .find(|p| p.id == state.printer_id)
-            .and_then(|p| p.restores_to.get(&state.recipe_id).cloned()),
+        restores_to: restores_to(m, state),
         moonraker_stopped: state.moonraker_stopped.is_some(),
         moonraker_start_by_hand: start_by_hand(state),
         restarted: steps.is_some_and(|s| restarted_before(s, state.step_index)),
