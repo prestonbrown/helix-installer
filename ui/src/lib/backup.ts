@@ -118,6 +118,14 @@ export function deleteQuestion(k: KeptBackup): string {
   return `Delete this backup from the printer? It frees ${formatBytes(k.bytes)}, and it can't be undone.`;
 }
 
+/** Said under a printer's kept backups when the app has no SSH login to delete them with;
+ * null when every one can be deleted. */
+export function keptDeleteNote(list: KeptBackup[]): string | null {
+  return list.some((k) => !k.can_delete)
+    ? "This app has no SSH login for this printer, so it can't delete these."
+    : null;
+}
+
 /** A backup's title on the restore screen: the printer, the name and address it was taken
  * from, and when, in the user's own time zone (`timeZone` only for tests). */
 export function backupTitle(

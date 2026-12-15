@@ -18,7 +18,7 @@
     whereLine,
     worksInstead,
   } from "../lib/candidates";
-  import { deleteQuestion, keptLine } from "../lib/backup";
+  import { deleteQuestion, keptDeleteNote, keptLine } from "../lib/backup";
   import Copyable from "../lib/Copyable.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
@@ -275,18 +275,21 @@
                         </div>
                       {:else}
                         <span>{keptLine(k)}</span>
-                        <button
-                          class="link"
-                          disabled={busy !== null}
-                          onclick={() => {
-                            asking = k.path;
-                            keptError = null;
-                          }}>Delete</button
-                        >
+                        {#if k.can_delete}
+                          <button
+                            class="link"
+                            disabled={busy !== null}
+                            onclick={() => {
+                              asking = k.path;
+                              keptError = null;
+                            }}>Delete</button
+                          >
+                        {/if}
                       {/if}
                     </li>
                   {/each}
                 </ul>
+                {#if keptDeleteNote(kept[c.key])}<p class="muted small">{keptDeleteNote(kept[c.key])}</p>{/if}
                 {#if keptError?.key === c.key}<p class="field-error" role="alert">{keptError.text}</p>{/if}
               </div>
             {/if}

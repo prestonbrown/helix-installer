@@ -852,10 +852,27 @@ impl AppCore {
     pub async fn printer_backups(&self, key: &str) -> Result<Vec<KeptBackup>, CommandError> {
         let m = self.manifest().await?;
         let c = self.candidate(key)?;
-        let Some((_, _, dir)) = Self::kept_folder(&m.manifest, &c) else {
+        let Some((printer_id, recipe_id, dir)) = Self::kept_folder(&m.manifest, &c) else {
             return Ok(Vec::new());
         };
-        match backup_step::kept_on_printer(&self.cfg.env, &c.host, &dir).await {
+        let recipe = m
+            .manifest
+            .recipes
+            .get(&recipe_id)
+            .map_or(&[][..], Vec::as_slice);
+        let (listed, log) = backup_step::kept_on_printer(
+            &self.cfg.env,
+            &m.manifest,
+            &c.host,
+            &printer_id,
+            recipe,
+            &dir,
+        )
+        .await;
+        for line in log {
+            self.log(&format!("{key}: {line}"), &[]);
+        }
+        match listed {
             Ok(list) => Ok(list),
             Err(e) => {
                 self.log(

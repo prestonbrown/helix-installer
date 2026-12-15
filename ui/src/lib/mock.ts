@@ -858,12 +858,14 @@ let keptOnQ2: KeptBackup[] = [
     bytes: 1.64 * GB,
     created_unix: 1797334198,
     parts: ["database", "config", "gcodes"],
+    can_delete: true,
   },
   {
     path: "/home/mks/printer_data/gcodes/.helix_backups/qidi-20261201T090412Z",
     bytes: 52 * MB,
     created_unix: 1796115852,
     parts: ["database", "config"],
+    can_delete: true,
   },
 ];
 

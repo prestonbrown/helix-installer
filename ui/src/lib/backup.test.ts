@@ -4,6 +4,7 @@ import {
   backupTitle,
   canSend,
   deleteQuestion,
+  keptDeleteNote,
   keptLine,
   leftOutLine,
   refusalLine,
@@ -119,6 +120,7 @@ describe("a backup kept on the printer, on its card", () => {
     bytes: 1.6 * GB,
     created_unix: 1_797_334_198,
     parts: ["database", "config"] as const,
+    can_delete: true,
   };
   it("is listed by when it was taken, in local time, and its size", () => {
     expect(keptLine({ ...kept, parts: [...kept.parts] }, "UTC")).toBe("Dec 15, 2026, 11:29 AM, 1.6 GB");
@@ -127,5 +129,10 @@ describe("a backup kept on the printer, on its card", () => {
     expect(deleteQuestion({ ...kept, parts: [...kept.parts] })).toBe(
       "Delete this backup from the printer? It frees 1.6 GB, and it can't be undone.",
     );
+  });
+  it("says why it cannot be deleted when the app has no SSH login, and says nothing otherwise", () => {
+    const k = { ...kept, parts: [...kept.parts] };
+    expect(keptDeleteNote([k])).toBeNull();
+    expect(keptDeleteNote([k, { ...k, can_delete: false }])).toMatch(/no SSH login/);
   });
 });

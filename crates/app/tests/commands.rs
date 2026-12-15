@@ -1436,6 +1436,10 @@ fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
     let path = write_manifest_with_tasks(src);
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     v["recipes"]["put_back"][0]["printer_dir"] = json!(".helix_backups");
+    v["recipes"]["put_back"].as_array_mut().unwrap().insert(
+        0,
+        json!({ "type": "ssh_login", "logins": [{ "user": "root", "password": PASSWORD }] }),
+    );
     let bytes = serde_json::to_vec(&v).unwrap();
     std::fs::write(&path, &bytes).unwrap();
     std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
@@ -1448,8 +1452,9 @@ fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
         ADDR,
         "/server/files/directory?path=gcodes/.helix_backups",
         json!({"dirs": [
-            {"dirname": "q2-1"}, {"dirname": "q2-0"},
-            {"dirname": "q2-2-run.partial"}, {"dirname": ".trash"}
+            {"dirname": "pi-20261211T144000Z"}, {"dirname": "pi-20261130T005320Z"},
+            {"dirname": "pi-20261215T000000Z"}, {"dirname": "pi-20261211T144000Z-run.partial"},
+            {"dirname": ".trash"}
         ], "files": []}),
     );
     let record = |created: u64, sizes: [u64; 2]| {
@@ -1464,9 +1469,20 @@ fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
         })
     };
     for (name, r) in [
-        ("q2-1", record(1_797_000_000, [1_000_000, 2_000_000])),
-        ("q2-0", record(1_796_000_000, [5, 5])),
-        ("q2-2-run.partial", record(1_798_000_000, [1, 1])),
+        (
+            "pi-20261211T144000Z",
+            record(1_797_000_000, [1_000_000, 2_000_000]),
+        ),
+        ("pi-20261130T005320Z", record(1_796_000_000, [5, 5])),
+        // A link to a copy of the first one's record: its name is not the record's own time.
+        (
+            "pi-20261215T000000Z",
+            record(1_797_000_000, [1_000_000, 2_000_000]),
+        ),
+        (
+            "pi-20261211T144000Z-run.partial",
+            record(1_798_000_000, [1, 1]),
+        ),
     ] {
         f.moonraker.set_json_file(
             ADDR,
@@ -1485,11 +1501,22 @@ fn kept_core(f: &Fakes, data: &Path, src: &Path) -> AppCore {
     })
 }
 
-const KEPT: &str = "/home/pi/printer_data/gcodes/.helix_backups/q2-1";
+const KEPT_DIR: &str = "/home/pi/printer_data/gcodes/.helix_backups";
+const KEPT: &str = "/home/pi/printer_data/gcodes/.helix_backups/pi-20261211T144000Z";
+
+fn kept_ssh(f: &Fakes) {
+    f.ssh.accept(ADDR, "root", PASSWORD);
+    f.ssh.set_fallback(|_| ExecOutput {
+        stdout: String::new(),
+        stderr: String::new(),
+        exit: 0,
+    });
+}
 
 #[tokio::test]
-async fn a_printers_card_lists_the_finished_backups_kept_on_it_and_deletes_one() {
+async fn a_printers_card_lists_the_finished_backups_kept_on_it_and_deletes_one_over_ssh() {
     let f = Fakes::new();
+    kept_ssh(&f);
     let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let c = kept_core(&f, data.path(), src.path());
     let key = c.discover().await.unwrap()[0].key.clone();
@@ -1498,32 +1525,59 @@ async fn a_printers_card_lists_the_finished_backups_kept_on_it_and_deletes_one()
         listed,
         json!([
             {"path": KEPT, "bytes": 3_000_000, "created_unix": 1_797_000_000,
-             "parts": ["database", "config"]},
-            {"path": "/home/pi/printer_data/gcodes/.helix_backups/q2-0", "bytes": 10,
-             "created_unix": 1_796_000_000, "parts": ["database", "config"]}
-        ])
+             "parts": ["database", "config"], "can_delete": true},
+            {"path": format!("{KEPT_DIR}/pi-20261130T005320Z"), "bytes": 10,
+             "created_unix": 1_796_000_000, "parts": ["database", "config"],
+             "can_delete": true}
+        ]),
+        "the entry whose name is not its record's own time is not listed"
     );
-    let left = c.delete_printer_backup(&key, KEPT).await.unwrap();
-    assert_eq!(
-        f.moonraker.deleted_dirs(),
-        [(ADDR.to_string(), "gcodes/.helix_backups/q2-1".to_string())]
+    c.delete_printer_backup(&key, KEPT).await.unwrap();
+    assert_eq!(f.moonraker.deleted_dirs(), []);
+    let ran = f.ssh.commands();
+    let script = ran.last().expect("the delete ran over SSH");
+    assert!(
+        script.contains(KEPT_DIR)
+            && script.contains("pi-20261211T144000Z")
+            && script.contains("rm -rf"),
+        "{ran:?}"
     );
-    assert_eq!(left.len(), 1);
-    assert!(left[0].path.ends_with("/q2-0"), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_card_cannot_delete_when_the_app_holds_no_ssh_login() {
+    let f = Fakes::new();
+    f.ssh.accept(ADDR, "root", "not-the-default");
+    f.ssh.set_fallback(|_| ExecOutput {
+        stdout: String::new(),
+        stderr: String::new(),
+        exit: 0,
+    });
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = kept_core(&f, data.path(), src.path());
+    let key = c.discover().await.unwrap()[0].key.clone();
+    let listed = c.printer_backups(&key).await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|k| !k.can_delete), "{listed:?}");
+    let e = c.delete_printer_backup(&key, KEPT).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::NotDeleted);
+    assert_eq!(f.moonraker.deleted_dirs(), []);
+    assert!(f.ssh.commands().iter().all(|c| !c.contains("rm -rf")));
 }
 
 #[tokio::test]
 async fn a_card_deletes_nothing_while_the_printer_prints_or_outside_its_backup_folder() {
     let f = Fakes::new();
+    kept_ssh(&f);
     let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let c = kept_core(&f, data.path(), src.path());
     let key = c.discover().await.unwrap()[0].key.clone();
     for path in [
         "",
-        "/home/pi/printer_data/gcodes/.helix_backups",
+        KEPT_DIR,
         "/home/pi/printer_data/gcodes/.helix_backups/../../config",
-        "/home/pi/printer_data/gcodes/.helix_backups/q2-2-run.partial",
-        "/home/pi/printer_data/gcodes/q2-1",
+        "/home/pi/printer_data/gcodes/.helix_backups/pi-20261211T144000Z-run.partial",
+        "/home/pi/printer_data/gcodes/pi-20261211T144000Z",
     ] {
         let e = c.delete_printer_backup(&key, path).await.unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotDeleted, "{path}");
@@ -1535,7 +1589,7 @@ async fn a_card_deletes_nothing_while_the_printer_prints_or_outside_its_backup_f
     );
     let e = c.delete_printer_backup(&key, KEPT).await.unwrap_err();
     assert!(e.message.contains("printing"), "{}", e.message);
-    assert_eq!(f.moonraker.deleted_dirs(), []);
+    assert!(f.ssh.commands().iter().all(|c| !c.contains("rm -rf")));
 }
 
 /// The finish screen names the screen the run read from the printer over the printer list's
