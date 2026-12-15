@@ -61,11 +61,18 @@ pub fn support_bundle_with_app_log(
 /// `text` with each of `secrets` replaced, longest first so one that contains another goes
 /// whole. A secret with a single quote in it is also found as a command line writes it, quoted
 /// for the shell once or, inside `sh -c`, twice. An empty secret is ignored.
+///
+/// A password that is one plain word (`root` on an AD5M) is also a user name, a folder and part
+/// of longer words, so it goes only where it stands alone (`bare_word_redacted`).
 pub fn redact(text: &str, secrets: &[&str]) -> String {
     let quoted = |s: &str| s.replace('\'', r"'\''");
-    let mut secrets: Vec<String> = secrets
+    let (bare, other): (Vec<&str>, Vec<&str>) = secrets
         .iter()
+        .copied()
         .filter(|s| !s.is_empty())
+        .partition(|s| is_bare_word(s));
+    let mut secrets: Vec<String> = other
+        .iter()
         .flat_map(|s| [s.to_string(), quoted(s), quoted(&quoted(s))])
         .collect();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
@@ -73,7 +80,86 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
     for s in &secrets {
         text = text.replace(s, SECRET);
     }
+    for word in bare {
+        text = text
+            .split_inclusive('\n')
+            .map(|line| bare_word_redacted(line, word))
+            .collect();
+    }
     text
+}
+
+/// A password made only of letters: a word a log also uses for other things.
+fn is_bare_word(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+/// `line` with the password `word` replaced where it stands as a whole word. Inside a longer
+/// word (`chroot`, `install-root`) it is something else and stays. A whole word in a password
+/// position (`password root`, `-p root`, `'root'`, `echo root | sudo -S`) always goes; one
+/// elsewhere stays only when the line also uses the word as a user name (`root@`, `user root`)
+/// or a folder (`/root/`), since there it names those.
+fn bare_word_redacted(line: &str, word: &str) -> String {
+    let glued = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    let whole: Vec<usize> = line
+        .match_indices(word)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            !glued(line[..i].chars().next_back()) && !glued(line[i + word.len()..].chars().next())
+        })
+        .collect();
+    let names_something = whole
+        .iter()
+        .any(|&i| is_user_or_folder(line, i, word.len()));
+    let mut out = String::with_capacity(line.len());
+    let mut copied = 0;
+    for i in whole {
+        if password_position(line, i, word.len()) || !names_something {
+            out.push_str(&line[copied..i]);
+            out.push_str(SECRET);
+            copied = i + word.len();
+        }
+    }
+    out.push_str(&line[copied..]);
+    out
+}
+
+/// The word before byte `i`, quotes, `:` and `=` stripped from its end and dashes from its
+/// start, lowercased: `--password=` reads `password`.
+fn word_before(line: &str, i: usize) -> String {
+    let before = line[..i].trim_end_matches(['\'', '"']);
+    let before = before.trim_end_matches([':', '=']).trim_end();
+    let token = before.rsplit(char::is_whitespace).next().unwrap_or("");
+    token
+        .trim_end_matches([':', '=', '\'', '"'])
+        .trim_start_matches('-')
+        .to_ascii_lowercase()
+}
+
+fn password_position(line: &str, i: usize, len: usize) -> bool {
+    let prev = line[..i].chars().next_back();
+    let next = line[i + len..].chars().next();
+    if prev == Some('\'') && next == Some('\'') {
+        return true;
+    }
+    let before = word_before(line, i);
+    if matches!(
+        before.as_str(),
+        "p" | "password" | "passwd" | "pass" | "pw" | "passphrase"
+    ) {
+        return true;
+    }
+    matches!(before.as_str(), "echo" | "printf") && line[i..].contains("sudo -S")
+}
+
+fn is_user_or_folder(line: &str, i: usize, len: usize) -> bool {
+    let prev = line[..i].chars().next_back();
+    let next = line[i + len..].chars().next();
+    if prev == Some('/') || next == Some('/') || next == Some('@') {
+        return true;
+    }
+    let before = word_before(line, i);
+    before == "l" || before == "login" || before == "as" || before.ends_with("user")
 }
 
 /// `text` with every whole-word `word` replaced: a match glued to a letter, digit, `-` or `_`

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use helix_installer_core::bundle::support_bundle;
+use helix_installer_core::bundle::{redact, support_bundle};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::run_state::{LogEntry, RunState};
 use helix_installer_core::transport::Host;
@@ -180,4 +180,33 @@ fn print_files_still_set_aside_head_the_bundle() {
     assert!(support_bundle(&s, &logs(), &[], true).contains(line));
     s.facts.insert("kept_gcodes_back".into(), json!(true));
     assert!(!support_bundle(&s, &logs(), &[], true).contains(line));
+}
+
+/// The AD5M's login password is "root": a whole log of /root paths, chroot calls and root@
+/// logins stays readable, and the password still goes wherever it is given as one.
+#[test]
+fn a_plain_word_password_goes_only_where_it_is_the_password() {
+    let log = "\
+cp /root/helixscreen /root/backup
+No install-root spelling resolves; chroot /data/.mod/.zmod /etc/init.d/S65moonraker stop
+ssh root@192.168.1.67 as user root, HOME=/root
+sshpass -p root ssh root@192.168.1.67
+login with password root
+password: 'root'
+printf '%s\\n' 'root' | sudo -S true
+echo root | sudo -S -p '' true
+the old one was root
+";
+    let want = "\
+cp /root/helixscreen /root/backup
+No install-root spelling resolves; chroot /data/.mod/.zmod /etc/init.d/S65moonraker stop
+ssh root@192.168.1.67 as user root, HOME=/root
+sshpass -p <secret> ssh root@192.168.1.67
+login with password <secret>
+password: '<secret>'
+printf '%s\\n' '<secret>' | sudo -S true
+echo <secret> | sudo -S -p '' true
+the old one was <secret>
+";
+    assert_eq!(redact(log, &["root"]), want);
 }
