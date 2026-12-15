@@ -463,10 +463,12 @@ impl StepCtx<'_> {
     }
 }
 
-/// Removes what a run kept on the printer for a later step once the run is done: a dry run's
-/// uploads the install did not consume, and the logs of jobs that failed along the way. Runs
+/// Removes what a run kept on the printer for a later step once the run is done: the printer
+/// backup a restore wrote back, a dry run's uploads the install did not consume, and the logs of
+/// jobs that failed along the way. Runs
 /// that never kept anything do not connect.
 pub(crate) async fn end_of_run(ctx: &mut StepCtx<'_>) {
+    backup::remove_restored(ctx).await;
     helix_install::remove_uploaded(ctx).await;
     job::remove_kept_logs(ctx).await;
 }

@@ -589,6 +589,24 @@ pub fn remove_partial_script(path: &str) -> String {
     )
 }
 
+/// Removes the finished backup folder `name` in `dir` (`backup::backup_folder_in` names it).
+/// Refuses a name that is not one plain folder name, a symbolic link, and a folder with no backup
+/// record; a folder already gone is fine. `rm -r` removes links inside without following them.
+pub fn remove_backup_script(dir: &str, name: &str) -> String {
+    format!(
+        "d={}; n={}; p=\"$d/$n\"; \
+         case \"$n\" in ''|.*|*/*) echo \"$n is not a backup folder name\" >&2; exit 1;; esac; \
+         [ -L \"$p\" ] && {{ echo \"$p is a symbolic link\" >&2; exit 1; }}; \
+         [ -e \"$p\" ] || exit 0; \
+         [ -d \"$p\" ] && [ -f \"$p/{record}\" ] && [ ! -L \"$p/{record}\" ] \
+         || {{ echo \"$p is not a backup\" >&2; exit 1; }}; \
+         rm -rf -- \"$p\"",
+        sh_quote(dir.trim_end_matches('/')),
+        sh_quote(name),
+        record = backup::RECORD_NAME,
+    )
+}
+
 /// Removes the file at `path`; a missing one is fine, a folder is refused.
 pub fn remove_file_script(path: &str) -> String {
     format!(
@@ -1809,6 +1827,119 @@ async fn discard_kept_db(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, sudo_password: 
     *ctx.kept_db = left;
 }
 
+/// The printer backup a finished restore came from, removed once the run is done
+/// (`remove_restored`): `{"dir", "path", "created_unix", "step"}`.
+pub const RESTORED_FACT: &str = "restored_printer_backup";
+
+/// Marks the backup `from` for removal when it is on the printer. Called once the restore wrote
+/// every file and read each back as the backup records it: a backup on the printer is never
+/// written back unchecked (`backup::RestoreJob::tick`). One on this computer always stays.
+async fn mark_for_removal(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, from: &Found) {
+    let Place::Printer(path) = &from.place else {
+        return;
+    };
+    let Some(pdir) = spec.printer_dir else {
+        ctx.log(format!(
+            "the backup at {path} stays: the recipe names no backup folder on the printer"
+        ));
+        return;
+    };
+    let gcodes = SshFs::new(ctx, spec, None).part_dir(Part::Gcodes).await;
+    let dir = match gcodes {
+        Ok(g) => format!("{g}/{pdir}"),
+        Err(e) => {
+            ctx.log(format!("the backup at {path} stays: {e}"));
+            return;
+        }
+    };
+    if let Err(e) = backup::backup_folder_in(&dir, path) {
+        ctx.log(format!("the backup at {path} stays: {e}"));
+        return;
+    }
+    let step = ctx.step;
+    ctx.facts.insert(
+        RESTORED_FACT.into(),
+        json!({"dir": dir, "path": path, "created_unix": from.record.created_unix, "step": step}),
+    );
+}
+
+/// Deletes the printer backup a restore in this run wrote back (`RESTORED_FACT`), once the run
+/// is done, and says so on the finish screen with where a copy on this computer is. A backup
+/// that cannot be deleted stays, with a warning.
+pub(crate) async fn remove_restored(ctx: &mut StepCtx<'_>) {
+    let Some(marked) = ctx.facts.remove(RESTORED_FACT) else {
+        return;
+    };
+    let text = |k: &str| marked.get(k).and_then(Value::as_str).unwrap_or_default();
+    let (dir, path) = (text("dir").to_string(), text("path").to_string());
+    let step = marked
+        .get("step")
+        .and_then(Value::as_u64)
+        .map_or(ctx.step, |s| s as usize);
+    let removed = match backup::backup_folder_in(&dir, &path) {
+        Ok(name) => remove_on_printer(ctx, &remove_backup_script(&dir, &name)).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = removed {
+        ctx.log(format!("the backup at {path} stays on the printer: {e}"));
+        ctx.finish_notes.push(FinishNote {
+            step,
+            text: "The backup on your printer could not be deleted, so it still takes up space \
+                   there. You can delete it from the printer's card in the printer list"
+                .into(),
+            warn: true,
+            path: None,
+            on_printer: false,
+        });
+        return;
+    }
+    ctx.log(format!(
+        "deleted {path}: the restore from it finished and every file was checked"
+    ));
+    ctx.finish_notes.push(FinishNote {
+        step,
+        text: "The backup on your printer was deleted to free up its space".into(),
+        warn: false,
+        path: None,
+        on_printer: false,
+    });
+    let taken = marked.get("created_unix").and_then(Value::as_u64);
+    let copy = ctx.backups.and_then(|host| {
+        host.backups(ctx.printer_id)
+            .into_iter()
+            .find(|f| Some(f.record.created_unix) == taken)
+    });
+    if let Some(Found {
+        place: Place::Host(at),
+        ..
+    }) = copy
+    {
+        ctx.finish_notes.push(FinishNote {
+            step,
+            text: "A copy of it is still on this computer, in this folder".into(),
+            warn: false,
+            path: Some(at.display().to_string()),
+            on_printer: false,
+        });
+    }
+}
+
+/// Runs `script` on the printer over the run's login.
+async fn remove_on_printer(ctx: &mut StepCtx<'_>, script: &str) -> Result<(), String> {
+    let ran = match ctx.ssh().await {
+        Ok(s) => s.exec(script, None, LONG).await,
+        Err(e) => Err(e),
+    };
+    match ran {
+        Ok(out) if out.exit == 0 => Ok(()),
+        Ok(out) => Err(format!("exit {}: {}", out.exit, out.stderr.trim())),
+        Err(e) => {
+            ctx.drop_ssh();
+            Err(e.to_string())
+        }
+    }
+}
+
 async fn write_back(
     ctx: &mut StepCtx<'_>,
     spec: &Spec<'_>,
@@ -1884,6 +2015,7 @@ async fn write_back(
                 path: None,
                 on_printer: false,
             });
+            mark_for_removal(ctx, spec, job.from()).await;
             StepOutcome::Done
         }
         Err(e) => {
@@ -2171,6 +2303,40 @@ mod printer_shell {
         assert!(keep.is_dir());
         sh(&remove_partial_script(partial.to_str().unwrap()));
         assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_restored_backup_is_removed_without_following_a_link_out_of_the_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(".helix_backups");
+        let outside = t.path().join("outside");
+        fs::create_dir_all(outside.join("database")).unwrap();
+        fs::write(outside.join(backup::RECORD_NAME), "{}").unwrap();
+        fs::write(outside.join("database/data.mdb"), "keep").unwrap();
+        let gone = dir.join("q2-1");
+        fs::create_dir_all(gone.join("config")).unwrap();
+        fs::write(gone.join(backup::RECORD_NAME), "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, gone.join("config/linked")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("q2-link")).unwrap();
+        fs::create_dir_all(dir.join("q2-norecord/config")).unwrap();
+        let d = dir.to_str().unwrap();
+        for bad in ["q2-link", "q2-norecord", "..", "", ".hidden"] {
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(remove_backup_script(d, bad))
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{bad:?} was removed");
+        }
+        assert!(dir.join("q2-norecord/config").is_dir());
+        assert!(fs::symlink_metadata(dir.join("q2-link")).is_ok());
+        sh(&remove_backup_script(d, "q2-1"));
+        assert!(!gone.exists());
+        assert_eq!(
+            fs::read_to_string(outside.join("database/data.mdb")).unwrap(),
+            "keep"
+        );
+        sh(&remove_backup_script(d, "q2-1"));
     }
 
     #[test]
