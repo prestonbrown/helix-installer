@@ -4151,7 +4151,7 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
         (
             "ad5x_remove",
             "/usr/data/.mod/.zmod",
-            "/opt/config/mod/.shell/root/S65moonraker",
+            "/etc/init.d/S65moonraker",
         ),
         (
             "creator5_remove",
@@ -4161,7 +4161,7 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
         (
             "ad5m_zmod_remove",
             "/data/.mod/.zmod",
-            "/opt/config/mod/.shell/root/S65moonraker",
+            "/etc/init.d/S65moonraker",
         ),
         (
             "ad5m_remove",
@@ -4187,6 +4187,54 @@ fn chroot_printers_stop_only_moonraker_inside_their_chroot() {
             "{recipe}"
         );
     }
+}
+
+/// Every Z-Mod recipe stops and starts Moonraker the way Z-Mod's own `.shell/zmod.sh` does:
+/// `chroot ${MOD} /etc/init.d/S65moonraker`, with `MOD` from each board's `.shell/0.sh`
+/// (`/usr/data/.mod/.zmod` on the AD5X and Creator 5, `/data/.mod/.zmod` on the AD5M).
+#[test]
+fn zmod_recipes_run_the_chroots_own_moonraker_init_script() {
+    let m = staging();
+    let mut seen = Vec::new();
+    for (id, steps) in &m.recipes {
+        for s in steps {
+            let service = match s {
+                Step::Backup { moonraker, .. } => moonraker.as_ref(),
+                Step::RestoreBackup { moonraker, .. } => Some(moonraker),
+                _ => None,
+            };
+            let Some(service) = service.filter(|v| v.stop.contains(".mod/.zmod")) else {
+                continue;
+            };
+            let chroot = if id.starts_with("ad5m") {
+                "/data/.mod/.zmod"
+            } else {
+                "/usr/data/.mod/.zmod"
+            };
+            for (cmd, verb) in [(&service.stop, "stop"), (&service.start, "start")] {
+                assert_eq!(
+                    cmd,
+                    &format!("chroot {chroot} /etc/init.d/S65moonraker {verb}"),
+                    "{id}"
+                );
+            }
+            seen.push(id.clone());
+        }
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            "ad5m_zmod_backup",
+            "ad5m_zmod_remove",
+            "ad5m_zmod_restore_backup",
+            "ad5x_backup",
+            "ad5x_remove",
+            "creator5_backup",
+            "creator5_remove",
+            "creator5_restore_backup",
+        ]
+    );
 }
 
 /// The backup's database folder for each removal: a Moonraker whose data path leads to a stale
