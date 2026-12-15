@@ -592,15 +592,16 @@ pub fn remove_partial_script(path: &str) -> String {
 /// Removes the finished backup folder `name` in `dir` (`backup::backup_folder_in` names it).
 /// Refuses a name that is not one plain folder name, a symbolic link, and a folder with no backup
 /// record; a folder already gone is fine. `rm -r` removes links inside without following them.
+/// The backup folder `dir` goes too once it is empty (`rmdir` never removes a full one).
 pub fn remove_backup_script(dir: &str, name: &str) -> String {
     format!(
         "d={}; n={}; p=\"$d/$n\"; \
          case \"$n\" in ''|.*|*/*) echo \"$n is not a backup folder name\" >&2; exit 1;; esac; \
          [ -L \"$p\" ] && {{ echo \"$p is a symbolic link\" >&2; exit 1; }}; \
-         [ -e \"$p\" ] || exit 0; \
+         [ -e \"$p\" ] || {{ rmdir -- \"$d\" 2>/dev/null; exit 0; }}; \
          [ -d \"$p\" ] && [ -f \"$p/{record}\" ] && [ ! -L \"$p/{record}\" ] \
          || {{ echo \"$p is not a backup\" >&2; exit 1; }}; \
-         rm -rf -- \"$p\"",
+         rm -rf -- \"$p\" && {{ rmdir -- \"$d\" 2>/dev/null; true; }}",
         sh_quote(dir.trim_end_matches('/')),
         sh_quote(name),
         record = backup::RECORD_NAME,
@@ -2459,6 +2460,28 @@ mod printer_shell {
             "keep"
         );
         sh(&remove_backup_script(d, "q2-1"));
+    }
+
+    #[test]
+    fn the_folder_for_backups_goes_with_the_last_backup_in_it_and_never_before() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(".helix_backups");
+        for n in ["q2-1", "q2-2"] {
+            fs::create_dir_all(dir.join(n)).unwrap();
+            fs::write(dir.join(n).join(backup::RECORD_NAME), "{}").unwrap();
+        }
+        let d = dir.to_str().unwrap();
+        sh(&remove_backup_script(d, "q2-1"));
+        assert!(dir.join("q2-2").is_dir(), "another backup is still in it");
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+        sh(&remove_backup_script(d, "q2-2"));
+        assert!(dir.join("notes.txt").is_file(), "a folder with anything else stays");
+        fs::remove_file(dir.join("notes.txt")).unwrap();
+        fs::create_dir_all(dir.join("q2-3")).unwrap();
+        fs::write(dir.join("q2-3").join(backup::RECORD_NAME), "{}").unwrap();
+        sh(&remove_backup_script(d, "q2-3"));
+        assert!(!dir.exists(), "the emptied backup folder is removed");
+        sh(&remove_backup_script(d, "q2-3"));
     }
 
     #[test]
