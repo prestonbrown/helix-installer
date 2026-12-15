@@ -402,6 +402,19 @@ pub fn parse_list(out: &str) -> Vec<FileEntry> {
         .collect()
 }
 
+/// Prints the folder below `dir`, as `./path`, that is the folder `db`; nothing when none is.
+/// Compared by device and inode: a FlashForge mod mounts its config folder at a second path, and
+/// no symlink leads from one to the other.
+pub fn database_under_script(dir: &str, db: &str) -> String {
+    format!(
+        "db={}; cd {} 2>/dev/null || exit 0; [ -d \"$db\" ] || exit 0; \
+         find . -type d | while IFS= read -r d; do \
+         [ \"$d\" -ef \"$db\" ] && {{ printf '%s\\n' \"$d\"; break; }}; done; true",
+        sh_quote(db),
+        sh_quote(dir)
+    )
+}
+
 /// Prints `df -kP`'s line for the filesystem `path` is on, or would be on once created.
 pub fn free_script(path: &str) -> String {
     format!(
@@ -667,6 +680,29 @@ impl PrinterFs for SshFs<'_, '_> {
             .await
             .map_err(|e| format!("could not list {dir}: {e}"))?;
         Ok(parse_list(&out))
+    }
+
+    async fn database_under(&mut self, dir: &str) -> Result<Option<String>, String> {
+        // Files named like a database's stay out of the config whatever this answers, so a
+        // folder that cannot be found does not stop a config backup.
+        let db = match self.part_dir(Part::Database).await {
+            Ok(d) => d,
+            Err(e) => {
+                self.ctx.log(format!(
+                    "Moonraker's database folder is unknown, so the config leaves out files \
+                     named like a database's: {e}"
+                ));
+                return Ok(None);
+            }
+        };
+        if let Some(rel) = backup::relative_to(dir, &db) {
+            return Ok(Some(rel));
+        }
+        let out = self
+            .sh(&database_under_script(dir, &db), LONG)
+            .await
+            .map_err(|e| format!("could not look for Moonraker's database in {dir}: {e}"))?;
+        Ok(backup::relative_to(".", out.trim_end_matches('\n')))
     }
 
     async fn moonraker_version(&mut self) -> Option<String> {
@@ -2058,6 +2094,27 @@ mod printer_shell {
             !outside.exists(),
             "nothing was written through the dangling link"
         );
+    }
+
+    #[test]
+    fn the_database_folder_is_found_in_the_config_folder_by_its_second_path() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("my config");
+        fs::create_dir_all(config.join("mod_data/database")).unwrap();
+        fs::create_dir_all(t.path().join("database")).unwrap();
+        // The link stands in for the mod's second mount of the same folder.
+        let second = t.path().join("opt-config");
+        std::os::unix::fs::symlink(&config, &second).unwrap();
+        let under = |db: PathBuf| {
+            let script = database_under_script(config.to_str().unwrap(), db.to_str().unwrap());
+            sh(&script).trim_end().to_string()
+        };
+        assert_eq!(
+            under(second.join("mod_data/database")),
+            "./mod_data/database"
+        );
+        assert_eq!(under(t.path().join("database")), "");
+        assert_eq!(under(t.path().join("missing")), "");
     }
 
     #[test]

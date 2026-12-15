@@ -54,6 +54,8 @@ struct Mem {
     gone_on_stop: Option<String>,
     /// A path whose write fails.
     fail_write: Option<String>,
+    /// Where Moonraker keeps its database, when not in `DB`.
+    db_dir: Option<String>,
 }
 
 #[derive(Clone)]
@@ -106,11 +108,10 @@ impl MemPrinter {
 impl PrinterFs for MemPrinter {
     async fn part_dir(&mut self, part: Part) -> Result<String, String> {
         Ok(match part {
-            Part::Database => DB,
-            Part::Config => CFG,
-            Part::Gcodes => GC,
-        }
-        .into())
+            Part::Database => self.m().db_dir.clone().unwrap_or(DB.into()),
+            Part::Config => CFG.into(),
+            Part::Gcodes => GC.into(),
+        })
     }
     async fn list(
         &mut self,
@@ -590,6 +591,117 @@ async fn a_target_that_leads_outside_its_root_is_refused() {
         err.contains("outside the printer's printer config folder"),
         "{err}"
     );
+}
+
+/// A FlashForge mod's printer: the database is inside the config folder, beside the mod's own
+/// settings.
+fn nested_db_printer() -> (MemPrinter, String) {
+    let p = MemPrinter::new();
+    let db = format!("{CFG}/mod_data/database");
+    {
+        let mut m = p.m();
+        m.files.remove(&format!("{DB}/moonraker-sql.db"));
+        m.db_dir = Some(db.clone());
+    }
+    p.put(&format!("{db}/moonraker-sql.db"), b"history: 42 jobs", 100);
+    p.put(&format!("{db}/notes.txt"), b"kept beside it", 100);
+    p.put(
+        &format!("{CFG}/mod_data/variables.cfg"),
+        b"display = 1\n",
+        100,
+    );
+    (p, db)
+}
+
+fn config_paths(found: &Found) -> Vec<&str> {
+    let of = |f: &&helix_installer_core::backup::FileRecord| f.part == Part::Config;
+    let files = found.record.files.iter().filter(of);
+    files.map(|f| f.path.as_str()).collect()
+}
+
+#[tokio::test]
+async fn the_config_part_never_holds_a_database_kept_inside_the_config_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, _) = nested_db_printer();
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    assert_eq!(
+        config_paths(&found),
+        ["macros/start.cfg", "mod_data/variables.cfg", "printer.cfg"]
+    );
+    assert!(found
+        .record
+        .files
+        .iter()
+        .any(|f| f.part == Part::Database && f.path == "moonraker-sql.db"));
+
+    // A config-only backup leaves it out too.
+    let s = helix_installer_core::backup::survey(&mut p, &[Part::Config], None)
+        .await
+        .unwrap();
+    assert!(
+        s.parts[0]
+            .files
+            .iter()
+            .all(|f| !f.path.contains("database")),
+        "{s:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_config_folder_named_database_is_backed_up_when_moonraker_keeps_its_own_elsewhere() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = MemPrinter::new();
+    p.put(&format!("{CFG}/database/notes.cfg"), b"[include x]\n", 100);
+    let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    assert_eq!(
+        config_paths(&found),
+        ["database/notes.cfg", "macros/start.cfg", "printer.cfg"]
+    );
+}
+
+#[tokio::test]
+async fn a_restore_never_writes_a_database_an_old_backup_holds_as_config() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, db) = nested_db_printer();
+    let mut found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+        .await
+        .unwrap();
+    let Place::Host(folder) = found.place.clone() else {
+        panic!("{found:?}")
+    };
+    // What a backup taken with the database in its config part holds.
+    for name in ["moonraker-sql.db", "notes.txt"] {
+        let at = folder.join("config/mod_data/database");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(name), b"from the config part").unwrap();
+        let mut f = found.record.files[0].clone();
+        f.part = Part::Config;
+        f.path = format!("mod_data/database/{name}");
+        f.sha256 = sha(b"from the config part");
+        f.size = 20;
+        found.record.files.push(f);
+    }
+    let live = format!("{db}/moonraker-sql.db");
+
+    // The config alone: the live database is not touched.
+    let mut config_only = found.clone();
+    config_only.record.parts = vec![Part::Config];
+    config_only.record.files.retain(|f| f.part == Part::Config);
+    p.put(&live, b"live: 50 jobs", 5_000);
+    restore_all(&mut p, &config_only, false).await.unwrap();
+    assert_eq!(p.read(&live).unwrap(), b"live: 50 jobs");
+    assert_eq!(
+        p.read(&format!("{db}/notes.txt")).unwrap(),
+        b"kept beside it"
+    );
+
+    // Both parts: the database part's copy is what stays.
+    restore_all(&mut p, &found, false).await.unwrap();
+    assert_eq!(p.read(&live).unwrap(), b"history: 42 jobs");
 }
 
 #[tokio::test]

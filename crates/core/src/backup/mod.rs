@@ -173,6 +173,16 @@ pub trait PrinterFs: Send {
         }
         Ok(out)
     }
+    /// Where Moonraker's live database folder is below `dir`, relative to it: FlashForge mods
+    /// keep it inside the config folder. `None` when it is elsewhere.
+    async fn database_under(&mut self, dir: &str) -> Result<Option<String>, String> {
+        let db = self.part_dir(Part::Database).await?;
+        if let Some(rel) = relative_to(dir, &db) {
+            return Ok(Some(rel));
+        }
+        let (dir, db) = (self.resolve(dir).await?, self.resolve(&db).await?);
+        Ok(relative_to(&dir, &db))
+    }
     /// Stops Moonraker (`run` false) or starts it and waits until it answers (`run` true),
     /// by the recipe's own commands.
     async fn moonraker(&mut self, run: bool) -> Result<(), String>;
@@ -317,6 +327,10 @@ pub async fn survey(
         let dir = fs.part_dir(part).await?;
         let skip = (part == Part::Gcodes).then_some(printer_dir).flatten();
         let mut files = fs.list(part, &dir, skip).await?;
+        if part == Part::Config {
+            let live_db = fs.database_under(&dir).await?;
+            files.retain(|f| !is_database_file(&f.path, live_db.as_deref()));
+        }
         // A database kept aside by an earlier restore is not part of the printer's state.
         files.retain(|f| part != Part::Database || !f.path.contains(BEFORE_RESTORE));
         if part == Part::Database && files.is_empty() {
@@ -510,6 +524,28 @@ fn parent(path: &str) -> &str {
         Some(i) => &path[..i],
         None => ".",
     }
+}
+
+/// `path` relative to the folder `dir` above it; `None` when it is not below it.
+pub fn relative_to(dir: &str, path: &str) -> Option<String> {
+    let rel = path
+        .trim_end_matches('/')
+        .strip_prefix(dir.trim_end_matches('/'))?
+        .strip_prefix('/')?;
+    safe_relative(rel).then(|| rel.to_string())
+}
+
+/// The files Moonraker keeps a database in; journals and copies an earlier restore kept add a
+/// suffix to one of these names.
+const DB_FILES: [&str; 3] = ["moonraker-sql.db", "data.mdb", "lock.mdb"];
+
+/// A file of the config folder that belongs to Moonraker's database, not to the config: it is
+/// below `live_db`, the folder the database is in now, or it is named like a database file. The
+/// config part never holds or writes one, as Moonraker has the database open while the config
+/// is copied.
+fn is_database_file(path: &str, live_db: Option<&str>) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    live_db.is_some_and(|d| within(d, path)) || DB_FILES.iter().any(|n| name.starts_with(n))
 }
 
 fn within(root: &str, path: &str) -> bool {
@@ -1103,8 +1139,18 @@ pub async fn plan_restore(
         let real = fs.resolve(&dir).await?;
         roots.insert(*part, (dir, real));
     }
-    let mut targets = Vec::with_capacity(found.record.files.len());
-    for f in &found.record.files {
+    let live_db = match roots.get(&Part::Config) {
+        Some((dir, _)) => fs.database_under(dir).await?,
+        None => None,
+    };
+    let files: Vec<&FileRecord> = found
+        .record
+        .files
+        .iter()
+        .filter(|f| f.part != Part::Config || !is_database_file(&f.path, live_db.as_deref()))
+        .collect();
+    let mut targets = Vec::with_capacity(files.len());
+    for f in &files {
         let (root, _) = roots
             .get(&f.part)
             .ok_or_else(|| format!("the backup holds {} it does not list", f.part.label()))?;
@@ -1123,7 +1169,7 @@ pub async fn plan_restore(
     }
     let mut writes = Vec::new();
     let mut conflicts = Vec::new();
-    for ((f, to), (real, there)) in found.record.files.iter().zip(targets).zip(inspected) {
+    for ((f, to), (real, there)) in files.into_iter().zip(targets).zip(inspected) {
         let (_, real_root) = &roots[&f.part];
         check_target(f.part, &to, &real, real_root, &mounts)?;
         if f.part != Part::Database {
