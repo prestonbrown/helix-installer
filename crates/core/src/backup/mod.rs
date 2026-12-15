@@ -1258,6 +1258,8 @@ pub struct RestoreJob {
     moved_db: bool,
     /// Every database file is written and checked: there is nothing left to undo.
     db_done: bool,
+    /// Database files written whose copy on the printer matched the backup's sha256.
+    db_checked: usize,
     /// The database was put back as it was after the restore failed.
     rolled_back: bool,
     next: usize,
@@ -1277,6 +1279,7 @@ impl RestoreJob {
             keep_newer,
             moved_db: false,
             db_done: false,
+            db_checked: 0,
             rolled_back: false,
             next: 0,
             bytes_done: 0,
@@ -1321,6 +1324,18 @@ impl RestoreJob {
     /// The printer's database files are moved aside.
     pub fn moved_db(&self) -> bool {
         self.moved_db && !self.plan.db_moves.is_empty()
+    }
+
+    /// The whole database was written and read back as the backup holds it. A printer that
+    /// cannot compute a sha256 never proves that.
+    pub fn db_verified(&self) -> bool {
+        let files = self
+            .plan
+            .writes
+            .iter()
+            .filter(|w| w.part == Part::Database)
+            .count();
+        files > 0 && self.db_checked == files
     }
 
     /// The restore failed and the database is as it was before it.
@@ -1389,7 +1404,8 @@ impl RestoreJob {
             if self.keep_newer && self.plan.conflicts.iter().any(|c| c.path == w.to) {
                 self.kept += 1;
             } else {
-                write_one(fs, &w).await?;
+                let checked = write_one(fs, &w).await?;
+                self.db_checked += usize::from(checked && w.part == Part::Database);
                 self.written += 1;
             }
             moved += w.size;
@@ -1422,8 +1438,9 @@ impl RestoreJob {
     }
 }
 
-/// Writes one file of a restore and checks it against the backup's record.
-async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<(), String> {
+/// Writes one file of a restore and checks it against the backup's record. False when the
+/// printer cannot compute a sha256, so the copy there is unchecked.
+async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<bool, String> {
     match &w.from {
         Place::Host(local) => {
             let sha = sha256_file(local).map_err(|e| format!("{}: {e}", local.display()))?;
@@ -1461,7 +1478,7 @@ async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<(), String> {
             "{} does not match the backup after it was written: sha256 {sha}, expected {}",
             w.to, w.sha256
         )),
-        _ => Ok(()),
+        checked => Ok(checked.is_some()),
     }
 }
 

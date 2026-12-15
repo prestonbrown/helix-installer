@@ -1090,6 +1090,11 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
     let view = c.advance(&run, None).await.unwrap();
     assert_eq!(view.run.step_kind.as_deref(), Some("backup"));
     assert_eq!(serde_json::to_value(view.run.task).unwrap(), "remove");
+    let listed = serde_json::to_value(c.unfinished_runs().await).unwrap();
+    assert_eq!(
+        listed[0]["task"], "remove",
+        "the resume banner names the run"
+    );
     assert_eq!(
         view.run.restores_to.as_deref(),
         Some("the screen it had before")

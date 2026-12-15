@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { answersAsList, clockText, progressWarning, usuallyText, confirmHeading, finishScreen, runNoun, setAsideText, stoppedHeading, unchangedLines, keepOnLabel, keepPowerText, retryAdvice, stepLabel, stoppedState } from "./text";
+import {
+  answersAsList,
+  aRun,
+  clockText,
+  confirmHeading,
+  finishScreen,
+  keepOnLabel,
+  keepPowerText,
+  progressWarning,
+  retryAdvice,
+  runNoun,
+  runPurpose,
+  setAsideText,
+  stepLabel,
+  stoppedHeading,
+  stoppedState,
+  unchangedLines,
+  usuallyText,
+} from "./text";
 
 describe("a K-Touch flashed over USB", () => {
   it("names the step", () => {
@@ -101,6 +119,27 @@ describe("the recovery screen", () => {
     expect(t).toMatch(/^Your 3 print files are safe on the printer in \/usr\/data\/printer_data\/gcodes\/\.helix-kept\./);
     expect(t).toMatch(/running the installer on this printer again/);
     expect(setAsideText({ count: 1, path: "/g" })).toMatch(/^Your 1 print file is safe/);
+  });
+  it("names the run that stopped, not always an install", () => {
+    expect(stoppedState(null)).toMatch(/until the install is finished/);
+    expect(stoppedState(null, "remove")).toMatch(/until the removal is finished/);
+    expect(stoppedState("helix_install", "remove")).toMatch(/only partly removed/);
+    expect(stoppedState("helix_install", "install")).toMatch(/only partly installed/);
+    expect(setAsideText({ count: 1, path: "/g" }, "remove")).toMatch(/Finishing the removal puts them back/);
+  });
+});
+
+describe("the name of a run in a sentence", () => {
+  it("has the right article and purpose", () => {
+    expect([undefined, "install", "remove", "restore_backup", "backup"].map((t) => aRun(t as never))).toEqual([
+      "an install",
+      "an install",
+      "a removal",
+      "a restore",
+      "a backup",
+    ]);
+    expect(runPurpose("remove")).toBe("remove HelixScreen");
+    expect(runPurpose("install")).toBe("install HelixScreen");
   });
 });
 

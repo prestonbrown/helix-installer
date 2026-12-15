@@ -19,6 +19,7 @@
     isUrl,
     progressWarning,
     runNoun,
+    runPurpose,
     sentence,
     stepLabel,
     stoppedHeading,
@@ -229,7 +230,7 @@
 
   {#if !ev}
     {#if !error}
-      <div class="card body"><p class="muted">Getting the install ready…</p></div>
+      <div class="card body"><p class="muted">Getting ready…</p></div>
     {/if}
   {:else if ev.event === "need_input" && ev.prompt === "info"}
     <section class="card body">
@@ -315,8 +316,8 @@
     <section class="card body narrow">
       <h1>Sign in to your printer</h1>
       <p>
-        The installer needs your printer's user name and password, or your SSH key, to install HelixScreen. It
-        uses them only for this install and never saves them.
+        The installer needs your printer's user name and password, or your SSH key, to {runPurpose(run?.task)}. It
+        uses them only for this {runNoun(run?.task)} and never saves them.
       </p>
       {#if ev.password_hint && !useKey}
         <p>The password is {ev.password_hint}.</p>
@@ -378,8 +379,8 @@
     <section class="card body narrow">
       <h1>Your printer needs your password</h1>
       <p>
-        You signed in with your SSH key. To install HelixScreen the printer also needs the password of the {ev.user}
-        account. The installer uses it only for this install and never saves it.
+        You signed in with your SSH key. To {runPurpose(run?.task)}, the installer also needs the password of the {ev.user}
+        account. The installer uses it only for this {runNoun(run?.task)} and never saves it.
       </p>
       {#if ev.refused}
         <div class="notice danger" role="alert">The printer didn't accept that password. Check it and try again.</div>

@@ -381,6 +381,7 @@ async fn a_fixed_platform_installs_into_the_recipe_dir_as_an_update() {
         (&pl(&["platform", "ad5m"]), None),
         (&pl(&["result", "ok"]), Some(0)),
     ]);
+    probe_says(&f, "found v1.1.4\n");
     let steps =
         json!([{ "type": "helix_install", "platform": "ad5m", "update": true, "dir": "/data" }]);
     let mut r = f.runner("root", steps, json!({ "helix_version": "v1.1.4" }));
@@ -2078,6 +2079,28 @@ async fn moonrakers_version_serves_when_the_printer_cannot_say() {
     let (ev, _) = settle(&mut r).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert_eq!(spawned(&f).len(), 1);
+}
+
+/// The lab's Pi after a removal: Moonraker still lists the removed v1.1.0, the printer holds
+/// no HelixScreen at all. The update installs the newest release, and the run is a first
+/// install, not an update to it.
+#[tokio::test]
+async fn an_update_that_finds_no_install_on_the_printer_finishes_as_a_first_install() {
+    let f = Fakes::standard(&["pi"]);
+    probe_says(&f, "");
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (&pl(&["result", "ok"]), Some(0)),
+    ]);
+    let mut r = f.runner("root", update_step(), json!({ "helix_version": "v1.1.0" }));
+    let (ev, _) = settle(&mut r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert_eq!(spawned(&f).len(), 1);
+    assert!(
+        !r.state().facts.contains_key(UPDATED_TO_FACT),
+        "{:?}",
+        r.state().facts
+    );
 }
 
 fn probe_says(f: &Fakes, stdout: &str) {

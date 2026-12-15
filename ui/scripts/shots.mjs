@@ -198,6 +198,14 @@ const shots = [
     },
   ],
   ["removed", "removed", async (p) => (await remove(p), p.getByText("HelixScreen is removed").waitFor())],
+  [
+    "recovery-remove",
+    "recovery_remove",
+    async (p) => {
+      await remove(p);
+      await p.getByText("Get help").click();
+    },
+  ],
   ["resume-banner", "resume", async (p) => (await p.waitForSelector(".banner"), p.waitForSelector(".candidate"))],
   ["picker-empty-linux", "picker_empty", async (p) => p.getByText("No printers found").waitFor()],
   ["picker-empty-macos", "picker_empty&os=macos", async (p) => p.getByText("No printers found").waitFor()],

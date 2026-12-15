@@ -1298,10 +1298,10 @@ mod local_shell {
             std::fs::read_to_string(db.join("moonraker-sql.db")).unwrap(),
             "history"
         );
-        assert_eq!(
-            std::fs::read_to_string(db.join(format!("moonraker-sql.db{BEFORE_RESTORE}"))).unwrap(),
-            "fresh"
-        );
+        assert_eq!(kept_aside(&lab), Vec::<String>::new());
+        assert!(r.state().kept_db.is_empty());
+        let note = &r.state().finish_notes.last().unwrap().text;
+        assert!(!note.contains(BEFORE_RESTORE), "{note}");
         assert_eq!(
             std::fs::read_to_string(lab.printer.join("config/printer.cfg")).unwrap(),
             "[printer]\n"
@@ -1658,6 +1658,15 @@ mod local_shell {
     }
 
     /// A backup on the computer, then a runner at the start of a restore of it, its backup chosen.
+    /// The database files on the printer that a restore moved aside.
+    fn kept_aside(lab: &Lab) -> Vec<String> {
+        std::fs::read_dir(lab.printer.join("database"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(BEFORE_RESTORE))
+            .collect()
+    }
+
     async fn restore_started(lab: &Lab, service: Value) -> Runner {
         restore_started_after(lab, service, || {}).await
     }
@@ -1744,7 +1753,7 @@ mod local_shell {
     }
 
     #[tokio::test]
-    async fn a_retried_restore_points_at_the_database_from_before_the_first_attempt() {
+    async fn a_failed_restore_keeps_the_old_database_and_the_retry_that_finishes_deletes_it() {
         use std::os::unix::fs::PermissionsExt;
         let lab = Lab::new();
         // The config is written after the database, and this time it cannot be.
@@ -1764,28 +1773,45 @@ mod local_shell {
         std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
         let ev = settle(&mut r, None).await;
         std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(ev, Event::Failed { .. }), "{ev:?}");
+        let Event::Failed {
+            help: Some(help), ..
+        } = &ev
+        else {
+            panic!("{ev:?}")
+        };
+        let first = format!("moonraker-sql.db{BEFORE_RESTORE}");
+        assert!(help.contains(&format!("{first}.")), "{help}");
+        assert_eq!(kept_aside(&lab), [first]);
 
         let mut ev = settle(&mut r, None).await;
         if let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev {
             ev = settle(&mut r, Some(Input::Choice(backups[0].value.clone()))).await;
         }
         assert!(matches!(ev, Event::Done), "{ev:?}");
-        let kept: Vec<String> = std::fs::read_dir(lab.printer.join("database"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.contains(BEFORE_RESTORE))
-            .collect();
         assert_eq!(
-            kept.len(),
-            2,
-            "the retry kept what the first attempt wrote: {kept:?}"
+            kept_aside(&lab),
+            Vec::<String>::new(),
+            "both attempts' copies are deleted"
         );
+    }
+
+    /// A printer with no sha256 tool cannot show that the database it now holds is the
+    /// backup's, so the one it replaced stays.
+    #[tokio::test]
+    async fn a_restored_database_the_printer_cannot_check_leaves_the_old_one_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let lab = Lab::new();
+        let mut r = restore_started(&lab, lab.service()).await;
+        // What the check reads on a printer without the tool.
+        let tool = lab.bin.join("sha256sum");
+        std::fs::write(&tool, "#!/bin/sh\necho none\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ev = settle(&mut r, None).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let first = format!("moonraker-sql.db{BEFORE_RESTORE}");
+        assert_eq!(kept_aside(&lab), [first.clone()]);
         let note = &r.state().finish_notes.last().unwrap().text;
-        assert!(
-            note.ends_with(&format!("moonraker-sql.db{BEFORE_RESTORE}")),
-            "{note}"
-        );
+        assert!(note.ends_with(&first), "{note}");
     }
 
     #[tokio::test]

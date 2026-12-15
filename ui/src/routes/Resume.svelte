@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Shown above the printers while installs saved on this computer did not finish: every one of
+<!-- Shown above the printers while runs saved on this computer did not finish: every one of
      them, the ones that already changed a printer first. Those can only be continued; one that
      changed nothing can also be put aside for good. -->
 <script lang="ts">
   import { ApiError } from "../lib/api";
   import { canStop, resumeOrder } from "../lib/runs";
+  import { aRun, runNoun } from "../lib/text";
   import type { RunSummary } from "../lib/types";
 
   let {
@@ -48,16 +49,16 @@
       <li class:committed={r.committed}>
         <div class="text">
           {#if r.committed}
-            <strong>Your {r.printer_name} is part-way through an install.</strong>
+            <strong>Your {r.printer_name} is part-way through {aRun(r.task)}.</strong>
             <span>Finish it before you use the printer.{where(r)}</span>
           {:else}
-            <strong>Your install on {r.printer_name} didn't finish.</strong>
+            <strong>Your {runNoun(r.task)} on {r.printer_name} didn't finish.</strong>
             <span>Nothing on the printer was changed yet.{where(r)}</span>
           {/if}
         </div>
         <div class="buttons">
           <button class:primary={i === 0} disabled={busy !== null} onclick={() => oncontinue(r.run_id)}>
-            Continue the install
+            Continue the {runNoun(r.task)}
           </button>
           {#if canStop(r)}
             <button disabled={busy !== null} onclick={() => forget(r.run_id)}>Don't continue</button>

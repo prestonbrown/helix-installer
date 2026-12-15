@@ -339,6 +339,8 @@ pub struct RunSummary {
     pub address: String,
     pub step: usize,
     pub total_steps: Option<usize>,
+    /// As `RunInfo::task`.
+    pub task: RunKind,
     pub committed: bool,
     /// Why it stopped, when it failed.
     pub reason: Option<String>,
@@ -530,6 +532,9 @@ fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
         address: state.host.addr.clone(),
         step: state.step_index,
         total_steps: m.and_then(|m| m.recipes.get(&state.recipe_id).map(Vec::len)),
+        task: m.map_or(RunKind::Install, |m| {
+            run_kind(m, &state.printer_id, &state.recipe_id)
+        }),
         committed: state.committed,
         reason: match &state.status {
             RunStatus::Failed { reason, .. } => Some(reason.clone()),
@@ -1112,7 +1117,7 @@ impl AppCore {
         if r.state().committed {
             return Err(CommandError::new(
                 ErrorKind::RunCommitted,
-                "this install has already changed the printer",
+                "this run has already changed the printer",
             ));
         }
         if r.state().moonraker_stopped.is_some() {

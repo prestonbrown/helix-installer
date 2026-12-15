@@ -701,6 +701,16 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     },
     run: run({ step: 7, step_kind: "helix_install", committed: true }),
   },
+  recovery_remove: {
+    event: {
+      event: "failed",
+      committed: true,
+      step: 3,
+      reason: "the uninstaller stopped: could not remove /usr/data/helixscreen",
+      help: "https://helixscreen.org/guide/install-k1/",
+    },
+    run: run({ step: 3, total_steps: 7, step_kind: "helix_install", committed: true, task: "remove" }),
+  },
   recovery_kept: {
     event: {
       event: "failed",
@@ -726,6 +736,7 @@ let unfinished: RunSummary[] = [
     address: "192.168.1.50",
     step: 5,
     total_steps: 9,
+    task: "install",
     committed: true,
     reason: "the printer stopped answering",
     moonraker_stopped: false,
@@ -737,8 +748,9 @@ let unfinished: RunSummary[] = [
     address: "192.168.1.62",
     step: 3,
     total_steps: 10,
+    task: "remove",
     committed: false,
-    reason: "could not download the firmware: timed out",
+    reason: "the printer stopped answering",
     moonraker_stopped: false,
     moonraker_start_by_hand: null,
   },
@@ -807,7 +819,7 @@ export function install(): void {
       case "dismiss_run": {
         const r = unfinished.find((u) => u.run_id === a.runId);
         if (r?.committed) {
-          throw { kind: "run_committed", message: "this install has already changed the printer", doc: null };
+          throw { kind: "run_committed", message: "this run has already changed the printer", doc: null };
         }
         unfinished = unfinished.filter((u) => u.run_id !== a.runId);
         return null;

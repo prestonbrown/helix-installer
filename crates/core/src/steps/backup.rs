@@ -1636,19 +1636,53 @@ fn start_restore(
     }
 }
 
+/// Deletes the database files this run's restores moved aside, once Moonraker answers on the
+/// restored one. Any that cannot be deleted stay listed in the run, and the restore still
+/// counts as finished.
+async fn discard_kept_db(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, sudo_password: Option<String>) {
+    if ctx.kept_db.is_empty() {
+        return;
+    }
+    let answers = ctx.env.moonraker.get_json(ctx.host, "/server/info").await;
+    if let Err(e) = answers {
+        ctx.log(format!(
+            "the database from before the restore is kept: Moonraker does not answer: {e}"
+        ));
+        return;
+    }
+    let mut left = Vec::new();
+    for path in std::mem::take(ctx.kept_db) {
+        let removed = SshFs::new(ctx, spec, sudo_password.clone())
+            .remove_file(&path)
+            .await;
+        match removed {
+            Ok(()) => ctx.log(format!("deleted {path}: the restored database is in use")),
+            Err(e) => {
+                ctx.log(e);
+                left.push(path);
+            }
+        }
+    }
+    *ctx.kept_db = left;
+}
+
 async fn write_back(
     ctx: &mut StepCtx<'_>,
     spec: &Spec<'_>,
     mut job: RestoreJob,
     sudo_password: Option<String>,
 ) -> StepOutcome {
-    let mut fs = SshFs::new(ctx, spec, sudo_password);
+    let mut fs = SshFs::new(ctx, spec, sudo_password.clone());
     let ticked = job.tick(&mut fs).await;
     let mine: Vec<String> = job.db_moves().iter().map(|(_, to)| to.clone()).collect();
     if job.rolled_back() {
         ctx.kept_db.retain(|k| !mine.contains(k));
-    } else if job.moved_db() && ctx.kept_db.is_empty() {
-        ctx.kept_db.clone_from(&mine);
+    } else if job.moved_db() {
+        for k in &mine {
+            if !ctx.kept_db.contains(k) {
+                ctx.kept_db.push(k.clone());
+            }
+        }
     }
     let kept_db = if ctx.kept_db.is_empty() && !job.rolled_back() {
         mine
@@ -1676,6 +1710,9 @@ async fn write_back(
                 "restore complete: {} files written, {} newer kept",
                 job.written, job.kept
             ));
+            if job.db_verified() {
+                discard_kept_db(ctx, spec, sudo_password).await;
+            }
             let step = ctx.step;
             ctx.finish_notes.retain(|n| n.step != step);
             let mut text = format!("The backup was written back: {} files", job.written);
@@ -1685,7 +1722,7 @@ async fn write_back(
                     job.kept
                 ));
             }
-            if let Some(first) = kept_db.first() {
+            if let Some(first) = ctx.kept_db.first() {
                 text.push_str(&format!(". The database it replaced is kept as {first}"));
             }
             ctx.finish_notes.push(FinishNote {

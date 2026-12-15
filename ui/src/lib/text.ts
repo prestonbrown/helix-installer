@@ -65,8 +65,11 @@ export function retryAdvice(kind: string | null): string {
     : "Leave the printer switched on and connected to your network";
 }
 
-/** What the printer is in now, after the install stopped part-way through `kind`. */
-export function stoppedState(kind: string | null): string {
+/** What the printer is in now, after a run of `task` stopped part-way through `kind`. */
+export function stoppedState(kind: string | null, task?: RunTask): string {
+  if (task === "remove" && (kind === "helix_install" || kind === "moonraker_gcode")) {
+    return "HelixScreen is only partly removed. The printer's screen may be blank, or may still show HelixScreen, until the removal finishes.";
+  }
   switch (kind) {
     case "serial_flash":
       return "HelixScreen was being written to the K-Touch. It may not start, or its screen may stay blank, until it is written again. This cannot damage it: its chip always accepts a new write over USB.";
@@ -82,7 +85,7 @@ export function stoppedState(kind: string | null): string {
     case "moonraker_update":
       return "The installer asked your printer to switch to HelixScreen, and the switch did not finish. The printer's screen may be blank or restarting.";
     default:
-      return "The installer has already changed your printer, and it stopped before the end. The printer may not work normally until the install is finished.";
+      return `The installer has already changed your printer, and it stopped before the end. The printer may not work normally until the ${runNoun(task)} is finished.`;
   }
 }
 
@@ -155,12 +158,26 @@ export function finishScreen(
   };
 }
 
-/** What the run is called in "Stop the install" and "Install stopped". */
+/** What the run is called wherever the app names it: "Stop the install", "Install stopped". */
 export function runNoun(task: RunTask | undefined): string {
   if (task === "remove") return "removal";
   if (task === "restore_backup") return "restore";
   if (task === "backup") return "backup";
   return "install";
+}
+
+/** `runNoun` with its article: "an install", "a removal". */
+export function aRun(task: RunTask | undefined): string {
+  const noun = runNoun(task);
+  return `${noun === "install" ? "an" : "a"} ${noun}`;
+}
+
+/** What the run needs a login for: "to install HelixScreen". */
+export function runPurpose(task: RunTask | undefined): string {
+  if (task === "remove") return "remove HelixScreen";
+  if (task === "restore_backup") return "restore your backup";
+  if (task === "backup") return "back it up";
+  return "install HelixScreen";
 }
 
 /** The heading of a run the user stopped before it changed anything. */
@@ -203,9 +220,9 @@ export function confirmHeading(warn: boolean | undefined): string | null {
 }
 
 /** The recovery screen's line for print files the run set aside and has not put back. */
-export function setAsideText(set: { count: number; path: string }): string {
+export function setAsideText(set: { count: number; path: string }, task?: RunTask): string {
   const files = set.count === 1 ? "1 print file is" : `${set.count} print files are`;
-  return `Your ${files} safe on the printer in ${set.path}. Finishing the install puts them back, and so does running the installer on this printer again later.`;
+  return `Your ${files} safe on the printer in ${set.path}. Finishing the ${runNoun(task)} puts them back, and so does running the installer on this printer again later.`;
 }
 
 /** A running clock: `1:35`, or `1:02:05` past an hour. */

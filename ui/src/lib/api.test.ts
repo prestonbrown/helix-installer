@@ -172,7 +172,7 @@ describe("dismissRun", () => {
     expect(invoke).toHaveBeenCalledWith("dismiss_run", { runId: "run-1" });
   });
   it("says a run that changed the printer can only be continued", async () => {
-    rejectWith("run_committed", "this install has already changed the printer");
+    rejectWith("run_committed", "this run has already changed the printer");
     const e = await failure(api.dismissRun("run-1"));
     expect(e.kind).toBe("run_committed");
     expect(e.message).toMatch(/already changed your printer/);

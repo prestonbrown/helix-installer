@@ -138,14 +138,14 @@ pub async fn run(
     let pinned = ctx.channel_override.or(channel);
     // An unpinned update of a prerelease takes the newest of beta and stable, so a beta tester
     // reaches the stable release once it is out; a stable install only ever reads stable.
-    let (channels, installed) = match run.mode {
+    let (channels, installed, on_printer) = match run.mode {
         Mode::Update => match installed_version(ctx).await {
-            Ok(v) => (release::update_channels(pinned, &v), Some(v)),
+            Ok((v, on_printer)) => (release::update_channels(pinned, &v), Some(v), on_printer),
             Err(stop) => return stop,
         },
         Mode::Install | Mode::Uninstall => {
             match release::new_install_channels(ctx.env, ctx.release_pubkey, pinned).await {
-                Ok(channels) => (channels, None),
+                Ok(channels) => (channels, None, false),
                 Err(stop) => return stop,
             }
         }
@@ -154,6 +154,7 @@ pub async fn run(
         platform: &platform,
         channels: &channels,
         installed: installed.as_ref(),
+        on_printer,
     };
     match prepare(ctx, target, run, dir.unwrap_or(DEFAULT_DIR)).await {
         Ok(prepared) => {
@@ -194,6 +195,7 @@ async fn check(
             platform: &platform,
             channels: &channels,
             installed: None,
+            on_printer: false,
         };
         resolve(ctx, target, Mode::Install).await
     }
@@ -242,8 +244,9 @@ fn resolve_platform(ctx: &StepCtx<'_>, sel: &PlatformSel) -> Result<String, Step
 /// runs: Moonraker's `helix_version` can lag it. With nothing running, the highest of every
 /// install found on the printer and Moonraker's answer counts, never the first found, so a stale
 /// copy beside the current install cannot cause a downgrade. An update that cannot tell is
-/// refused, since it could otherwise install an older release over a newer one.
-async fn installed_version(ctx: &mut StepCtx<'_>) -> Result<ReleaseVersion, StepOutcome> {
+/// refused, since it could otherwise install an older release over a newer one. The flag says
+/// whether the printer itself holds an install: Moonraker can still report one that was removed.
+async fn installed_version(ctx: &mut StepCtx<'_>) -> Result<(ReleaseVersion, bool), StepOutcome> {
     let read = match ctx.ssh().await {
         Ok(s) => {
             s.exec(INSTALLED_VERSION_PROBE, None, VERSION_PROBE_TIMEOUT)
@@ -266,18 +269,22 @@ async fn installed_version(ctx: &mut StepCtx<'_>) -> Result<ReleaseVersion, Step
         .get(VERSION_FACT)
         .and_then(|v| v.as_str())
         .and_then(|t| ReleaseVersion::parse(t).map(|v| (t.to_string(), v)));
-    let chosen = match read_versions(&text) {
-        (Some(running), _) => Some(running),
-        (None, found) => found
-            .into_iter()
-            .chain(reported)
-            .max_by(|a, b| a.1.cmp(&b.1)),
+    let (chosen, on_printer) = match read_versions(&text) {
+        (Some(running), _) => (Some(running), true),
+        (None, found) => {
+            let on_printer = !found.is_empty();
+            let highest = found
+                .into_iter()
+                .chain(reported)
+                .max_by(|a, b| a.1.cmp(&b.1));
+            (highest, on_printer)
+        }
     };
     match chosen {
         Some((token, v)) => {
             ctx.facts
                 .insert(VERSION_FACT.into(), serde_json::json!(token));
-            Ok(v)
+            Ok((v, on_printer))
         }
         None => Err(StepOutcome::Refused {
             doc: ctx.printer_doc(),
@@ -320,6 +327,8 @@ struct Target<'a> {
     platform: &'a str,
     channels: &'a [Channel],
     installed: Option<&'a ReleaseVersion>,
+    /// The printer holds the install this one replaces, so a finished run is an update.
+    on_printer: bool,
 }
 
 /// A launch whose files are verified on this computer and checked against the printer's
@@ -549,7 +558,7 @@ async fn prepare(
         Ok(to_send)
     }
     .await;
-    if mode == Mode::Update && !run.dry_run {
+    if mode == Mode::Update && !run.dry_run && target.on_printer {
         ctx.facts
             .insert(UPDATED_TO_FACT.into(), serde_json::json!(tag));
     }

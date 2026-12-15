@@ -9,6 +9,7 @@ const run = (run_id: string, committed: boolean): RunSummary => ({
   address: "192.168.1.50",
   step: 1,
   total_steps: 4,
+  task: "install",
   committed,
   reason: null,
   moonraker_stopped: false,

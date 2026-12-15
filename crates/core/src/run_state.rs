@@ -103,8 +103,9 @@ pub struct RunState {
     /// reopened with this set starts Moonraker again before anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moonraker_stopped: Option<MoonrakerHold>,
-    /// The names this run's first restore kept the printer's database files under. A retry
-    /// moves aside what the earlier attempt wrote, and the user is pointed at these instead.
+    /// The names this run's restores moved the printer's database files aside under, the first
+    /// attempt's first: the user is pointed at those, since a retry moves aside only what the
+    /// earlier attempt wrote. A restore that finishes deletes them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_db: Vec<String>,
 }

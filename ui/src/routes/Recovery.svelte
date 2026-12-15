@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- The install stopped after it had changed the printer: what the printer is in now, what to do
+<!-- A run stopped after it had changed the printer: what the printer is in now, what to do
      next, and a report the user can send for help. -->
 <script lang="ts">
   import * as api from "../lib/api";
@@ -54,9 +54,9 @@
     The {runNoun(run.task)} stopped at step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(
       run.step_kind,
       run.committed,
-    )}. {stoppedState(run.step_kind)}
+    )}. {stoppedState(run.step_kind, run.task)}
   </p>
-  {#if run.set_aside}<div class="notice" role="status">{setAsideText(run.set_aside)}</div>{/if}
+  {#if run.set_aside}<div class="notice" role="status">{setAsideText(run.set_aside, run.task)}</div>{/if}
   <p>
     {retryAdvice(run.step_kind)}, then choose <strong>Try this step again</strong>.
     If it stops again, follow the recovery guide for your printer.
@@ -73,7 +73,7 @@
 <details class="card help">
   <summary>Get help</summary>
   <p>
-    Make a report of this install to send with your question. It lists each step and what the printer answered.
+    Make a report of this {runNoun(run.task)} to send with your question. It lists each step and what the printer answered.
     Passwords are never included.
   </p>
   <label class="check">

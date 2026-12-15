@@ -211,6 +211,7 @@ export interface RunSummary {
   address: string;
   step: number;
   total_steps: number | null;
+  task: RunTask;
   committed: boolean;
   reason: string | null;
   /** A backup or restore left Moonraker stopped; continuing the run starts it again. */
