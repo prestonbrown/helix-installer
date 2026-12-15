@@ -15,6 +15,9 @@ const IDLE_PRINT_STATES: [&str; 4] = ["standby", "complete", "cancelled", "error
 
 pub(crate) const PRINTING_HELP: &str = "Let the print finish or cancel it, then try again.";
 
+pub(crate) const BUSY_HELP: &str =
+    "Finish or cancel the print, turn the heaters off, then try again.";
+
 pub(crate) const UNREAD_HELP: &str =
     "Wait until the printer has started and shows no print, then try again.";
 
@@ -24,6 +27,9 @@ pub enum PrintState {
     Idle,
     /// Klipper's own word for it: `printing`, `paused`, or one this app does not know.
     Printing(String),
+    /// On a Klipper that keeps no print state (`without_print_stats`): what shows that a print
+    /// may be running or paused.
+    Busy(&'static str),
     Unread,
 }
 
@@ -58,6 +64,48 @@ fn state_in(stats: Option<&Value>) -> Option<&str> {
     stats?.pointer("/status/print_stats/state")?.as_str()
 }
 
+/// An extruder or the bed, by its name in Klipper.
+fn is_heater(object: &str) -> bool {
+    object == "heater_bed"
+        || object
+            .strip_prefix("extruder")
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What a ready Klipper is doing that has no `print_stats`, as one without `[virtual_sdcard]`
+/// that OctoPrint feeds. `objects` is Klipper's own list of what it has: a query answers an
+/// object it lacks with an empty one. `idle_timeout` shows a running print, and only a heater
+/// that is on shows a paused one. `status` holds the answers to both.
+fn without_print_stats(objects: Option<&Value>, status: Option<&Value>) -> PrintState {
+    let names: Option<Vec<&str>> = objects
+        .and_then(Value::as_array)
+        .map(|o| o.iter().filter_map(Value::as_str).collect());
+    let (Some(names), Some(status)) = (names, status) else {
+        return PrintState::Unread;
+    };
+    let of = |object: &str, field: &str| status.get(object).and_then(|o| o.get(field));
+    let ready = of("webhooks", "state").and_then(Value::as_str) == Some("ready");
+    if !ready || names.is_empty() || names.contains(&"print_stats") {
+        return PrintState::Unread;
+    }
+    match of("idle_timeout", "state").and_then(Value::as_str) {
+        Some("Idle" | "Ready") => {}
+        Some("Printing") => return PrintState::Busy("the printer is moving or running a command"),
+        _ => return PrintState::Unread,
+    }
+    let mut state = PrintState::Idle;
+    for heater in names.into_iter().filter(|n| is_heater(n)) {
+        match of(heater, "target").and_then(Value::as_f64) {
+            Some(target) if target > 0.0 => {
+                return PrintState::Busy("a heater is on, so a print may be paused")
+            }
+            Some(_) => {}
+            None => state = PrintState::Unread,
+        }
+    }
+    state
+}
+
 /// Asks Moonraker on the printer itself for `print_stats`, with curl or else wget. Moonraker
 /// trusts its own host where it may not trust this computer.
 pub fn print_stats_script(port: u16) -> String {
@@ -71,24 +119,34 @@ pub fn print_stats_script(port: u16) -> String {
 
 /// `grep -E` pattern for the argument that makes a process Moonraker: its script, its entry
 /// point, or the module after `-m`.
-pub(crate) const MOONRAKER_ARG: &str = "/moonraker[.]py$|^moonraker([.](py|moonraker))?$";
+pub(crate) const MOONRAKER_ARG: &str =
+    "/(moonraker[.]py|bin/moonraker)$|^moonraker([.](py|moonraker))?$";
 
 /// Says what runs on the printer, one line each: `moonraker`, and `klipper` followed by that
 /// Klipper's own answer to a state query over its API socket (`klippy.py -a`), or by nothing
 /// when it gave none. `proc` is where the running processes are listed.
 pub fn processes_script(proc: &str) -> String {
-    let ask = r#"import socket, sys
+    let ask = r#"import json, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(10)
 s.connect(sys.argv[1])
-s.sendall(b'{"id": 1, "method": "objects/query", "params": {"objects": {"webhooks": ["state"], "print_stats": ["state"]}}}' + b"\x03")
-got = b""
-while b"\x03" not in got:
-    more = s.recv(4096)
-    if not more:
-        sys.exit(1)
-    got += more
-sys.stdout.write(got.split(b"\x03")[0].decode())"#;
+def ask(method, params):
+    s.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\x03")
+    got = b""
+    while b"\x03" not in got:
+        more = s.recv(4096)
+        if not more:
+            sys.exit(1)
+        got += more
+    return json.loads(got.split(b"\x03")[0].decode())
+objects = ask("objects/list", {})["result"]["objects"]
+want = {"webhooks": ["state"], "print_stats": ["state"], "idle_timeout": ["state"]}
+for o in objects:
+    if o.startswith(("extruder", "heater_bed")):
+        want[o] = ["target"]
+answer = ask("objects/query", {"objects": want})
+answer["objects"] = objects
+sys.stdout.write(json.dumps(answer))"#;
     // Klipper's own interpreter asks where the printer has no `python3` on the PATH.
     format!(
         "q={ask}; for p in {proc}/[0-9]*; do \
@@ -129,7 +187,7 @@ impl Processes {
     /// A printer with no Klipper running prints nothing. With several, one that prints or does
     /// not say decides: a restart of the printer ends all of them.
     pub fn print_state(&self) -> PrintState {
-        let busy = |p: &&PrintState| matches!(p, PrintState::Printing(_));
+        let busy = |p: &&PrintState| matches!(p, PrintState::Printing(_) | PrintState::Busy(_));
         let k = &self.klippers;
         k.iter()
             .find(busy)
@@ -139,7 +197,7 @@ impl Processes {
     }
 }
 
-/// Klipper's answer over its socket. One that stopped keeps no `print_stats`, or an old one, so
+/// Klipper's answer over its socket, with its list of `objects` added. One that stopped keeps no `print_stats`, or an old one, so
 /// its own state comes first.
 fn klipper_says(answer: &str) -> PrintState {
     let v: Option<Value> = serde_json::from_str(answer.trim()).ok();
@@ -149,7 +207,13 @@ fn klipper_says(answer: &str) -> PrintState {
         .and_then(Value::as_str);
     match own {
         Some(k) if stops_prints(k) => PrintState::Idle,
-        _ => print_state(result, None),
+        _ => match print_state(result, None) {
+            PrintState::Unread => without_print_stats(
+                v.as_ref().and_then(|v| v.get("objects")),
+                result.and_then(|r| r.get("status")),
+            ),
+            known => known,
+        },
     }
 }
 
@@ -203,6 +267,22 @@ async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> (PrintState, Option<Value>) {
     (print_state(stats.as_ref(), info.as_ref()), info)
 }
 
+/// `without_print_stats`, asked through Moonraker from this computer.
+async fn ask_without_print_stats(ctx: &mut StepCtx<'_>) -> PrintState {
+    let moonraker = &ctx.env.moonraker;
+    let list = moonraker.get_json(ctx.host, "/printer/objects/list").await;
+    let list = list.ok();
+    let objects = list.as_ref().and_then(|l| l.get("objects"));
+    let names = objects.and_then(Value::as_array).into_iter().flatten();
+    let mut query = String::from("/printer/objects/query?webhooks&idle_timeout");
+    for heater in names.filter_map(Value::as_str).filter(|n| is_heater(n)) {
+        query.push('&');
+        query.push_str(heater);
+    }
+    let answer = moonraker.get_json(ctx.host, &query).await.ok();
+    without_print_stats(objects, answer.as_ref().and_then(|a| a.get("status")))
+}
+
 /// How long a Moonraker that has yet to connect to Klipper is waited for.
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
 const CONNECT_POLL: Duration = Duration::from_secs(2);
@@ -217,8 +297,8 @@ pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
         if state != PrintState::Unread {
             return state;
         }
-        // Connected to Klipper and still without a word on the print: asking again adds nothing,
-        // and a printer with no Klipper process to find has it elsewhere.
+        // Connected to Klipper and still without a word on the print: waiting adds nothing, and
+        // a printer with no Klipper process to find has it elsewhere.
         let ready = klippy_state(info.as_ref()) == Some("ready");
         if let Some(out) = on_printer(ctx, &processes_script("/proc")).await {
             let found = Processes::parse(&out);
@@ -236,8 +316,11 @@ pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
                 return PrintState::Unread;
             }
         }
+        if ready {
+            return ask_without_print_stats(ctx).await;
+        }
         let waited = ctx.env.clock.now().duration_since(began);
-        if ready || waited.map_or(true, |w| w >= CONNECT_WAIT) {
+        if waited.map_or(true, |w| w >= CONNECT_WAIT) {
             return PrintState::Unread;
         }
         ctx.env.clock.sleep(CONNECT_POLL).await;
@@ -254,6 +337,7 @@ pub(crate) async fn refuse_while_printing(ctx: &mut StepCtx<'_>) -> Option<StepO
             format!("the printer is {doing}, and this step would end the print"),
             PRINTING_HELP,
         ),
+        PrintState::Busy(why) => (format!("{why}, and this step would end a print"), BUSY_HELP),
         PrintState::Unread => (
             "the installer could not read whether the printer is printing, and this step would \
              end a print"
@@ -320,19 +404,44 @@ mod printer_shell {
                 serde_json::json!({"webhooks": {"state": "error"}, "print_stats": {}}),
                 serde_json::json!({"webhooks": {"state": "shutdown"}, "print_stats": {"state": "printing"}}),
                 serde_json::json!({"webhooks": {"state": "startup"}, "print_stats": {}}),
+                // Fed by OctoPrint: no print_stats at all.
+                serde_json::json!({"webhooks": {"state": "ready"}, "idle_timeout": {"state": "Ready"},
+                    "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0},
+                    "extruder_stepper feeder": {}}),
+                serde_json::json!({"webhooks": {"state": "ready"}, "idle_timeout": {"state": "Ready"},
+                    "extruder": {"target": 0.0}, "extruder1": {"target": 210.0}}),
             ] {
                 let (mut c, _) = listener.accept().unwrap();
-                let mut got = Vec::new();
-                let mut b = [0u8];
-                while c.read(&mut b).unwrap() == 1 && b[0] != 3 {
-                    got.push(b[0]);
-                }
-                let q: Value = serde_json::from_slice(&got).unwrap();
-                assert_eq!(q["method"], "objects/query");
-                assert!(q["params"]["objects"].get("webhooks").is_some());
-                let a = serde_json::json!({"id": q["id"], "result": {
-                    "eventtime": 1.0, "status": said}});
-                c.write_all(format!("{a}\x03").as_bytes()).unwrap();
+                let mut ask = || {
+                    let mut got = Vec::new();
+                    let mut b = [0u8];
+                    while c.read(&mut b).unwrap() == 1 && b[0] != 3 {
+                        got.push(b[0]);
+                    }
+                    let q: Value = serde_json::from_slice(&got).unwrap();
+                    let status = said.as_object().unwrap();
+                    let result = if q["method"] == "objects/list" {
+                        serde_json::json!({"objects": status.keys().collect::<Vec<_>>()})
+                    } else {
+                        assert_eq!(q["method"], "objects/query");
+                        // As Klipper does: the fields asked for, null where it has none.
+                        let mut answer = serde_json::Map::new();
+                        for (object, fields) in q["params"]["objects"].as_object().unwrap() {
+                            for f in fields.as_array().unwrap() {
+                                let f = f.as_str().unwrap();
+                                let v = status.get(object).and_then(|o| o.get(f)).cloned();
+                                answer
+                                    .entry(object.clone())
+                                    .or_insert_with(|| serde_json::json!({}))[f] = v.into();
+                            }
+                        }
+                        serde_json::json!({"eventtime": 1.0, "status": answer})
+                    };
+                    let a = serde_json::json!({"id": q["id"], "result": result});
+                    c.write_all(format!("{a}\x03").as_bytes()).unwrap();
+                };
+                ask();
+                ask();
             }
         });
         assert_eq!(state(&proc), PrintState::Printing("printing".into()));
@@ -340,6 +449,8 @@ mod printer_shell {
         assert_eq!(state(&proc), PrintState::Idle, "a config error");
         assert_eq!(state(&proc), PrintState::Idle, "shut down");
         assert_eq!(state(&proc), PrintState::Unread, "starting");
+        assert_eq!(state(&proc), PrintState::Idle, "no print_stats, and cold");
+        assert!(matches!(state(&proc), PrintState::Busy(_)), "hot");
         klipper.join().unwrap();
     }
 
@@ -352,6 +463,13 @@ mod printer_shell {
                 true,
             ),
             ("python3\0-m\0moonraker\0", true),
+            (
+                "/srv/env/bin/python3\0/srv/env/bin/moonraker\0-d\0/srv/pd\0",
+                true,
+            ),
+            ("python3\0/srv/env/bin/moonraker-obico\0", false),
+            ("python3\0-m\0moonraker_obico.app\0", false),
+            ("vi\0/srv/pd/config/moonraker.conf\0", false),
             ("tail\0-f\0/board-resource/moonraker.log\0", false),
         ] {
             let t = tempfile::tempdir().unwrap();

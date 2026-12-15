@@ -2943,6 +2943,72 @@ async fn without_moonrakers_word_the_printers_processes_and_klipper_decide() {
     }
 }
 
+/// A ready Klipper without `[virtual_sdcard]`, fed by OctoPrint, read through Moonraker: it has
+/// no print_stats, and a query answers with an empty one.
+#[tokio::test]
+async fn a_klipper_without_print_stats_is_judged_by_its_motion_and_heaters() {
+    let cold = json!({"target": 0.0});
+    let hot = json!({"target": 60.0});
+    for (has_print_stats, idle_timeout, bed, sent, help) in [
+        (false, json!({"state": "Idle"}), &cold, true, ""),
+        (false, json!({"state": "Ready"}), &cold, true, ""),
+        (
+            false,
+            json!({"state": "Printing"}),
+            &cold,
+            false,
+            "heaters off",
+        ),
+        // A paused print keeps its bed hot.
+        (false, json!({"state": "Ready"}), &hot, false, "heaters off"),
+        (
+            false,
+            json!({"state": "Ready"}),
+            &json!({}),
+            false,
+            "shows no print",
+        ),
+        (false, json!({}), &cold, false, "shows no print"),
+        // It has one, and its answer cannot be read.
+        (
+            true,
+            json!({"state": "Ready"}),
+            &cold,
+            false,
+            "shows no print",
+        ),
+    ] {
+        let f = Fakes::standard(&[]);
+        let case = format!("{has_print_stats} {idle_timeout} {bed}");
+        let mut objects = vec!["webhooks", "idle_timeout", "extruder", "heater_bed"];
+        if has_print_stats {
+            objects.push("print_stats");
+        }
+        let m = &f.moonraker;
+        m.set_json(ADDR, PRINT_STATS, json!({"status": {"print_stats": {}}}));
+        m.set_json(ADDR, "/server/info", json!({"klippy_state": "ready"}));
+        m.set_json(ADDR, "/printer/objects/list", json!({"objects": objects}));
+        m.set_json(
+            ADDR,
+            "/printer/objects/query?webhooks&idle_timeout&extruder&heater_bed",
+            json!({"status": {"webhooks": {"state": "ready"}, "idle_timeout": idle_timeout,
+                "extruder": {"target": 0.0}, "heater_bed": bed}}),
+        );
+        // This login cannot use Klipper's socket.
+        processes(&f, "moonraker\nklipper \n");
+        f.ssh.script_job(vec![("", Some(0))]);
+        let mut r = f.runner("root", committed_run("reboot"), json!({}));
+        let (ev, _) = settle(&mut r).await;
+        assert_eq!(!job_calls(&f, "reboot").is_empty(), sent, "{case}: {ev:?}");
+        if !sent {
+            assert!(
+                matches!(&ev, Event::Failed { help: Some(h), .. } if h.contains(help)),
+                "{case}: {ev:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_moonraker_that_is_still_connecting_is_waited_for() {
     for (answers_after, state, sent) in [

@@ -91,6 +91,10 @@ pub fn print_blocks_stop(state: &PrintState) -> Option<String> {
             "the printer is {doing}: a backup or restore stops Moonraker, so it waits until the \
              printer is not printing"
         )),
+        PrintState::Busy(why) => Some(format!(
+            "{why}: a backup or restore stops Moonraker, so finish or cancel the print and turn \
+             the heaters off first"
+        )),
         PrintState::Unread => Some(
             "the installer could not read whether the printer is printing, so it does not stop \
              Moonraker"
@@ -1969,6 +1973,8 @@ mod tests {
         }
         assert!(blocks(Some(&stats("standby")), None).is_none());
         assert!(blocks(Some(&stats("printing")), None).is_some());
+        let hot = print_blocks_stop(&PrintState::Busy("a heater is on")).unwrap();
+        assert!(hot.contains("turn the heaters off"), "{hot}");
         for (klippy, stops) in [
             ("error", true),
             ("shutdown", true),
