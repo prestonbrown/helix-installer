@@ -182,6 +182,17 @@ impl Moonraker for HttpMoonraker {
         .await
         .map(drop)
     }
+    async fn delete_dir(&self, host: &Host, path: &str) -> Result<()> {
+        self.call(
+            Method::DELETE,
+            host,
+            "/server/files/directory",
+            &[("path", path), ("force", "true")],
+            self.gcode_timeout,
+        )
+        .await
+        .map(drop)
+    }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
         self.get(host, path).await
     }

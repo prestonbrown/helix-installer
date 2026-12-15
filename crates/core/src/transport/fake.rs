@@ -26,6 +26,8 @@ struct MoonrakerState {
     text_files: HashMap<(String, String), String>,
     gcodes: Vec<(String, String)>,
     upgrades: Vec<String>,
+    /// (address, root-relative path) for every `delete_dir` call, in order.
+    deleted_dirs: Vec<(String, String)>,
     /// `get_json` answers by (addr, path).
     json: HashMap<(String, String), Value>,
     /// Answers `printer_info` gives in turn, the last one repeated; `None` is unreachable.
@@ -116,6 +118,10 @@ impl FakeMoonraker {
     }
     pub fn upgrades(&self) -> Vec<String> {
         lock(&self.state).upgrades.clone()
+    }
+    /// (host addr, root-relative path) for every `delete_dir` call, in order.
+    pub fn deleted_dirs(&self) -> Vec<(String, String)> {
+        lock(&self.state).deleted_dirs.clone()
     }
     /// `get_json(path)` answers these in turn, repeating the last (`None`: unreachable). Wins
     /// over `set_json`.
@@ -217,6 +223,27 @@ impl Moonraker for FakeMoonraker {
     }
     async fn update_upgrade(&self, _host: &Host, name: &str) -> Result<()> {
         lock(&self.state).upgrades.push(name.into());
+        Ok(())
+    }
+    /// Records the call and drops the folder from the `set_json` listing of its parent, so a
+    /// listing after it no longer names it.
+    async fn delete_dir(&self, host: &Host, path: &str) -> Result<()> {
+        let mut st = lock(&self.state);
+        if st.shut(host) {
+            return Err(TransportError::Unreachable);
+        }
+        st.deleted_dirs.push((host.addr.clone(), path.into()));
+        if let Some((parent, name)) = path.rsplit_once('/') {
+            let listing = format!("/server/files/directory?path={parent}");
+            if let Some(dirs) = st
+                .json
+                .get_mut(&(host.addr.clone(), listing))
+                .and_then(|v| v.get_mut("dirs"))
+                .and_then(Value::as_array_mut)
+            {
+                dirs.retain(|d| d.get("dirname").and_then(Value::as_str) != Some(name));
+            }
+        }
         Ok(())
     }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {

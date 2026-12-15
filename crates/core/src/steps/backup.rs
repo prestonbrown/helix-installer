@@ -16,7 +16,7 @@ use crate::manifest::Choice;
 use crate::run_state::{FinishNote, MoonrakerHold};
 use crate::runner::{unix_secs, Input, Prompt};
 use crate::transport::ssh_russh::sh_quote;
-use crate::transport::ExecOutput;
+use crate::transport::{Env, ExecOutput, Host};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1922,6 +1922,134 @@ pub(crate) async fn remove_restored(ctx: &mut StepCtx<'_>) {
             on_printer: false,
         });
     }
+}
+
+/// A finished backup kept on the printer, as the printer's card lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeptBackup {
+    /// The folder on the printer.
+    pub path: String,
+    pub bytes: u64,
+    pub created_unix: u64,
+    pub parts: Vec<Part>,
+}
+
+/// Moonraker's root-relative name of the folder `printer_dir` among the print files.
+fn kept_dir(printer_dir: &str) -> String {
+    format!("gcodes/{}", printer_dir.trim_matches('/'))
+}
+
+/// The print files' folder on the printer, as Moonraker names it.
+async fn gcodes_root(env: &Env, host: &Host) -> Result<String, String> {
+    let roots = env
+        .moonraker
+        .get_json(host, "/server/files/roots")
+        .await
+        .map_err(|e| format!("Moonraker did not list its folders: {e}"))?;
+    parse_roots(&roots)
+        .remove("gcodes")
+        .ok_or_else(|| "Moonraker names no gcodes folder".into())
+}
+
+/// The finished backups in the folder `printer_dir` among the printer's print files, newest
+/// first, read through Moonraker's file API. Folders without a finished record are left out;
+/// so are hidden and unfinished ones.
+pub async fn kept_on_printer(
+    env: &Env,
+    host: &Host,
+    printer_dir: &str,
+) -> Result<Vec<KeptBackup>, String> {
+    let root = gcodes_root(env, host).await?;
+    let rel = kept_dir(printer_dir);
+    let dir = format!(
+        "{}/{}",
+        root.trim_end_matches('/'),
+        printer_dir.trim_matches('/')
+    );
+    let listing = env
+        .moonraker
+        .get_json(host, &format!("/server/files/directory?path={rel}"))
+        .await;
+    let listing = match listing {
+        Ok(v) => v,
+        Err(crate::transport::TransportError::Http(404)) => return Ok(Vec::new()),
+        Err(e) => return Err(format!("could not list {dir}: {e}")),
+    };
+    let names = listing
+        .get("dirs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.get("dirname").and_then(Value::as_str));
+    let mut out = Vec::new();
+    for name in names {
+        let path = format!("{dir}/{name}");
+        if backup::backup_folder_in(&dir, &path).is_err() {
+            continue;
+        }
+        let record = env
+            .moonraker
+            .json_file(host, &format!("{rel}/{name}"), backup::RECORD_NAME)
+            .await
+            .ok()
+            .and_then(|v| serde_json::from_value::<BackupRecord>(v).ok())
+            .filter(|r| r.complete && r.format == backup::FORMAT);
+        if let Some(r) = record {
+            out.push(KeptBackup {
+                path,
+                bytes: r.bytes(),
+                created_unix: r.created_unix,
+                parts: r.parts,
+            });
+        }
+    }
+    out.sort_by_key(|k| std::cmp::Reverse(k.created_unix));
+    Ok(out)
+}
+
+/// Deletes the backup folder `path` kept on the printer in `printer_dir`, after the print check
+/// every printer command makes. Refused for any path that is not one finished backup folder
+/// directly inside it (`backup::backup_folder_in`). Returns what it did, for the app's log.
+pub async fn delete_kept(
+    env: &Env,
+    manifest: &crate::manifest::Manifest,
+    host: &Host,
+    printer_id: &str,
+    recipe: &[crate::manifest::Step],
+    printer_dir: &str,
+    path: &str,
+) -> (Result<(), String>, Vec<String>) {
+    let mut held = super::Detached::default();
+    let mut ctx = held.ctx(env, manifest, host, printer_id, recipe);
+    let done = delete_kept_in(&mut ctx, printer_dir, path).await;
+    if let Err(e) = &done {
+        ctx.log(format!("{path} is not deleted: {e}"));
+    }
+    drop(ctx);
+    (done, held.log.into_iter().map(|e| e.text).collect())
+}
+
+async fn delete_kept_in(
+    ctx: &mut StepCtx<'_>,
+    printer_dir: &str,
+    path: &str,
+) -> Result<(), String> {
+    let root = gcodes_root(ctx.env, ctx.host).await?;
+    let dir = format!(
+        "{}/{}",
+        root.trim_end_matches('/'),
+        printer_dir.trim_matches('/')
+    );
+    let name = backup::backup_folder_in(&dir, path)?;
+    check_not_printing(ctx).await?;
+    let rel = format!("{}/{name}", kept_dir(printer_dir));
+    ctx.env
+        .moonraker
+        .delete_dir(ctx.host, &rel)
+        .await
+        .map_err(|e| format!("Moonraker did not delete {path}: {e}"))?;
+    ctx.log(format!("deleted {path} from the printer's card"));
+    Ok(())
 }
 
 /// Runs `script` on the printer over the run's login.

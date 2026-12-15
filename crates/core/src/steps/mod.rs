@@ -463,6 +463,58 @@ impl StepCtx<'_> {
     }
 }
 
+/// What a printer command outside any run holds for one call: a `StepCtx` with no run behind
+/// it, whose log the caller reads afterwards.
+#[derive(Default)]
+pub(crate) struct Detached {
+    facts: Facts,
+    fresh: Facts,
+    job: Option<RemoteJob>,
+    pub(crate) log: Vec<LogEntry>,
+    finish_notes: Vec<FinishNote>,
+    session: Session,
+    moonraker_stopped: Option<crate::run_state::MoonrakerHold>,
+    kept_db: Vec<String>,
+}
+
+impl Detached {
+    /// A context for `printer_id` at `host`; `recipe` gives the default logins `ssh()` tries.
+    pub(crate) fn ctx<'a>(
+        &'a mut self,
+        env: &'a Env,
+        manifest: &'a Manifest,
+        host: &'a Host,
+        printer_id: &'a str,
+        recipe: &'a [Step],
+    ) -> StepCtx<'a> {
+        StepCtx {
+            env,
+            manifest,
+            host,
+            facts: &mut self.facts,
+            fresh: &mut self.fresh,
+            job: &mut self.job,
+            cache_dir: None,
+            backups: None,
+            channel_override: None,
+            release_pubkey: None,
+            calls: 0,
+            committed: false,
+            step: 0,
+            printer_id,
+            models: &[],
+            run_id: "",
+            recipe,
+            identity: None,
+            log: &mut self.log,
+            finish_notes: &mut self.finish_notes,
+            session: &mut self.session,
+            moonraker_stopped: &mut self.moonraker_stopped,
+            kept_db: &mut self.kept_db,
+        }
+    }
+}
+
 /// Removes what a run kept on the printer for a later step once the run is done: the printer
 /// backup a restore wrote back, a dry run's uploads the install did not consume, and the logs of
 /// jobs that failed along the way. Runs

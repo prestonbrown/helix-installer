@@ -123,6 +123,33 @@ async fn gcode_and_upgrade_post_their_query_parameters() {
 }
 
 #[tokio::test]
+async fn delete_dir_asks_moonraker_to_delete_the_folder_and_everything_in_it() {
+    let seen = Seen::default();
+    let app = Router::new()
+        .route(
+            "/server/files/directory",
+            axum::routing::delete(
+                |State(seen): State<Seen>, Query(q): Query<HashMap<String, String>>| async move {
+                    seen.lock()
+                        .unwrap()
+                        .push(format!("path={} force={}", q["path"], q["force"]));
+                    Json(json!({"result": {"action": "delete_dir"}}))
+                },
+            ),
+        )
+        .with_state(seen.clone());
+    let host = serve(app).await;
+    HttpMoonraker::new()
+        .delete_dir(&host, "gcodes/.helix_backups/q2-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["path=gcodes/.helix_backups/q2-1 force=true"]
+    );
+}
+
+#[tokio::test]
 async fn a_refused_connection_is_unreachable() {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();

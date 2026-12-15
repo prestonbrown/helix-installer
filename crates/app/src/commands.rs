@@ -32,7 +32,7 @@ use helix_installer_core::manifest::{
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Runner};
-use helix_installer_core::steps::backup::BackupHost;
+use helix_installer_core::steps::backup::{self as backup_step, BackupHost, KeptBackup};
 use helix_installer_core::steps::keep_gcodes;
 use helix_installer_core::steps::UPDATED_TO_FACT;
 use helix_installer_core::transport::Env;
@@ -69,6 +69,8 @@ pub enum ErrorKind {
     RunCommitted,
     /// A backup or restore left Moonraker stopped: the run is continued to start it again.
     MoonrakerStopped,
+    /// A backup kept on the printer was not deleted; `message` says why.
+    NotDeleted,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -817,6 +819,81 @@ impl AppCore {
         })
     }
 
+    /// The printer's restore-from-backup recipe, `(printer id, recipe id, folder)`, when that
+    /// recipe keeps backups in a folder on the printer.
+    fn kept_folder(m: &Manifest, c: &Candidate) -> Option<(String, String, String)> {
+        let ids = match identify(m, &c.facts) {
+            Identified::Recipe { printer_id, .. } => vec![printer_id],
+            Identified::Ambiguous { candidates } => candidates,
+            _ => return None,
+        };
+        let (printer_id, recipe_id) = shared_task(m, &ids, &c.facts, Task::RestoreBackup)?;
+        let dir = m.recipes.get(&recipe_id)?.iter().find_map(|s| match s {
+            Step::RestoreBackup {
+                printer_dir: Some(d),
+                ..
+            } => Some(d.clone()),
+            _ => None,
+        })?;
+        Some((printer_id, recipe_id, dir))
+    }
+
+    /// The backups kept on the printer of this card, newest first; none when its recipes keep
+    /// none there or the printer cannot list them (logged).
+    pub async fn printer_backups(&self, key: &str) -> Result<Vec<KeptBackup>, CommandError> {
+        let m = self.manifest().await?;
+        let c = self.candidate(key)?;
+        let Some((_, _, dir)) = Self::kept_folder(&m.manifest, &c) else {
+            return Ok(Vec::new());
+        };
+        match backup_step::kept_on_printer(&self.cfg.env, &c.host, &dir).await {
+            Ok(list) => Ok(list),
+            Err(e) => {
+                self.log(
+                    &format!("{key}: backups on the printer not listed: {e}"),
+                    &[],
+                );
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// Deletes one backup kept on this card's printer, then lists what is left.
+    pub async fn delete_printer_backup(
+        &self,
+        key: &str,
+        path: &str,
+    ) -> Result<Vec<KeptBackup>, CommandError> {
+        let m = self.manifest().await?;
+        let c = self.candidate(key)?;
+        let Some((printer_id, recipe_id, dir)) = Self::kept_folder(&m.manifest, &c) else {
+            return Err(CommandError::new(
+                ErrorKind::NotDeleted,
+                "this printer keeps no backups on itself",
+            ));
+        };
+        let recipe = m
+            .manifest
+            .recipes
+            .get(&recipe_id)
+            .map_or(&[][..], Vec::as_slice);
+        let (done, log) = backup_step::delete_kept(
+            &self.cfg.env,
+            &m.manifest,
+            &c.host,
+            &printer_id,
+            recipe,
+            &dir,
+            path,
+        )
+        .await;
+        for line in log {
+            self.log(&format!("{key}: {line}"), &[]);
+        }
+        done.map_err(|e| CommandError::new(ErrorKind::NotDeleted, e))?;
+        self.printer_backups(key).await
+    }
+
     pub async fn discover(&self) -> Result<Vec<CandidateView>, CommandError> {
         let m = self.manifest().await?;
         let found = self.cfg.discovery.discover(&self.cfg.env).await;
@@ -1282,6 +1359,23 @@ pub mod ipc {
         mask: bool,
     ) -> Result<String, CommandError> {
         core.export_bundle(&run_id, mask).await
+    }
+
+    #[tauri::command]
+    pub async fn printer_backups(
+        core: Core<'_>,
+        candidate_key: String,
+    ) -> Result<Vec<KeptBackup>, CommandError> {
+        core.printer_backups(&candidate_key).await
+    }
+
+    #[tauri::command]
+    pub async fn delete_printer_backup(
+        core: Core<'_>,
+        candidate_key: String,
+        path: String,
+    ) -> Result<Vec<KeptBackup>, CommandError> {
+        core.delete_printer_backup(&candidate_key, &path).await
     }
 
     #[tauri::command]

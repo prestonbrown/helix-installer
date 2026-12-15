@@ -124,6 +124,8 @@ pub fn run() {
             ipc::forget_moonraker,
             ipc::export_bundle,
             ipc::record_printer,
+            ipc::printer_backups,
+            ipc::delete_printer_backup,
             ipc::install_update,
             ipc::pending_update,
         ])
