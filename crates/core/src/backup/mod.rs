@@ -149,7 +149,13 @@ pub trait PrinterFs: Send {
     async fn read_to(&mut self, path: &str, local: &Path) -> Result<u64, String>;
     /// Writes a local file to the printer, creating its folder; the file appears whole or not
     /// at all.
-    async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String>;
+    /// The file already at `path`, else the one at `like`, lends its owner and mode.
+    async fn write_from(
+        &mut self,
+        local: &Path,
+        path: &str,
+        like: Option<&str>,
+    ) -> Result<(), String>;
     /// Copies a file on the printer, creating the destination's folder.
     async fn copy(&mut self, from: &str, to: &str) -> Result<(), String>;
     /// Renames on the printer; refuses when `to` exists.
@@ -964,7 +970,7 @@ impl BackupJob {
             (Place::Printer(partial), Place::Printer(dest)) => {
                 let tmp = tempfile_path();
                 std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
-                let wrote = fs.write_from(&tmp, &join(partial, RECORD_NAME)).await;
+                let wrote = fs.write_from(&tmp, &join(partial, RECORD_NAME), None).await;
                 let _ = std::fs::remove_file(&tmp);
                 wrote?;
                 fs.rename(partial, dest).await
@@ -1630,6 +1636,17 @@ impl RestoreJob {
         Some(DbUndo { moves, new_files })
     }
 
+    /// The file that lends its owner and mode to `w`: a database file's own copy moved aside, or
+    /// another of them for one the printer did not have.
+    fn lends_owner(&self, w: &Write) -> Option<&str> {
+        if w.part != Part::Database {
+            return None;
+        }
+        let moves = &self.plan.db_moves;
+        let own = moves.iter().find(|(from, _)| *from == w.to);
+        own.or(moves.first()).map(|(_, to)| to.as_str())
+    }
+
     /// The printer's database files are moved aside.
     pub fn moved_db(&self) -> bool {
         self.moved_db && !self.plan.db_moves.is_empty()
@@ -1720,7 +1737,7 @@ impl RestoreJob {
             if self.keep_newer && self.plan.conflicts.iter().any(|c| c.path == w.to) {
                 self.kept += 1;
             } else {
-                let checked = write_one(fs, &w).await?;
+                let checked = write_one(fs, &w, self.lends_owner(&w)).await?;
                 self.db_checked += usize::from(checked && w.part == Part::Database);
                 self.written += 1;
             }
@@ -1756,12 +1773,12 @@ impl RestoreJob {
 
 /// Writes one file of a restore and checks it against the backup's record. False when the
 /// printer cannot compute a sha256, so the copy there is unchecked.
-async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<bool, String> {
+async fn write_one(fs: &mut dyn PrinterFs, w: &Write, like: Option<&str>) -> Result<bool, String> {
     match (&w.from, &w.content) {
         (_, Some(content)) => {
             let tmp = tempfile_path();
             std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
-            let wrote = fs.write_from(&tmp, &w.to).await;
+            let wrote = fs.write_from(&tmp, &w.to, like).await;
             let _ = std::fs::remove_file(&tmp);
             wrote?;
         }
@@ -1774,7 +1791,7 @@ async fn write_one(fs: &mut dyn PrinterFs, w: &Write) -> Result<bool, String> {
                     w.sha256
                 ));
             }
-            fs.write_from(local, &w.to).await?;
+            fs.write_from(local, &w.to, like).await?;
         }
         (Place::Printer(from), None) => {
             match fs.sha256(from).await? {

@@ -196,7 +196,12 @@ impl PrinterFs for MemPrinter {
         std::fs::write(local, &bytes).map_err(|e| e.to_string())?;
         Ok(bytes.len() as u64)
     }
-    async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
+    async fn write_from(
+        &mut self,
+        local: &Path,
+        path: &str,
+        _like: Option<&str>,
+    ) -> Result<(), String> {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let mut m = self.m();
         if m.fail_write.as_deref() == Some(path) {
@@ -1754,6 +1759,28 @@ mod local_shell {
             std::fs::read_to_string(lab.printer.join("database/moonraker-sql.db")).unwrap(),
             "history"
         );
+    }
+
+    /// The database is renamed away before its new files are written, so their owner and mode come
+    /// from the copies kept aside.
+    #[tokio::test]
+    async fn restored_database_files_keep_the_mode_of_the_ones_they_replace() {
+        use std::os::unix::fs::PermissionsExt;
+        let lab = Lab::new();
+        let db = lab.printer.join("database/moonraker-sql.db");
+        let wal = lab.printer.join("database/moonraker-sql.db-wal");
+        std::fs::write(&wal, "journal").unwrap();
+        let mut r = restore_started_after(&lab, lab.service(), || {
+            std::fs::remove_file(&wal).unwrap();
+            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o606)).unwrap();
+        })
+        .await;
+        let ev = settle(&mut r, None).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        for file in [&db, &wal] {
+            let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o606, "{}: {mode:o}", file.display());
+        }
     }
 
     #[tokio::test]

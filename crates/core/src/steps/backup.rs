@@ -544,16 +544,18 @@ pub fn copy_script(from: &str, to: &str) -> String {
 /// Appended to a file's name while it is sent to the printer.
 const SENDING_SUFFIX: &str = ".helix-sending";
 
-/// Puts the file sent as `sending` at `path`. A file already at `path` lends its mode and
-/// owner: the new bytes go into a `cp -p` copy of it, which is then renamed over it, so the
-/// file is never seen half-written.
-pub fn place_script(sending: &str, path: &str) -> String {
+/// Puts the file sent as `sending` at `path`. A file already at `path`, else the one at `like`,
+/// lends its mode and owner: the new bytes go into a `cp -p` copy of it, which is then renamed
+/// to `path`, so the file is never seen half-written.
+pub fn place_script(sending: &str, path: &str, like: Option<&str>) -> String {
     format!(
-        "t={}; p={}; k=\"$t.keep\"; if [ -f \"$p\" ]; then cp -p \"$p\" \"$k\" && cat \"$t\" > \"$k\" \\
+        "t={}; p={}; k=\"$t.keep\"; o=$p; [ -f \"$o\" ] || o={}; \
+         if [ -f \"$o\" ]; then cp -p \"$o\" \"$k\" && cat \"$t\" > \"$k\" \\
          && mv \"$k\" \"$p\" && rm -f \"$t\"; else mv \"$t\" \"$p\"; fi \\
          || {{ rm -f \"$t\" \"$k\"; exit 1; }}",
         sh_quote(sending),
-        sh_quote(path)
+        sh_quote(path),
+        sh_quote(like.unwrap_or_default())
     )
 }
 
@@ -736,7 +738,12 @@ impl PrinterFs for SshFs<'_, '_> {
         })
     }
 
-    async fn write_from(&mut self, local: &Path, path: &str) -> Result<(), String> {
+    async fn write_from(
+        &mut self,
+        local: &Path,
+        path: &str,
+        like: Option<&str>,
+    ) -> Result<(), String> {
         let sending = format!("{path}{SENDING_SUFFIX}");
         self.sh(&prepare_write_script(path), SHORT)
             .await
@@ -749,7 +756,7 @@ impl PrinterFs for SshFs<'_, '_> {
             self.ctx.drop_ssh();
             format!("could not write {path}: {e}")
         })?;
-        self.sh(&place_script(&sending, path), LONG)
+        self.sh(&place_script(&sending, path, like), LONG)
             .await
             .map(drop)
             .map_err(|e| format!("could not write {path}: {e}"))
