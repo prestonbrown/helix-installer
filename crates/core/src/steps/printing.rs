@@ -245,30 +245,69 @@ async fn print_stats_over_ssh(ctx: &mut StepCtx<'_>) -> Option<Value> {
 /// What Moonraker says the printer is doing, asked on the printer over SSH first, then from this
 /// computer, and its `/server/info` when that names no state. `None` there with no state read
 /// means Moonraker does not answer.
-async fn ask_moonraker(ctx: &mut StepCtx<'_>) -> (PrintState, Option<Value>) {
+async fn ask_moonraker(
+    ctx: &mut StepCtx<'_>,
+    trail: &mut Vec<String>,
+) -> (PrintState, Option<Value>) {
     let stats = match print_stats_over_ssh(ctx).await {
-        Some(v) => Some(v),
-        None => ctx
-            .env
-            .moonraker
-            .get_json(ctx.host, "/printer/objects/query?print_stats")
-            .await
-            .ok(),
+        Some(v) => {
+            trail.push(format!(
+                "print_stats on the printer: {}",
+                said(state_in(Some(&v)))
+            ));
+            Some(v)
+        }
+        None => {
+            let v = ctx
+                .env
+                .moonraker
+                .get_json(ctx.host, "/printer/objects/query?print_stats")
+                .await
+                .ok();
+            let answer = match &v {
+                Some(v) => said(state_in(Some(v))),
+                None => "no answer".into(),
+            };
+            trail.push(format!("print_stats from Moonraker: {answer}"));
+            v
+        }
     };
     let info = if state_in(stats.as_ref()).is_some() {
         None
     } else {
-        ctx.env
+        let info = ctx
+            .env
             .moonraker
             .get_json(ctx.host, "/server/info")
             .await
-            .ok()
+            .ok();
+        let answer = match &info {
+            Some(i) => format!("klippy_state {}", said(klippy_state(Some(i)))),
+            None => "no answer".into(),
+        };
+        trail.push(format!("Moonraker's /server/info: {answer}"));
+        info
     };
     (print_state(stats.as_ref(), info.as_ref()), info)
 }
 
+/// A state as the printer gave it, quoted, or that it gave none.
+fn said(state: Option<&str>) -> String {
+    state.map_or_else(|| "no state".into(), |s| format!("{s:?}"))
+}
+
+/// The check's verdict, for the run log.
+fn verdict(state: &PrintState) -> String {
+    match state {
+        PrintState::Idle => "not printing".into(),
+        PrintState::Printing(doing) => format!("printing ({doing})"),
+        PrintState::Busy(why) => format!("may be printing: {why}"),
+        PrintState::Unread => "could not tell".into(),
+    }
+}
+
 /// `without_print_stats`, asked through Moonraker from this computer.
-async fn ask_without_print_stats(ctx: &mut StepCtx<'_>) -> PrintState {
+async fn ask_without_print_stats(ctx: &mut StepCtx<'_>, trail: &mut Vec<String>) -> PrintState {
     let moonraker = &ctx.env.moonraker;
     let list = moonraker.get_json(ctx.host, "/printer/objects/list").await;
     let list = list.ok();
@@ -280,7 +319,15 @@ async fn ask_without_print_stats(ctx: &mut StepCtx<'_>) -> PrintState {
         query.push_str(heater);
     }
     let answer = moonraker.get_json(ctx.host, &query).await.ok();
-    without_print_stats(objects, answer.as_ref().and_then(|a| a.get("status")))
+    let state = without_print_stats(objects, answer.as_ref().and_then(|a| a.get("status")));
+    let asked = &query["/printer/objects/query?".len()..];
+    let got = if answer.is_some() {
+        "answered"
+    } else {
+        "no answer"
+    };
+    trail.push(format!("Moonraker's {asked}: {got}, which says {state:?}"));
+    state
 }
 
 /// How long a Moonraker that has yet to connect to Klipper is waited for.
@@ -290,10 +337,23 @@ const CONNECT_POLL: Duration = Duration::from_secs(2);
 /// What the printer is doing. Moonraker's word on the print counts first. When it has none, as
 /// right after it starts or on a firmware without it, the printer's processes and Klipper's own
 /// socket answer; when they cannot either, Moonraker gets `CONNECT_WAIT` to connect.
+///
+/// Each check writes one line to the run log: what it asked, what came back, and its verdict.
 pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
+    let mut trail = Vec::new();
+    let state = read_into(ctx, &mut trail).await;
+    ctx.log(format!(
+        "print check: {}; verdict: {}",
+        trail.join("; "),
+        verdict(&state)
+    ));
+    state
+}
+
+async fn read_into(ctx: &mut StepCtx<'_>, trail: &mut Vec<String>) -> PrintState {
     let began = ctx.env.clock.now();
     loop {
-        let (state, info) = ask_moonraker(ctx).await;
+        let (state, info) = ask_moonraker(ctx, trail).await;
         if state != PrintState::Unread {
             return state;
         }
@@ -303,9 +363,9 @@ pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
         if let Some(out) = on_printer(ctx, &processes_script("/proc")).await {
             let found = Processes::parse(&out);
             let state = found.print_state();
-            ctx.log(format!(
-                "Moonraker does not say whether the printer is printing; on the printer, \
-                 Moonraker runs: {}, Klipper processes: {}, which say: {state:?}",
+            trail.push(format!(
+                "processes on the printer: Moonraker runs: {}, Klipper processes: {}, which \
+                 say {state:?}",
                 found.moonraker,
                 found.klippers.len()
             ));
@@ -317,7 +377,7 @@ pub(crate) async fn read(ctx: &mut StepCtx<'_>) -> PrintState {
             }
         }
         if ready {
-            return ask_without_print_stats(ctx).await;
+            return ask_without_print_stats(ctx, trail).await;
         }
         let waited = ctx.env.clock.now().duration_since(began);
         if waited.map_or(true, |w| w >= CONNECT_WAIT) {

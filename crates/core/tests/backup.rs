@@ -2411,6 +2411,32 @@ mod local_shell {
         assert!(lab.service_log().ends_with("stop\nstart\n"));
     }
 
+    /// A print check that lets the step go on still leaves its trace: what it asked, what came
+    /// back and its verdict, on one line.
+    #[tokio::test]
+    async fn a_print_check_that_passes_logs_what_it_asked_and_its_verdict() {
+        let lab = Lab::new();
+        lab.print_state("standby");
+        let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+        backup_prompt(&settle(&mut r, None).await);
+        let ev = settle(&mut r, Some(answer("computer", "all", None, false))).await;
+        assert!(matches!(ev, Event::Done), "{ev:?}");
+        let checks: Vec<&str> = r
+            .state()
+            .log
+            .iter()
+            .map(|e| e.text.as_str())
+            .filter(|t| t.starts_with("print check: "))
+            .collect();
+        assert!(!checks.is_empty());
+        for line in checks {
+            assert_eq!(
+                line,
+                "print check: print_stats from Moonraker: \"standby\"; verdict: not printing"
+            );
+        }
+    }
+
     /// The print check comes before the stop: Moonraker keeps running and is not started again.
     #[tokio::test]
     async fn a_stop_that_is_not_sent_leaves_moonraker_alone() {
