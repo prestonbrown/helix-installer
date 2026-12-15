@@ -157,8 +157,14 @@ struct Fakes {
 
 impl Fakes {
     fn new() -> Self {
+        let moonraker = FakeMoonraker::new();
+        moonraker.set_json(
+            ADDR,
+            "/printer/objects/query?print_stats",
+            json!({"status": {"print_stats": {"state": "standby"}}}),
+        );
         Fakes {
-            moonraker: Arc::new(FakeMoonraker::new()),
+            moonraker: Arc::new(moonraker),
             net: Arc::new(FakeNet::new()),
             ssh: FakeSsh::new(),
         }
