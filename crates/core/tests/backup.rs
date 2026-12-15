@@ -1809,7 +1809,7 @@ mod local_shell {
         let ev = settle(&mut r, None).await;
         assert!(matches!(ev, Event::Done), "{ev:?}");
         let first = format!("moonraker-sql.db{BEFORE_RESTORE}");
-        assert_eq!(kept_aside(&lab), [first.clone()]);
+        assert_eq!(kept_aside(&lab), std::slice::from_ref(&first));
         let note = &r.state().finish_notes.last().unwrap().text;
         assert!(note.ends_with(&first), "{note}");
     }

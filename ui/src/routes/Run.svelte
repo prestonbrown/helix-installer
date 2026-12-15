@@ -198,7 +198,7 @@
         {#if named.subtitle}<div class="muted">{named.subtitle}</div>{/if}
         {#if run.total_steps > 0 && ev?.event !== "done"}
           <div class="muted">
-            Step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(run.step_kind, run.committed)}
+            Step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(run.step_kind, run.committed, run.task)}
           </div>
         {/if}
       </div>

@@ -25,7 +25,8 @@ const STEP_LABELS: Record<string, string> = {
 
 /** The step's name in the strip. Before the run's point of no return the HelixScreen
  * installer only checks the printer (`install.sh --dry-run`), so it is not called installing. */
-export function stepLabel(kind: string | null, committed: boolean): string {
+export function stepLabel(kind: string | null, committed: boolean, task?: RunTask): string {
+  if (kind === "helix_install" && task === "remove") return "Removing HelixScreen";
   if (kind === "helix_install" && !committed) return "Checking your printer";
   return (kind && STEP_LABELS[kind]) || "Installing";
 }

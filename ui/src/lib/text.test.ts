@@ -124,6 +124,7 @@ describe("the recovery screen", () => {
     expect(stoppedState(null)).toMatch(/until the install is finished/);
     expect(stoppedState(null, "remove")).toMatch(/until the removal is finished/);
     expect(stoppedState("helix_install", "remove")).toMatch(/only partly removed/);
+    expect(stepLabel("helix_install", true, "remove")).toBe("Removing HelixScreen");
     expect(stoppedState("helix_install", "install")).toMatch(/only partly installed/);
     expect(setAsideText({ count: 1, path: "/g" }, "remove")).toMatch(/Finishing the removal puts them back/);
   });

@@ -54,6 +54,7 @@
     The {runNoun(run.task)} stopped at step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(
       run.step_kind,
       run.committed,
+      run.task,
     )}. {stoppedState(run.step_kind, run.task)}
   </p>
   {#if run.set_aside}<div class="notice" role="status">{setAsideText(run.set_aside, run.task)}</div>{/if}
