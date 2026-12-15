@@ -28,6 +28,9 @@
 //   E2E_RESUME   1: continue the unfinished run the banner lists first instead of starting from
 //                a card, and answer its "part-way" screen with Try this step again, once
 //   E2E_SHOTS    the directory screenshots go to, as NN-<screen>.png
+//   E2E_KEPT_WAIT  look and delete_kept: how long (ms, default 15000) to wait for the card's
+//                "Backups kept on this printer" list; a card without one is printed as it is
+//   E2E_KEPT_PICK  delete_kept: text in the kept backup's line to delete (default: the first)
 //   E2E_BUNDLE   a file to write the finished run's support report to (export_bundle, unmasked),
 //                taken before Finish while the app still holds the run and the printer's output
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -54,7 +57,7 @@ const NETWORK = process.env.E2E_NETWORK ?? "";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 if (!USE_KEY && !PASSWORD) fail("no password: set E2E_PW_VAR, or E2E_KEY=1");
-if (!["install", "remove", "restore_backup", "backup", "look"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
+if (!["install", "remove", "restore_backup", "backup", "look", "delete_kept"].includes(TASK)) fail(`unknown E2E_TASK ${TASK}`);
 if (!["computer", "printer"].includes(BACKUP)) fail(`unknown E2E_BACKUP ${BACKUP}`);
 if (!["all", "database_and_config"].includes(SCOPE)) fail(`unknown E2E_BACKUP_SCOPE ${SCOPE}`);
 mkdirSync(SHOTS, { recursive: true });
@@ -180,6 +183,33 @@ async function pickPrinter() {
   return startFrom(text);
 }
 
+/** Deletes one kept backup from the card: Delete, then the confirm's "Delete it". */
+async function deleteKept(card, kept) {
+  const pick = process.env.E2E_KEPT_PICK ?? "";
+  const rows = await find(`${kept}//li${pick ? `[contains(.,${JSON.stringify(pick)})]` : ""}`);
+  if (rows.length === 0) fail(`no kept backup${pick ? ` with ${pick}` : ""} on the card`);
+  const del = await find(`(${kept}//li${pick ? `[contains(.,${JSON.stringify(pick)})]` : ""})[1]//button[normalize-space(.)='Delete']`);
+  if (del.length !== 1) fail("the kept backup has no Delete button");
+  await click(del[0]);
+  const ask = await find(`${kept}//div[contains(@class,'kept-ask')]`);
+  if (ask.length !== 1) fail("Delete asked nothing");
+  const q = await exec("return arguments[0].innerText;", { [ELEMENT]: ask[0] });
+  log(`the delete confirm:\n${q.replace(/^/gm, "  | ")}`);
+  await shot("kept-ask");
+  await click((await find(`${kept}//button[normalize-space(.)='Delete it']`))[0]);
+  const end = Date.now() + 60_000;
+  while (Date.now() < end) {
+    await sleep(500);
+    if ((await find(`${kept}//div[contains(@class,'kept-ask')]`)).length === 0) break;
+    const err = await find(`${card}//p[contains(@class,'field-error')]`);
+    if (err.length) fail(`the delete failed: ${await exec("return arguments[0].innerText;", { [ELEMENT]: err[0] })}`);
+  }
+  const after = await exec("return arguments[0].innerText;", { [ELEMENT]: (await find(card))[0] });
+  log(`the card after the delete:\n${after.replace(/^/gm, "  | ")}`);
+  await shot("card-after-delete");
+  return "looked";
+}
+
 async function startFrom(text) {
   if (text.includes(HOST)) {
     await shot("picker-found");
@@ -190,10 +220,15 @@ async function startFrom(text) {
     const card = `//li[contains(@class,'candidate')][.//*[contains(text(),'${HOST}')]]`;
     const cards = await find(card);
     if (cards.length !== 1) fail(`expected one card for ${HOST}, found ${cards.length}`);
-    if (TASK === "look") {
+    if (TASK === "look" || TASK === "delete_kept") {
+      const kept = `${card}//div[contains(@class,'kept')]`;
+      const until = Date.now() + Number(process.env.E2E_KEPT_WAIT ?? 15_000);
+      while ((await find(kept)).length === 0 && Date.now() < until) await sleep(250);
       const said = await exec("return arguments[0].innerText;", { [ELEMENT]: cards[0] });
       log(`the card for ${HOST}:\n${said.replace(/^/gm, "  | ")}`);
-      return "looked";
+      await shot("card");
+      if (TASK === "look") return "looked";
+      return deleteKept(card, kept);
     }
     const label = {
       install: "contains(@class,'primary')",
