@@ -137,6 +137,26 @@ fn a_v4_mapped_v6_address_is_masked_whole() {
     assert!(out.contains("peer <ip> ok"), "{out}");
 }
 
+/// A command line shows a password with a quote in it the way the shell needs it.
+#[test]
+fn a_secret_is_stripped_from_a_quoted_command_line_too() {
+    let mut s = state();
+    for text in [
+        r"plain: it's-mine",
+        r"printf '%s\n' 'it'\''s-mine' | sudo -S true",
+        r"sh -c 'printf %s '\''it'\''\'\'''\''s-mine'\'''",
+    ] {
+        s.log.push(LogEntry {
+            at_unix: 8,
+            step: 0,
+            text: text.into(),
+        });
+    }
+    let out = support_bundle(&s, &[], &["it's-mine"], false);
+    assert!(!out.contains("mine"), "{out}");
+    assert_eq!(out.matches("<secret>").count(), 3, "{out}");
+}
+
 #[test]
 fn the_longest_secret_is_stripped_first() {
     let mut s = state();

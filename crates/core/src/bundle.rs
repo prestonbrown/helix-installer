@@ -59,12 +59,18 @@ pub fn support_bundle_with_app_log(
 }
 
 /// `text` with each of `secrets` replaced, longest first so one that contains another goes
-/// whole. An empty secret is ignored.
+/// whole. A secret with a single quote in it is also found as a command line writes it, quoted
+/// for the shell once or, inside `sh -c`, twice. An empty secret is ignored.
 pub fn redact(text: &str, secrets: &[&str]) -> String {
-    let mut secrets: Vec<&str> = secrets.iter().copied().filter(|s| !s.is_empty()).collect();
+    let quoted = |s: &str| s.replace('\'', r"'\''");
+    let mut secrets: Vec<String> = secrets
+        .iter()
+        .filter(|s| !s.is_empty())
+        .flat_map(|s| [s.to_string(), quoted(s), quoted(&quoted(s))])
+        .collect();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let mut text = text.to_string();
-    for s in secrets {
+    for s in &secrets {
         text = text.replace(s, SECRET);
     }
     text
