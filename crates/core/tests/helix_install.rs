@@ -3153,3 +3153,187 @@ async fn a_moonraker_update_is_not_sent_during_a_print() {
     );
     assert!(f.moonraker.upgrades().is_empty());
 }
+
+// ---------------------------------------------------------------- busy view
+
+/// Fetches through `inner`; a download reports half its bytes first and records what the run
+/// screen shows at that moment.
+struct WatchedFetch {
+    inner: Arc<FakeFetch>,
+    live: std::sync::OnceLock<Arc<helix_installer_core::busy::Live>>,
+    seen: std::sync::Mutex<Vec<helix_installer_core::busy::Busy>>,
+}
+
+#[async_trait]
+impl helix_installer_core::transport::Fetch for WatchedFetch {
+    async fn get(
+        &self,
+        url: &str,
+        dest: &std::path::Path,
+        progress: &(dyn Fn(u64, Option<u64>) + Sync),
+    ) -> Result<(), helix_installer_core::transport::TransportError> {
+        progress(10, Some(25));
+        if let Some(b) = self.live.get().and_then(|l| l.snapshot()) {
+            self.seen.lock().unwrap().push(b);
+        }
+        self.inner.get(url, dest, progress).await
+    }
+    async fn get_text(
+        &self,
+        url: &str,
+    ) -> Result<String, helix_installer_core::transport::TransportError> {
+        self.inner.get_text(url).await
+    }
+}
+
+fn busy_events(evs: &[Event]) -> Vec<&helix_installer_core::busy::Busy> {
+    evs.iter()
+        .filter_map(|e| match e {
+            Event::Progress { busy: Some(b), .. } => Some(b),
+            _ => None,
+        })
+        .collect()
+}
+
+fn current_kind(b: &helix_installer_core::busy::Busy) -> helix_installer_core::busy::StageKind {
+    b.stages
+        .iter()
+        .find(|s| s.state == helix_installer_core::busy::StageState::Current)
+        .map(|s| s.kind)
+        .unwrap()
+}
+
+/// Every event up to the first that is not progress.
+async fn all_events(r: &mut Runner) -> Vec<Event> {
+    let mut out = Vec::new();
+    for _ in 0..200 {
+        let ev = r.advance(None).await;
+        let last = !matches!(ev, Event::Progress { .. });
+        out.push(ev);
+        if last {
+            return out;
+        }
+    }
+    panic!("runner kept reporting progress");
+}
+
+#[tokio::test]
+async fn a_download_shows_its_bytes_while_it_runs() {
+    use helix_installer_core::busy::{Amount, StageKind};
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (&pl(&["result", "ok"]), Some(0)),
+    ]);
+    let watched = Arc::new(WatchedFetch {
+        inner: f.fetch.clone(),
+        live: std::sync::OnceLock::new(),
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let mut env = f.env();
+    env.fetch = watched.clone();
+    let steps = json!([
+        { "type": "ssh_login", "logins": [] },
+        { "type": "helix_install", "platform": "pi" }
+    ]);
+    let state = RunState::new("run1", "k1", "r", Host::new(ADDR), Facts::new());
+    let mut r = Runner::new(env, manifest(steps), state)
+        .with_handler(
+            "ssh_login",
+            Arc::new(TestLogin("root".into(), PASSWORD.into())),
+        )
+        .with_release_pubkey(release_pubkey())
+        .with_cache_dir(f.cache.path().to_path_buf());
+    watched.live.set(r.live()).ok();
+
+    let evs = all_events(&mut r).await;
+    assert!(matches!(evs.last(), Some(Event::Done)), "{evs:?}");
+    let seen = watched.seen.lock().unwrap();
+    let tarball = seen
+        .iter()
+        .find(|b| b.doing.as_deref() == Some("Downloading HelixScreen 1.1.5"))
+        .unwrap_or_else(|| panic!("no download of the release was seen: {seen:?}"));
+    assert_eq!(current_kind(tarball), StageKind::Download);
+    assert_eq!(tarball.amount, Some(Amount::bytes(10, 25)));
+}
+
+#[tokio::test]
+async fn the_installers_own_steps_are_the_amount_and_its_step_the_activity() {
+    use helix_installer_core::busy::{StageKind, Unit};
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (&pl(&["step", "1", "4", "ok", "Extracting", "12 MB"]), None),
+        (
+            &pl(&["step", "2", "4", "start", "Setting up service", ""]),
+            None,
+        ),
+        (&pl(&["result", "ok"]), Some(0)),
+    ]);
+    let mut r = f.runner("root", install_step(json!("pi")), json!({}));
+    let evs = all_events(&mut r).await;
+    let busy = busy_events(&evs);
+    let running = busy
+        .iter()
+        .find(|b| b.activity.as_deref() == Some("Setting up service"))
+        .unwrap_or_else(|| panic!("install.sh's step never showed: {busy:?}"));
+    assert_eq!(current_kind(running), StageKind::Install);
+    assert_eq!(
+        running.doing.as_deref(),
+        Some("Installing HelixScreen 1.1.5")
+    );
+    let amount = running.amount.unwrap();
+    assert_eq!(
+        (amount.done, amount.total, amount.unit),
+        (1, 4, Unit::Steps)
+    );
+    assert!(
+        busy.iter()
+            .any(|b| b.activity.as_deref() == Some("Extracting: 12 MB")),
+        "{busy:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_update_names_the_version_it_replaces_and_the_one_it_installs() {
+    let f = Fakes::standard(&["ad5m"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "ad5m"]), None),
+        (&pl(&["step", "1", "2", "start", "Extracting", ""]), None),
+        (&pl(&["result", "ok"]), Some(0)),
+    ]);
+    probe_says(&f, "found v1.1.4\n");
+    let steps = json!([{ "type": "helix_install", "platform": "ad5m", "update": true }]);
+    let mut r = f.runner("root", steps, json!({ "helix_version": "v1.1.4" }));
+    let evs = all_events(&mut r).await;
+    assert!(
+        busy_events(&evs)
+            .iter()
+            .any(|b| b.doing.as_deref() == Some("Updating HelixScreen 1.1.4 \u{2192} 1.1.5")),
+        "{evs:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_usual_time_is_shown_only_while_install_sh_runs() {
+    use helix_installer_core::busy::StageKind;
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.script_job(vec![
+        (&pl(&["platform", "pi"]), None),
+        (&pl(&["step", "1", "2", "start", "Extracting", ""]), None),
+        (&pl(&["result", "ok"]), Some(0)),
+    ]);
+    let steps = json!([{ "type": "helix_install", "platform": "pi", "expected_s": 80 }]);
+    let mut r = f.runner("root", steps, json!({}));
+    let evs = all_events(&mut r).await;
+    let busy = busy_events(&evs);
+    assert!(busy.iter().any(|b| current_kind(b) == StageKind::Install));
+    for b in &busy {
+        let want = (current_kind(b) == StageKind::Install).then_some(80);
+        assert_eq!(b.usually_s, want, "{b:?}");
+    }
+    assert!(
+        busy.iter().any(|b| current_kind(b) != StageKind::Install),
+        "the download and upload showed too: {busy:?}"
+    );
+}

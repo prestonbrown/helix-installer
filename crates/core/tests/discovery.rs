@@ -139,10 +139,37 @@ async fn the_sweep_finds_open_ports_on_the_subnet_and_skips_itself() {
         ip: Ipv4Addr::new(192, 168, 7, 5),
         mask: Ipv4Addr::new(255, 255, 255, 0),
     };
-    let mut found = sweep(&net, &[own], std::time::Duration::from_secs(5)).await;
+    let mut found = sweep(
+        &net,
+        &[own],
+        std::time::Duration::from_secs(5),
+        &Default::default(),
+    )
+    .await;
     found.sort_by(|a, b| a.addr.cmp(&b.addr));
     let addrs: Vec<_> = found.iter().map(|h| h.addr.as_str()).collect();
     assert_eq!(addrs, ["192.168.7.20", "192.168.7.99"]);
+}
+
+#[tokio::test]
+async fn a_sweep_counts_every_address_it_tries_and_the_ones_that_answer() {
+    use helix_installer_core::discovery::{SearchProgress, SearchStage};
+    let net = FakeNet::new();
+    net.answer("192.168.7.20", 7125, None);
+    net.answer("192.168.7.30", 80, None);
+    let own = Iface {
+        ip: Ipv4Addr::new(192, 168, 7, 5),
+        mask: Ipv4Addr::new(255, 255, 255, 0),
+    };
+    let progress = SearchProgress::default();
+    progress.begin(1_700_000_000);
+    sweep(&net, &[own], std::time::Duration::from_secs(5), &progress).await;
+    let v = progress.view().unwrap();
+    assert_eq!(v.stage, SearchStage::Looking);
+    assert_eq!((v.addresses, v.tried, v.answered), (253, 253, 2));
+    assert_eq!(v.since_unix, 1_700_000_000);
+    progress.end();
+    assert_eq!(progress.view(), None, "an ended search shows nothing");
 }
 
 #[tokio::test]
@@ -155,7 +182,13 @@ async fn the_sweep_finds_moonraker_serving_on_port_80_where_7125_is_shut() {
         ip: Ipv4Addr::new(192, 168, 7, 5),
         mask: Ipv4Addr::new(255, 255, 255, 0),
     };
-    let mut found = sweep(&net, &[own], std::time::Duration::from_secs(5)).await;
+    let mut found = sweep(
+        &net,
+        &[own],
+        std::time::Duration::from_secs(5),
+        &Default::default(),
+    )
+    .await;
     found.sort_by(|a, b| a.addr.cmp(&b.addr));
     let got: Vec<_> = found
         .iter()
@@ -326,7 +359,13 @@ async fn the_sweep_covers_at_most_four_subnets() {
         net.answer(&format!("10.0.{third}.20"), 7125, None);
     }
     let ifaces: Vec<Iface> = (1..=5u8).map(|t| iface([10, 0, t, 5], 24)).collect();
-    let found = sweep(&net, &ifaces, std::time::Duration::from_secs(5)).await;
+    let found = sweep(
+        &net,
+        &ifaces,
+        std::time::Duration::from_secs(5),
+        &Default::default(),
+    )
+    .await;
     assert_eq!(found.len(), 4);
 }
 
@@ -649,7 +688,13 @@ async fn a_typed_network_is_swept_for_moonraker_and_nothing_else() {
         ip: Ipv4Addr::new(192, 168, 30, 0),
         mask: Ipv4Addr::new(255, 255, 255, 0),
     };
-    let found = sweep_network(&env, typed, std::time::Duration::from_secs(5)).await;
+    let found = sweep_network(
+        &env,
+        typed,
+        std::time::Duration::from_secs(5),
+        &Default::default(),
+    )
+    .await;
     let addrs: Vec<_> = found.iter().map(|c| c.host.addr.as_str()).collect();
     assert_eq!(addrs, ["192.168.30.254"]);
     assert_eq!(found[0].facts["klipper_hostname"], json!("ad5x"));
@@ -749,7 +794,13 @@ async fn a_crowded_network_is_asked_a_few_hosts_at_a_time_and_keeps_every_answer
         ip: Ipv4Addr::new(192, 168, 30, 0),
         mask: Ipv4Addr::new(255, 255, 255, 0),
     };
-    let found = sweep_network(&env, typed, std::time::Duration::from_secs(5)).await;
+    let found = sweep_network(
+        &env,
+        typed,
+        std::time::Duration::from_secs(5),
+        &helix_installer_core::discovery::SearchProgress::default(),
+    )
+    .await;
     assert_eq!(found.len(), 30);
     assert_eq!(mr.most.load(SeqCst), PROBE_HOSTS_AT_ONCE);
 }

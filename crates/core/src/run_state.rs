@@ -119,6 +119,9 @@ pub struct RunState {
     /// The pictures its card tried, in the order it tried them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub photos: Vec<String>,
+    /// When the stage the run screen shows as current began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_since: Option<crate::busy::StageSince>,
 }
 
 /// Moonraker stopped by a backup or restore, and how to start it again.
@@ -207,6 +210,7 @@ impl RunState {
             models: Vec::new(),
             model: None,
             photos: Vec::new(),
+            stage_since: None,
         }
     }
 }

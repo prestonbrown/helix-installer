@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
+import type { Busy, SearchView } from "./types";
 import {
+  STAGE_HEADINGS,
+  STAGE_LABELS,
+  amountText,
   answersAsList,
+  busyHeading,
+  busyWords,
+  searchLine,
   aRun,
   clockText,
   confirmHeading,
@@ -333,5 +340,78 @@ describe("photoUrls", () => {
   });
   it("has only the built-in copy when the list came from no address", () => {
     expect(photoUrls(["printers/a.png"], null)).toEqual(["printers/a.png"]);
+  });
+});
+
+describe("the busy screen", () => {
+  const busy = (over: Partial<Busy> = {}): Busy => ({
+    stages: [
+      { kind: "connect", state: "done" },
+      { kind: "update", state: "current" },
+      { kind: "start", state: "to_come" },
+    ],
+    doing: null,
+    activity: null,
+    amount: null,
+    since_unix: 0,
+    usually_s: null,
+    ...over,
+  });
+
+  it("heads with what the engine says it is doing", () => {
+    expect(busyHeading(busy({ doing: "Updating HelixScreen 1.0.3 → 1.1.4" }))).toBe("Updating HelixScreen 1.0.3 → 1.1.4");
+  });
+
+  it("heads with the current stage when the engine has not said", () => {
+    expect(busyHeading(busy())).toBe(STAGE_HEADINGS.update);
+  });
+
+  it("does not repeat a warning the step's own message gives under the heading", () => {
+    const restart = busy({
+      doing: "Restarting your printer",
+      why: "The printer is restarting now. Do not power off the printer.",
+      usually_s: 60,
+    });
+    expect(progressWarning("wait_for", busyWords(restart), restart.usually_s)).toBeNull();
+  });
+
+  it("words bytes, files and the installer's steps", () => {
+    expect(amountText({ done: 18_400_000, total: 31_200_000, unit: "bytes" })).toBe("18 MB of 31 MB");
+    expect(amountText({ done: 37, total: 151, unit: "files" })).toBe("37 of 151 files");
+    expect(amountText({ done: 3, total: 6, unit: "steps" })).toBe("Step 3 of 6");
+  });
+
+  it("names every stage the engine can send", () => {
+    for (const label of [...Object.values(STAGE_LABELS), ...Object.values(STAGE_HEADINGS)]) {
+      expect(label).not.toBe("");
+    }
+  });
+});
+
+describe("a search's progress line", () => {
+  const view = (over: Partial<SearchView> = {}): SearchView => ({
+    stage: "looking",
+    addresses: 253,
+    tried: 105,
+    answered: 2,
+    asked: 0,
+    since_unix: 0,
+    ...over,
+  });
+
+  it("counts the addresses tried and the ones that answered", () => {
+    const line = searchLine(view());
+    expect(line).toContain("105");
+    expect(line).toContain("253");
+    expect(line).toContain("2 answered");
+  });
+
+  it("says which addresses are being asked once the knocking is over", () => {
+    expect(searchLine(view({ stage: "asking" }))).toContain("2 addresses");
+    expect(searchLine(view({ stage: "asking", answered: 1 }))).toContain("one address");
+  });
+
+  it("says nothing answered rather than asking no one", () => {
+    expect(searchLine(view({ stage: "asking", answered: 0 }))).not.toMatch(/asking/i);
   });
 });

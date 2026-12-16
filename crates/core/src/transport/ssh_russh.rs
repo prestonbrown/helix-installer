@@ -704,6 +704,30 @@ where
     }
 }
 
+/// A reader that tells `progress` how many bytes have been read from it.
+struct Counted<'a, R> {
+    inner: R,
+    read: u64,
+    progress: &'a (dyn Fn(u64) + Sync),
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<'_, R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        let got = (buf.filled().len() - before) as u64;
+        if got > 0 {
+            self.read += got;
+            (self.progress)(self.read);
+        }
+        polled
+    }
+}
+
 static JOB_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Unique per launch, so two runs never share a log.
@@ -1015,8 +1039,21 @@ impl SshSession for RusshSession {
     }
 
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()> {
+        self.upload_reporting(local, remote, &|_| {}).await
+    }
+
+    async fn upload_reporting(
+        &mut self,
+        local: &Path,
+        remote: &str,
+        progress: &(dyn Fn(u64) + Sync),
+    ) -> Result<()> {
         let want = tokio::fs::metadata(local).await.map_err(io_err)?.len();
-        let file = tokio::fs::File::open(local).await.map_err(io_err)?;
+        let file = Counted {
+            inner: tokio::fs::File::open(local).await.map_err(io_err)?,
+            read: 0,
+            progress,
+        };
         let part = upload_temp_path(remote);
         let cmd = format!(
             "cat > {p} && mv {p} {r} || {{ rm -f {p} ; false ; }}",

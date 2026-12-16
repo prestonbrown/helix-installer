@@ -170,6 +170,8 @@ export type RunEvent =
       title: string;
       detail: string | null;
       fraction: number | null;
+      /** What the run is busy with; every progress event the engine sends carries one. */
+      busy?: Busy;
     }
   | { event: "done" }
   | { event: "refused"; doc: string; reason: string; cancelled: boolean }
@@ -257,3 +259,59 @@ export type Input =
       value: { target: BackupTarget; folder: string | null; scope: BackupScope; skip: boolean };
     }
   | { input: "cancel" };
+
+/** One stage of a run as the user sees it: several engine steps (sign in, probes, checks) can
+ * make up one stage, and one step can pass through several. The engine decides the kind; the
+ * UI words it (`STAGE_LABELS`). */
+export type StageKind =
+  | "connect"
+  | "back_up"
+  | "restore"
+  | "download"
+  | "send"
+  | "check"
+  | "install"
+  | "update"
+  | "remove"
+  | "restart"
+  | "start"
+  | "wait"
+  | "stick"
+  | "flash";
+
+export interface BusyStage {
+  kind: StageKind;
+  state: "done" | "current" | "to_come";
+}
+
+/** A measured amount: a bar is drawn only when the engine sends one. */
+export interface BusyAmount {
+  done: number;
+  total: number;
+  unit: "bytes" | "files" | "steps";
+}
+
+export interface Busy {
+  stages: BusyStage[];
+  /** What is happening now; null when the step has not said and the stage name is all there is. */
+  doing: string | null;
+  /** Why the stage takes as long as it does, under a heading that is only its name. */
+  why?: string | null;
+  /** The latest thing the printer reported doing. */
+  activity: string | null;
+  amount: BusyAmount | null;
+  /** When the current stage began, in seconds since the epoch. */
+  since_unix: number;
+  /** How long the current stage usually takes, from timed runs on real printers. */
+  usually_s: number | null;
+}
+
+/** How far a search for printers has got. */
+export interface SearchView {
+  stage: "looking" | "asking";
+  addresses: number;
+  tried: number;
+  answered: number;
+  asked: number;
+  since_unix: number;
+}

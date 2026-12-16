@@ -265,6 +265,27 @@ async fn download_of_a_binary_file_round_trips_byte_exact_and_a_missing_one_fail
 }
 
 #[tokio::test]
+async fn an_upload_reports_its_bytes_as_they_go() {
+    let srv = TestServer::start(ServerCfg::default()).await;
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("helixscreen.tar.gz");
+    let size = 3 * 1024 * 1024 + 5;
+    std::fs::write(&local, vec![7u8; size]).unwrap();
+
+    let c = client();
+    let mut s = connect(&c, &srv).await;
+    let seen = std::sync::Mutex::new(Vec::new());
+    s.upload_reporting(&local, "/tmp/f.bin", &|n| seen.lock().unwrap().push(n))
+        .await
+        .unwrap();
+
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.len() > 1, "reported only at the end: {seen:?}");
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "went backwards");
+    assert_eq!(seen.last().copied(), Some(size as u64));
+}
+
+#[tokio::test]
 async fn upload_reports_a_short_remote_file() {
     let srv = TestServer::start(ServerCfg {
         truncate_uploads: true,

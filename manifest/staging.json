@@ -1528,7 +1528,8 @@
         "type": "helix_install",
         "platform": "k1",
         "dir": "/usr/data",
-        "commits": true
+        "commits": true,
+        "expected_s": 82
       },
       {
         "type": "wait_for",
@@ -1926,6 +1927,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2059,6 +2061,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2120,7 +2123,8 @@
         "type": "helix_install",
         "platform": "ad5m",
         "commits": true,
-        "dir": "/data"
+        "dir": "/data",
+        "expected_s": 171
       },
       {
         "type": "probe",
@@ -2128,6 +2132,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2137,7 +2142,7 @@
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
         "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
-        "expected_s": 240
+        "expected_s": 68
       },
       {
         "type": "wait_for",
@@ -2194,6 +2199,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2635,6 +2641,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2700,6 +2707,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -2767,7 +2775,8 @@
         "type": "helix_install",
         "platform": "cc1",
         "commits": true,
-        "dir": "/user-resource"
+        "dir": "/user-resource",
+        "expected_s": 70
       },
       {
         "type": "wait_for",
@@ -3043,6 +3052,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "( sleep 5 ; reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       }
@@ -3211,6 +3221,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -3297,6 +3308,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -3591,6 +3603,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -3640,6 +3653,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       },
@@ -3693,6 +3707,7 @@
       },
       {
         "type": "ssh_run",
+        "label": "Restarting the printer",
         "command": "( sleep 5 ; reboot ) > /dev/null 2>&1 &",
         "timeout_s": 60
       }

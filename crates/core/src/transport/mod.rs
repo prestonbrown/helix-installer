@@ -158,6 +158,17 @@ pub trait SshSession: Send {
     ) -> Result<ExecOutput>;
     /// Streams the file with `cat > remote` on an exec channel (no sftp).
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()>;
+    /// `upload`, telling `progress` how many bytes have gone so far.
+    async fn upload_reporting(
+        &mut self,
+        local: &Path,
+        remote: &str,
+        progress: &(dyn Fn(u64) + Sync),
+    ) -> Result<()> {
+        self.upload(local, remote).await?;
+        progress(std::fs::metadata(local).map_or(0, |m| m.len()));
+        Ok(())
+    }
     /// Streams the printer's file `remote` into `local` with `cat` on an exec channel and
     /// returns the bytes written. `local` is left partial on an error; the caller removes it.
     async fn download(&mut self, remote: &str, local: &Path) -> Result<u64>;

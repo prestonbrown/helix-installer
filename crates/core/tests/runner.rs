@@ -2262,3 +2262,96 @@ async fn a_self_committing_step_that_stopped_before_its_commit_is_not_called_may
         e => panic!("a retry should run the step again, not ask: {e:?}"),
     }
 }
+
+// ---------------------------------------------------------------- busy view
+
+fn busy_of(ev: &Event) -> &helix_installer_core::busy::Busy {
+    match ev {
+        Event::Progress { busy: Some(b), .. } => b,
+        e => panic!("expected Progress with a busy view, got {e:?}"),
+    }
+}
+
+fn current_stage(b: &helix_installer_core::busy::Busy) -> helix_installer_core::busy::StageKind {
+    use helix_installer_core::busy::StageState;
+    let current: Vec<_> = b
+        .stages
+        .iter()
+        .filter(|s| s.state == StageState::Current)
+        .collect();
+    assert_eq!(current.len(), 1, "{b:?}");
+    current[0].kind
+}
+
+const WAIT_BACK: &str = "Waiting for the printer to come back";
+
+fn wait_back() -> Value {
+    json!({ "type": "wait_for", "target": "moonraker", "timeout_s": 600, "expected_s": 70,
+            "message": WAIT_BACK })
+}
+
+fn signed_in(f: &Fakes, steps: Value, st: RunState) -> Runner {
+    Runner::new(f.env(), manifest(steps), st).with_handler("ssh_login", Arc::new(TestLogin))
+}
+
+#[tokio::test]
+async fn a_wait_shows_its_stage_with_the_stages_before_it_done_and_its_usual_time() {
+    use helix_installer_core::busy::{StageKind, StageState};
+    let f = Fakes::new();
+    let steps = json!([{ "type": "ssh_login", "logins": [] }, wait_back()]);
+    let mut r = signed_in(&f, steps, state("run1", json!({})));
+    let ev = r.advance(None).await;
+    let b = busy_of(&ev);
+    assert_eq!(current_stage(b), StageKind::Wait);
+    assert_eq!(b.stages[0].kind, StageKind::Connect);
+    assert_eq!(b.stages[0].state, StageState::Done);
+    assert_eq!(b.doing, None, "the heading is the stage's own name");
+    assert_eq!(
+        b.why.as_deref(),
+        Some(WAIT_BACK),
+        "the recipe's words go under it"
+    );
+    assert_eq!(b.usually_s, Some(70));
+    assert_eq!(b.amount, None, "a wait has nothing to measure");
+    let now = f
+        .clock
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert_eq!(b.since_unix, now);
+}
+
+#[tokio::test]
+async fn a_reopened_run_keeps_counting_from_when_its_stage_began() {
+    let f = Fakes::new();
+    let steps = json!([{ "type": "ssh_login", "logins": [] }, wait_back()]);
+    let mut r = signed_in(&f, steps.clone(), state("run1", json!({})));
+    let began = busy_of(&r.advance(None).await).since_unix;
+
+    f.clock.sleep(Duration::from_secs(30)).await;
+    let saved: RunState = serde_json::from_str(&serde_json::to_string(r.state()).unwrap()).unwrap();
+    let mut reopened = signed_in(&f, steps, saved);
+    let ev = reopened.advance(None).await;
+    assert_eq!(busy_of(&ev).since_unix, began);
+}
+
+#[tokio::test]
+async fn a_labelled_command_says_what_it_does_in_the_stage_after_it() {
+    use helix_installer_core::busy::StageKind;
+    let f = Fakes::new();
+    let steps = json!([
+        { "type": "ssh_login", "logins": [] },
+        { "type": "ssh_run", "command": "reboot", "timeout_s": 30, "label": "Restarting the printer" },
+        wait_back()
+    ]);
+    let mut r = signed_in(&f, steps, state("run1", json!({})));
+    let ev = r.advance(None).await;
+    let b = busy_of(&ev);
+    assert_eq!(current_stage(b), StageKind::Wait, "{b:?}");
+    assert_eq!(b.doing.as_deref(), Some("Restarting the printer"));
+    assert_eq!(
+        b.usually_s, None,
+        "the wait's usual time is not the command's"
+    );
+}

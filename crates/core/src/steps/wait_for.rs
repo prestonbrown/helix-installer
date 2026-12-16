@@ -55,6 +55,7 @@ pub async fn run(
         if target == WaitTarget::KlipperRestart {
             note_restart_wait(ctx, ctx.step);
         }
+        ctx.live.why(message);
         return StepOutcome::Progress {
             title: message.to_string(),
             detail: None,

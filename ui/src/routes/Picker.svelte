@@ -24,6 +24,7 @@
   } from "../lib/candidates";
   import { deleteQuestion, keptDeleteNote, keptLine } from "../lib/backup";
   import Copyable from "../lib/Copyable.svelte";
+  import SearchStatus from "../lib/SearchStatus.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
   import { openGuide } from "../lib/open";
   import { session } from "../lib/session.svelte";
@@ -254,7 +255,7 @@
       <div class="spinner" aria-hidden="true"></div>
       <div>
         <h2>Looking for printers on your network</h2>
-        <p class="muted">This takes a few seconds.</p>
+        <SearchStatus network={false} />
       </div>
     </div>
   {:else if found.length === 0}
@@ -435,8 +436,11 @@
       <span class="visually-hidden">Network to search</span>
       <input type="text" placeholder="192.168.30.0/24" bind:value={network} />
     </label>
-    <button disabled={!network.trim() || busy !== null} onclick={searchNetwork}>Search this network</button>
+    <button disabled={!network.trim() || busy !== null} onclick={searchNetwork}>
+      {busy === "network" ? `Searching ${network.trim()}\u2026` : "Search this network"}
+    </button>
   </div>
+  {#if busy === "network"}<SearchStatus network={true} />{/if}
   {#if networkError}<p class="field-error" role="alert">{networkError}</p>{/if}
   {#if networkFailure}{@render failure(networkFailure)}{/if}
   <ul class="muted small net-rules">

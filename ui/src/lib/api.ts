@@ -5,12 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AdvanceView,
   AppInfo,
+  Busy,
   CandidateView,
   Input,
   KeptBackup,
   Task,
   PrinterView,
   RunSummary,
+  SearchView,
 } from "./types";
 
 export type ErrorKind =
@@ -101,6 +103,10 @@ export const startTask = (candidateKey: string, task: Task) =>
   call<string>("start_task", { candidateKey, printerId: null, task });
 export const advance = (runId: string, input?: Input | null) =>
   call<AdvanceView>("advance", { runId, input: input ?? null });
+/** What the run is busy with now, while `advance` is still running a long step. */
+export const runBusy = (runId: string) => call<Busy | null>("run_busy", { runId });
+/** How far the running search of a typed network, or of this computer's own networks, has got. */
+export const searchProgress = (network: boolean) => call<SearchView | null>("search_progress", { network });
 export const unfinishedRuns = () => call<RunSummary[]>("unfinished_runs");
 export const dismissRun = (runId: string) => call<void>("dismiss_run", { runId });
 /** The user started Moonraker by hand. True when the run, which changed nothing, was closed. */

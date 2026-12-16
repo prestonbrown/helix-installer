@@ -6,7 +6,7 @@ use helix_installer_app_lib::commands::{
     Connection, Discovery, ErrorKind,
 };
 use helix_installer_core::app_log::AppLog;
-use helix_installer_core::discovery::Candidate;
+use helix_installer_core::discovery::{Candidate, SearchProgress};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Channel, Login};
 use helix_installer_core::run_state::{DoneKind, RunState, RunStatus};
@@ -130,7 +130,7 @@ struct Fixed(Vec<Candidate>);
 
 #[async_trait]
 impl Discovery for Fixed {
-    async fn discover(&self, _env: &Env) -> Vec<Candidate> {
+    async fn discover(&self, _env: &Env, _progress: &SearchProgress) -> Vec<Candidate> {
         self.0.clone()
     }
 }
@@ -621,6 +621,21 @@ async fn a_typed_address_is_probed_and_can_be_started_as_a_picked_model() {
     let view = c.advance(&run, None).await.unwrap();
     assert_eq!(view.run.printer_name, "Creality K1");
     assert!(matches!(view.event, Event::NeedInput(Prompt::Info { .. })));
+}
+
+#[tokio::test]
+async fn a_runs_busy_view_is_readable_once_it_has_run_a_step() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+    c.discover().await.unwrap();
+    let run = c.start_run("SN42", None).await.unwrap();
+    assert_eq!(c.run_busy("no-such-run"), None);
+
+    c.advance(&run, None).await.unwrap();
+    let busy = c.run_busy(&run).expect("the run's busy view");
+    assert!(!busy.stages.is_empty(), "{busy:?}");
 }
 
 #[tokio::test]

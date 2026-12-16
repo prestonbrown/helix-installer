@@ -133,6 +133,7 @@ pub async fn run(ctx: &mut StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -
                     ));
                     task.job = Job::Running(handle);
                     let title = writing_title(ctx, &task.version);
+                    ctx.live.phase(crate::busy::StageKind::Flash, title.clone());
                     ctx.session.flash = Some(task);
                     return progress(title, None, Some(0.0));
                 }
@@ -224,7 +225,18 @@ async fn start(
     let Some(cache) = ctx.cache_dir.map(PathBuf::from) else {
         return Err(StepOutcome::failed("no download cache directory is set"));
     };
-    let local = fetch_artifact(ctx.env, &artifact, &cache, &|_, _| {})
+    let live = ctx.live;
+    live.phase(
+        crate::busy::StageKind::Download,
+        format!(
+            "Downloading HelixScreen {}",
+            rel.tag.trim_start_matches('v')
+        ),
+    );
+    let report = |done: u64, total: Option<u64>| {
+        live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
+    };
+    let local = fetch_artifact(ctx.env, &artifact, &cache, &report)
         .await
         .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
     let bytes = tokio::fs::read(&local)
@@ -454,6 +466,12 @@ async fn follow(ctx: &mut StepCtx<'_>, mut task: Task) -> StepOutcome {
         Ok(ended) => ended,
         Err(_) => {
             let written = task.written.load(Ordering::Relaxed).min(task.total);
+            ctx.live.phase_if_unnamed(
+                crate::busy::StageKind::Flash,
+                writing_title(ctx, &task.version),
+            );
+            ctx.live
+                .amount(Some(crate::busy::Amount::bytes(written, task.total)));
             let detail = if task.erase && written == 0 {
                 "Removing the old firmware and settings".to_string()
             } else {

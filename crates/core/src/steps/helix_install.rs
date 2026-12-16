@@ -12,6 +12,7 @@ use super::progress::{parse_progress_line, ProgressEvent, StepStatus};
 use super::release::{self, safe_name, ReleaseManifest, ScriptSource};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome, UPDATED_TO_FACT};
+use crate::busy::{Amount, StageKind, Unit};
 use crate::identify::GENERIC_REFUSE_DOC;
 use crate::manifest::{Artifact, Channel, PlatformSel, Step};
 use crate::run_state::DoneKind;
@@ -85,6 +86,31 @@ pub struct Run {
 }
 
 impl Run {
+    /// The stage install.sh itself runs in.
+    fn stage(self) -> StageKind {
+        match (self.dry_run, self.mode) {
+            (true, _) => StageKind::Check,
+            (false, Mode::Uninstall) => StageKind::Remove,
+            (false, Mode::Update) => StageKind::Update,
+            (false, Mode::Install) => StageKind::Install,
+        }
+    }
+
+    /// What install.sh is doing, in the run screen's words: `tag` is the release it installs,
+    /// `installed` the version it replaces when that is known.
+    fn doing(self, tag: &str, installed: Option<&ReleaseVersion>) -> String {
+        let version = tag.trim_start_matches('v');
+        match (self.dry_run, self.mode, installed) {
+            (true, _, _) => format!("Checking HelixScreen {version} on your printer"),
+            (false, Mode::Uninstall, _) => "Removing HelixScreen".into(),
+            (false, Mode::Update, Some(from)) => {
+                format!("Updating HelixScreen {from} \u{2192} {version}")
+            }
+            (false, Mode::Update, None) => format!("Updating HelixScreen to {version}"),
+            (false, Mode::Install, _) => format!("Installing HelixScreen {version}"),
+        }
+    }
+
     fn title(self) -> &'static str {
         match (self.dry_run, self.mode) {
             (true, _) => DRY_RUN_TITLE,
@@ -126,9 +152,11 @@ pub async fn run(
                 return refused;
             }
         }
+        let doing = prepared.doing.clone();
         return match start(ctx, prepared).await {
             Ok(started) => {
                 *ctx.job = Some(started);
+                ctx.live.phase(run.stage(), doing);
                 progress(run.title().into(), None)
             }
             Err(stop) => stop,
@@ -353,6 +381,10 @@ pub(crate) struct PreparedLaunch {
     to_send: Vec<(PathBuf, String)>,
     command: String,
     sudo_password: Option<String>,
+    /// The release, as the run screen names it while the files go to the printer.
+    version: String,
+    /// What install.sh is doing, once it runs.
+    doing: String,
 }
 
 impl PreparedLaunch {
@@ -372,10 +404,25 @@ impl PreparedLaunch {
 /// removes a file of that name this run did not put there.
 async fn start(ctx: &mut StepCtx<'_>, p: PreparedLaunch) -> Result<RemoteJob, StepOutcome> {
     let mut sent_files = Vec::new();
+    let live = ctx.live;
+    if !p.to_send.is_empty() {
+        live.phase(
+            StageKind::Send,
+            format!("Sending HelixScreen {} to your printer", p.version),
+        );
+    }
+    let total: u64 = p
+        .to_send
+        .iter()
+        .map(|(local, _)| std::fs::metadata(local).map_or(0, |m| m.len()))
+        .sum();
     let sent = async {
         let ssh = ctx.ssh().await?;
+        let mut before = 0;
         for (local, remote) in &p.to_send {
-            ssh.upload(local, remote).await?;
+            let report = |n: u64| live.amount(Some(Amount::bytes(before + n, total)));
+            ssh.upload_reporting(local, remote, &report).await?;
+            before += std::fs::metadata(local).map_or(0, |m| m.len());
             sent_files.push(remote.clone());
         }
         ssh.spawn_detached(&p.command, p.sudo_password.as_deref())
@@ -449,27 +496,31 @@ async fn resolve(
         return Err(StepOutcome::failed("no download cache directory is set"));
     };
     let (script, source) = release::installer_script(ctx, &release).await?;
-    let script_local = fetch_artifact(ctx.env, &script, &cache, &|_, _| {})
-        .await
-        .map_err(|e| match (e, source) {
-            (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList { .. }) => {
-                StepOutcome::failed(format!(
-                    "install.sh ({}) does not match the hash the signed release list gives it \
+    let live = ctx.live;
+    live.phase(StageKind::Download, "Downloading the HelixScreen installer");
+    let script_local = fetch_artifact(ctx.env, &script, &cache, &|d, t| {
+        live.amount(downloaded(d, t))
+    })
+    .await
+    .map_err(|e| match (e, source) {
+        (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList { .. }) => {
+            StepOutcome::failed(format!(
+                "install.sh ({}) does not match the hash the signed release list gives it \
                      (expected {expected}, got {got}), so it was not sent to the printer and \
                      nothing was installed.",
-                    script.url
-                ))
-            }
-            (DownloadError::Network(e), ScriptSource::SignedList { .. }) => {
-                StepOutcome::failed(format!(
-                    "could not fetch install.sh from the URL the signed release list gives it \
+                script.url
+            ))
+        }
+        (DownloadError::Network(e), ScriptSource::SignedList { .. }) => {
+            StepOutcome::failed(format!(
+                "could not fetch install.sh from the URL the signed release list gives it \
                      ({}): {e}. GitHub's copy is not tried, because only the signed list's \
                      hash is trusted for it.",
-                    script.url
-                ))
-            }
-            (e, _) => StepOutcome::failed(format!("install.sh: {e}")),
-        })?;
+                script.url
+            ))
+        }
+        (e, _) => StepOutcome::failed(format!("install.sh: {e}")),
+    })?;
     if let ScriptSource::SignedList { size: Some(want) } = source {
         let got = std::fs::metadata(&script_local)
             .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?
@@ -512,6 +563,8 @@ async fn prepare(
         script_local,
         ..
     } = resolve(ctx, target, mode).await?;
+    let version = tag.trim_start_matches('v').to_string();
+    let live = ctx.live;
     let sudo_password = sudo_password(ctx).await?;
     let Some(cache) = ctx.cache_dir.map(PathBuf::from) else {
         return Err(StepOutcome::failed("no download cache directory is set"));
@@ -520,7 +573,11 @@ async fn prepare(
     let tarball_local = match &tarball {
         Some(t) => {
             let name = t.filename.clone().unwrap_or_default();
-            let local = fetch_artifact(ctx.env, t, &cache, &|_, _| {})
+            live.phase(
+                StageKind::Download,
+                format!("Downloading HelixScreen {version}"),
+            );
+            let local = fetch_artifact(ctx.env, t, &cache, &|d, n| live.amount(downloaded(d, n)))
                 .await
                 .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
             Some((local, name))
@@ -560,6 +617,7 @@ async fn prepare(
         script_remote.clone(),
         script.sha256.clone(),
     ));
+    live.phase(StageKind::Send, "Checking what is already on your printer");
     let checked = async {
         let ssh = ctx.ssh().await?;
         let mut to_send = Vec::new();
@@ -575,12 +633,15 @@ async fn prepare(
         ctx.facts
             .insert(UPDATED_TO_FACT.into(), serde_json::json!(tag));
     }
+    let doing = run.doing(&tag, target.installed);
     match checked {
         Ok(to_send) => Ok(PreparedLaunch {
             step: ctx.step,
             to_send,
             command,
             sudo_password,
+            version,
+            doing,
         }),
         Err(e) => Err(transport_stop(ctx, e).await),
     }
@@ -744,6 +805,11 @@ fn install_follows(ctx: &StepCtx<'_>) -> bool {
     })
 }
 
+/// A download's bytes as an amount, once the server has said how many there are.
+fn downloaded(done: u64, total: Option<u64>) -> Option<Amount> {
+    total.map(|t| Amount::bytes(done, t))
+}
+
 fn is_progress(line: &str) -> bool {
     parse_progress_line(line).is_some()
 }
@@ -829,13 +895,27 @@ async fn follow(
                     } else {
                         n
                     };
+                    ctx.live.phase_if_unnamed(run.stage(), run.title());
+                    ctx.live.amount((total > 0).then(|| Amount {
+                        done: u64::from(done.min(total)),
+                        total: u64::from(total),
+                        unit: Unit::Steps,
+                    }));
+                    ctx.live.activity(Some(if detail.is_empty() {
+                        title.clone()
+                    } else {
+                        format!("{title}: {detail}")
+                    }));
                     StepOutcome::Progress {
                         title,
                         detail: (!detail.is_empty()).then_some(detail),
                         fraction: (total > 0).then(|| (done as f32 / total as f32).min(1.0)),
                     }
                 }
-                None => progress(run.title().into(), None),
+                None => {
+                    ctx.live.phase_if_unnamed(run.stage(), run.title());
+                    progress(run.title().into(), None)
+                }
             }
         }
         // `install.sh --uninstall` replaces the exit trap that sends the result line, so a

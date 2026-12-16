@@ -19,8 +19,9 @@ use async_trait::async_trait;
 use helix_installer_core::app_log::AppLog;
 use helix_installer_core::backup::SystemDisk;
 use helix_installer_core::bundle::support_bundle_with_app_log;
+use helix_installer_core::busy::{Busy, Live};
 use helix_installer_core::detect;
-use helix_installer_core::discovery::{self, target, Candidate};
+use helix_installer_core::discovery::{self, target, Candidate, SearchProgress, SearchView};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
     backup_for, identify, identify_as, remove_for, restore_backup_for, start_state, Identified,
@@ -101,7 +102,8 @@ fn storage(e: io::Error) -> CommandError {
 /// Finds printers on the network. The app uses `LanDiscovery`; tests give a fixed list.
 #[async_trait]
 pub trait Discovery: Send + Sync {
-    async fn discover(&self, env: &Env) -> Vec<Candidate>;
+    /// `progress` counts the search as it runs.
+    async fn discover(&self, env: &Env, progress: &SearchProgress) -> Vec<Candidate>;
 }
 
 /// mDNS, a /24 sweep and FlashForge UDP, for `DISCOVERY_TIME`.
@@ -109,8 +111,8 @@ pub struct LanDiscovery;
 
 #[async_trait]
 impl Discovery for LanDiscovery {
-    async fn discover(&self, env: &Env) -> Vec<Candidate> {
-        discovery::discover(env, DISCOVERY_TIME).await
+    async fn discover(&self, env: &Env, progress: &SearchProgress) -> Vec<Candidate> {
+        discovery::discover(env, DISCOVERY_TIME, progress).await
     }
 }
 
@@ -412,6 +414,12 @@ pub struct AppCore {
     /// The release each channel offered at the last discovery; `None` before the first.
     offered: std::sync::Mutex<Option<Vec<(Channel, ReleaseVersion)>>>,
     runs: Mutex<HashMap<String, SharedRunner>>,
+    /// Each open run's busy view, read without waiting for the run's lock, which a running
+    /// step holds.
+    lives: std::sync::Mutex<HashMap<String, Arc<Live>>>,
+    /// The search for printers on the user's own networks, and the search of a typed network.
+    discovering: SearchProgress,
+    searching: SearchProgress,
     /// What each run has written to the app log so far.
     logged: std::sync::Mutex<HashMap<String, RunLogged>>,
 }
@@ -623,7 +631,47 @@ impl AppCore {
             shown: std::sync::Mutex::new(HashMap::new()),
             offered: std::sync::Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
+            lives: std::sync::Mutex::new(HashMap::new()),
+            discovering: SearchProgress::default(),
+            searching: SearchProgress::default(),
             logged: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn unix_now(&self) -> u64 {
+        self.cfg
+            .env
+            .clock
+            .now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
+
+    fn keep_live(&self, run_id: &str, runner: &Runner) {
+        self.lives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(run_id.to_string(), runner.live());
+    }
+
+    /// What run `run_id` is busy with now, while `advance` may still be running its step.
+    pub fn run_busy(&self, run_id: &str) -> Option<Busy> {
+        let live = self
+            .lives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(run_id)
+            .cloned()?;
+        live.snapshot()
+    }
+
+    /// How far the running search of a typed network (`network`) or of the user's own
+    /// networks has got; `None` when none runs.
+    pub fn search_progress(&self, network: bool) -> Option<SearchView> {
+        if network {
+            self.searching.view()
+        } else {
+            self.discovering.view()
         }
     }
 
@@ -1138,10 +1186,14 @@ impl AppCore {
 
     pub async fn discover(&self) -> Result<Vec<CandidateView>, CommandError> {
         let m = self.manifest().await?;
+        self.discovering.begin(self.unix_now());
         let (found, offered) = tokio::join!(
-            self.cfg.discovery.discover(&self.cfg.env),
+            self.cfg
+                .discovery
+                .discover(&self.cfg.env, &self.discovering),
             self.read_offered()
         );
+        self.discovering.end();
         let db = self.printer_db().await;
         let views: Vec<CandidateView> = found
             .iter()
@@ -1191,10 +1243,12 @@ impl AppCore {
                 return Err(CommandError::new(ErrorKind::NetworkRefused, e.to_string()))
             }
         };
+        self.searching.begin(self.unix_now());
         let (found, offered) = tokio::join!(
-            discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME),
+            discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME, &self.searching),
             self.offered()
         );
+        self.searching.end();
         let db = self.printer_db().await;
         let views: Vec<CandidateView> = found
             .iter()
@@ -1357,6 +1411,7 @@ impl AppCore {
             ),
             &[],
         );
+        self.keep_live(&run_id, &runner);
         self.runs
             .lock()
             .await
@@ -1394,6 +1449,7 @@ impl AppCore {
         .with_cache_dir(self.cache_dir())
         .with_backups(self.backup_host());
         let runner = self.with_channel(runner);
+        self.keep_live(run_id, &runner);
         let shared = Arc::new(Mutex::new(runner));
         runs.insert(run_id.to_string(), shared.clone());
         Ok(shared)
@@ -1603,6 +1659,16 @@ pub mod ipc {
         input: Option<Input>,
     ) -> Result<AdvanceView, CommandError> {
         core.advance(&run_id, input).await
+    }
+
+    #[tauri::command]
+    pub fn run_busy(core: Core<'_>, run_id: String) -> Option<Busy> {
+        core.run_busy(&run_id)
+    }
+
+    #[tauri::command]
+    pub fn search_progress(core: Core<'_>, network: bool) -> Option<SearchView> {
+        core.search_progress(network)
     }
 
     #[tauri::command]

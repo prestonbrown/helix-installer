@@ -144,7 +144,29 @@ const shots = [
   ["sudo-password", "sudo", async (p) => (await install(p), p.getByText("Your printer needs your password").waitFor())],
   ["choose-drive", "drive", async (p) => (await install(p), p.waitForSelector(".drive"))],
   ["choose-drive-empty", "drive_empty", async (p) => (await install(p), p.getByText("Check again").waitFor())],
-  ["progress", "progress", async (p) => (await install(p), await p.waitForSelector(".bar"), p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
+  ["progress", "progress", async (p) => (await install(p), await p.waitForSelector(".busy-stages"), p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
+  ["busy-download", "busy_download", async (p) => (await install(p), p.waitForSelector(".busy-stages"))],
+  [
+    "picker-searching",
+    "picker_searching",
+    async (p) => {
+      await p.getByText(/addresses tried/).waitFor();
+      await p.waitForTimeout(1500);
+    },
+  ],
+  [
+    "picker-network-searching",
+    "picker",
+    async (p) => {
+      await tall(p);
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.30.0/24").fill("192.168.30.0/24");
+      await p.getByRole("button", { name: "Search this network" }).click();
+      await p.getByText(/addresses tried/).waitFor();
+      await p.waitForTimeout(2000);
+    },
+  ],
   ["done", "done", async (p) => (await install(p), p.getByText("HelixScreen is installed").waitFor())],
   ["done-kept", "done_kept", async (p) => (await install(p), p.getByText("were kept").waitFor())],
   ["done-kept-short", "done_kept_short", async (p) => (await install(p), p.getByText("set aside").waitFor())],
@@ -189,7 +211,7 @@ const shots = [
   ["backed-up-printer", "backed_up_printer", async (p) => (await backUp(p), p.getByText("Your printer is backed up").waitFor())],
   ["restore-choose", "restore_choose", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
   ["restore-conflict", "restore_conflict", async (p) => (await tall(p), await restore(p), p.waitForSelector(".answer"))],
-  ["restore-progress", "restore_progress", async (p) => (await tall(p), await restore(p), p.waitForSelector(".bar"))],
+  ["restore-progress", "restore_progress", async (p) => (await tall(p), await restore(p), p.waitForSelector(".busy-stages"))],
   ["moonraker-held", "moonraker_held", async (p) => (await restore(p), p.getByText("I started Moonraker myself").waitFor())],
   [
     "moonraker-held-open",
@@ -229,15 +251,7 @@ const shots = [
   [
     "progress-wait",
     "progress_wait",
-    async (p) => {
-      await install(p);
-      await p.waitForSelector(".bar");
-      await p.evaluate(() => {
-        const now = Date.now.bind(Date);
-        Date.now = () => now() + 95_000;
-      });
-      await p.waitForTimeout(1300);
-    },
+    async (p) => (await install(p), p.waitForSelector(".busy-stages")),
   ],
   [
     "recovery-help-open",
