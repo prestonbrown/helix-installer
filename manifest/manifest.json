@@ -1342,7 +1342,8 @@
         "type": "helix_install",
         "platform": "cc1",
         "commits": true,
-        "dir": "/user-resource"
+        "dir": "/user-resource",
+        "expected_s": 70
       },
       {
         "type": "wait_for",

@@ -1528,7 +1528,8 @@
         "type": "helix_install",
         "platform": "k1",
         "dir": "/usr/data",
-        "commits": true
+        "commits": true,
+        "expected_s": 82
       },
       {
         "type": "wait_for",
@@ -2120,7 +2121,8 @@
         "type": "helix_install",
         "platform": "ad5m",
         "commits": true,
-        "dir": "/data"
+        "dir": "/data",
+        "expected_s": 171
       },
       {
         "type": "probe",
@@ -2137,7 +2139,7 @@
         "timeout_s": 900,
         "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
         "help": "If the printer does not come back, follow the AD5M guide: https://helixscreen.org/guide/install-ad5m/",
-        "expected_s": 240
+        "expected_s": 68
       },
       {
         "type": "wait_for",
@@ -2767,7 +2769,8 @@
         "type": "helix_install",
         "platform": "cc1",
         "commits": true,
-        "dir": "/user-resource"
+        "dir": "/user-resource",
+        "expected_s": 70
       },
       {
         "type": "wait_for",
