@@ -112,6 +112,13 @@ pub struct RunState {
     /// (a removal or backup shared by all of them); the run is named by them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// The model HelixScreen's printer database named the printer when the run started, as its
+    /// card in the printer list did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The pictures its card tried, in the order it tried them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub photos: Vec<String>,
 }
 
 /// Moonraker stopped by a backup or restore, and how to start it again.
@@ -198,6 +205,8 @@ impl RunState {
             moonraker_stopped: None,
             kept_db: Vec::new(),
             models: Vec::new(),
+            model: None,
+            photos: Vec::new(),
         }
     }
 }

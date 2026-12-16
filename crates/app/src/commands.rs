@@ -289,6 +289,10 @@ pub struct RunInfo {
     pub done_kind: Option<DoneKind>,
     /// The name the printer's own system goes by, as on its picker card.
     pub host_name: Option<String>,
+    /// As `CandidateView::model`, from the card the run started from.
+    pub model: Option<String>,
+    /// That card's pictures to try in turn, then the run's printer's own.
+    pub photos: Vec<String>,
     /// The version a finished update installed (`updated_to`).
     pub updated_to: Option<String>,
     /// Lines the finish screen adds about what the run kept, warnings marked.
@@ -384,6 +388,12 @@ pub struct RunSummary {
 
 type SharedRunner = Arc<Mutex<Runner>>;
 
+/// What a candidate's card showed of the printer.
+struct Shown {
+    model: Option<String>,
+    photos: Vec<String>,
+}
+
 #[derive(Default)]
 struct RunLogged {
     /// Entries of the run's own log already copied.
@@ -396,6 +406,9 @@ pub struct AppCore {
     manifest: Mutex<Option<Arc<SignedManifest>>>,
     printer_db: Mutex<Option<Arc<PrinterDb>>>,
     candidates: std::sync::Mutex<Vec<Candidate>>,
+    /// The model and pictures each candidate's card showed, by candidate key: a run started
+    /// from the card keeps them.
+    shown: std::sync::Mutex<HashMap<String, Shown>>,
     /// The release each channel offered at the last discovery; `None` before the first.
     offered: std::sync::Mutex<Option<Vec<(Channel, ReleaseVersion)>>>,
     runs: Mutex<HashMap<String, SharedRunner>>,
@@ -541,6 +554,8 @@ fn run_info(r: &Runner) -> RunInfo {
         done_note: state.done_note.clone(),
         done_kind: state.done_kind,
         host_name: host_name(&state.facts),
+        model: state.model.clone(),
+        photos: run_photos(m, state),
         updated_to: updated_to(state),
         finish_notes: state.finish_notes.clone(),
         set_aside: keep_gcodes::set_aside_pending(&state.facts)
@@ -551,6 +566,20 @@ fn run_info(r: &Runner) -> RunInfo {
         moonraker_start_by_hand: start_by_hand(state),
         restarted: steps.is_some_and(|s| restarted_before(s, state.step_index)),
     }
+}
+
+/// The pictures the run's card tried, then the photo of the model the run settled on, which the
+/// user may have picked after the card was drawn.
+fn run_photos(m: &Manifest, state: &RunState) -> Vec<String> {
+    let mut photos = state.photos.clone();
+    let own = (state.models.is_empty())
+        .then(|| m.printers.iter().find(|p| p.id == state.printer_id))
+        .flatten()
+        .and_then(|p| p.photo.clone());
+    if let Some(own) = own.filter(|p| !photos.contains(p)) {
+        photos.push(own);
+    }
+    photos
 }
 
 fn start_by_hand(state: &RunState) -> Option<String> {
@@ -591,6 +620,7 @@ impl AppCore {
             manifest: Mutex::new(None),
             printer_db: Mutex::new(None),
             candidates: std::sync::Mutex::new(Vec::new()),
+            shown: std::sync::Mutex::new(HashMap::new()),
             offered: std::sync::Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
             logged: std::sync::Mutex::new(HashMap::new()),
@@ -998,6 +1028,13 @@ impl AppCore {
             });
         view.photo = view.photos.first().cloned();
         view.model = detected.map(|d| d.name);
+        self.shown.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            c.key.clone(),
+            Shown {
+                model: view.model.clone(),
+                photos: view.photos.clone(),
+            },
+        );
         view
     }
 
@@ -1289,6 +1326,15 @@ impl AppCore {
         let run_id = self.new_run_id();
         let mut state = RunState::new(&run_id, printer_id, recipe_id, c.host, c.facts);
         state.models = models;
+        if let Some(shown) = self
+            .shown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&c.key)
+        {
+            state.model = shown.model.clone();
+            state.photos = shown.photos.clone();
+        }
         let runner = Runner::start(
             self.cfg.env.clone(),
             &self.runs_dir(),

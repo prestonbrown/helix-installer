@@ -442,6 +442,45 @@ async fn a_found_printer_is_named_by_the_built_in_database_and_shows_its_picture
 }
 
 #[tokio::test]
+async fn a_run_shows_its_card_picture_and_model_and_keeps_them_after_a_restart() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    let c = core_finding(
+        &f,
+        data.path(),
+        Some(manifest.clone()),
+        vec![voron_on_a_pi()],
+    );
+    let card = c.discover().await.unwrap().remove(0);
+    assert_eq!(card.model.as_deref(), Some("Voron 2.4"));
+    let run = c.start_run(&card.key, None).await.unwrap();
+    let shown = c.advance(&run, None).await.unwrap().run;
+    assert_eq!(shown.model, card.model);
+    assert_eq!(shown.photos, card.photos);
+
+    let reopened = core(&f, data.path(), Some(manifest));
+    let shown = reopened.advance(&run, None).await.unwrap().run;
+    assert_eq!(shown.model, card.model);
+    assert_eq!(shown.photos, card.photos);
+}
+
+#[tokio::test]
+async fn a_run_on_a_model_the_user_picked_shows_that_model_picture() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+    let silent = c.add_manual_host("10.0.0.10").await.unwrap();
+    assert!(silent.photos.is_empty());
+    let run = c.start_run(&silent.key, Some("k1")).await.unwrap();
+    let shown = c.advance(&run, None).await.unwrap().run;
+    assert_eq!(shown.model, None);
+    assert_eq!(shown.photos, ["img/k1.jpg"]);
+}
+
+#[tokio::test]
 async fn the_published_database_wins_and_is_kept_for_offline_use() {
     let f = Fakes::new();
     let data = tempfile::tempdir().unwrap();
