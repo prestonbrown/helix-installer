@@ -77,7 +77,24 @@
       }
     },
     "k2_systemd_image": {
-      "refuse": true
+      "recipes": [
+        "k2_image_update"
+      ],
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-16",
+        "firmware": "Buildroot 2026.02 (community K2 image)",
+        "runs": [
+          {
+            "date": "2026-12-16",
+            "printer": "Creality K2 Plus, root login",
+            "firmware": "Buildroot 2026.02 community image, kernel 6.18.37-k2jt",
+            "helixscreen": "v1.0.3 -> v1.1.4, the image's own units kept (installer 0d1d558, staging list)",
+            "recipe": "k2_image_update",
+            "behavior_sha256": "c5bc13c2141d9c3ef541f607d32b6adbc25d96cae671da7d5581d4e357c9eb78"
+          }
+        ]
+      }
     },
     "k2": {
       "recipes": [

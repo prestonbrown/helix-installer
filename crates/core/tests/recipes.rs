@@ -4464,7 +4464,7 @@ fn every_printer_with_a_removal_can_be_backed_up_alone_as_its_removal_backs_it_u
 /// is picked by hand. A stock K2 still gets its recipes.
 #[test]
 fn a_k2_on_the_community_systemd_image_gets_its_own_update_or_the_k2_guide() {
-    for m in [staging()] {
+    for m in [staging(), published()] {
         let mut community = fleet("k2_plus_community");
         assert!(
             matches!(

@@ -193,13 +193,34 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "k2_image_update"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k2/"
       },
       "address_hint": "On the printer's screen, open Settings, then Network.",
-      "refused": true
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-16",
+        "firmware": "Buildroot 2026.02 (community K2 image)",
+        "runs": [
+          {
+            "date": "2026-12-16",
+            "printer": "Creality K2 Plus, root login",
+            "firmware": "Buildroot 2026.02 community image, kernel 6.18.37-k2jt",
+            "helixscreen": "v1.0.3 -> v1.1.4, the image's own units kept (installer 0d1d558, staging list)",
+            "recipe": "k2_image_update",
+            "behavior_sha256": "c5bc13c2141d9c3ef541f607d32b6adbc25d96cae671da7d5581d4e357c9eb78"
+          }
+        ]
+      }
     },
     {
       "id": "k2",
@@ -897,6 +918,52 @@
         "fact": "helix_installed",
         "equals": "true",
         "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
+        "doc": "https://helixscreen.org/guide/install-k2/"
+      },
+      {
+        "type": "helix_install",
+        "platform": "k2",
+        "update": true,
+        "dir": "/mnt/UDISK",
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "k2",
+        "update": true,
+        "dir": "/mnt/UDISK",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-k2/"
+      }
+    ],
+    "k2_image_update": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "creality_2024"
+          }
+        ],
+        "ask_if_failed": true,
+        "password_hint": "the root password of the firmware image on your printer"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/.k2_custom && test -e /mnt/UDISK/helixscreen/release_info.json && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "require",
+        "fact": "helix_installed",
+        "equals": "true",
+        "reason": "This printer's firmware image does not hold HelixScreen where it keeps it, so there is nothing to update. The guide shows how to set it up.",
         "doc": "https://helixscreen.org/guide/install-k2/"
       },
       {
