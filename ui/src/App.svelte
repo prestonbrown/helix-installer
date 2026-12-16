@@ -5,11 +5,14 @@
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
   import { ApiError } from "./lib/api";
+  import { openGuide } from "./lib/open";
   import { session } from "./lib/session.svelte";
   import type { RunSummary } from "./lib/types";
   import Picker from "./routes/Picker.svelte";
   import Resume from "./routes/Resume.svelte";
   import Run from "./routes/Run.svelte";
+
+  const INSTALLER_PAGE = "https://helixscreen.org/installer/";
 
   let screen = $state<"loading" | "no_list" | "picker" | "run">("loading");
   let runId = $state<string | null>(null);
@@ -19,6 +22,7 @@
   let versionClicks = 0;
   let newVersion = $state<string | null>(null);
   let updating = $state(false);
+  const tooOld = $derived(screen === "no_list" && listError?.kind === "too_new");
 
   async function installUpdate() {
     updating = true;
@@ -101,7 +105,8 @@
 <div class="shell">
   <header class="top">
     <span class="logo"><img class="logo-mark" src={helixMark} alt="HelixScreen logo" />HelixScreen Installer</span>
-  {#if newVersion}
+  <!-- The too-old screen offers the update itself, so the banner would say it twice. -->
+  {#if newVersion && !tooOld}
     <div class="update" role="status">
       Version {newVersion} is available.
       <button class="primary" onclick={installUpdate} disabled={updating}>
@@ -114,6 +119,22 @@
   <main>
     {#if screen === "loading"}
       <p class="muted">Loading the list of printers…</p>
+    {:else if tooOld}
+      <section class="card body">
+        <h1>Update the installer</h1>
+        <p class="lead">{listError?.message}</p>
+        <div class="actions">
+          {#if newVersion}
+            <button class="primary" onclick={installUpdate} disabled={updating}>
+              {updating ? "Updating…" : `Update to ${newVersion} and restart`}
+            </button>
+          {:else}
+            <button class="primary" onclick={() => openGuide(INSTALLER_PAGE)}>Download the new installer</button>
+            <button onclick={load}>Try again</button>
+          {/if}
+        </div>
+        {#if listError?.detail}<p class="muted small">Technical detail: {listError.detail}</p>{/if}
+      </section>
     {:else if screen === "no_list"}
       <section class="card body">
         <h1>Can't load the printer list</h1>

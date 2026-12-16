@@ -26,8 +26,8 @@ use helix_installer_core::identify::{
     StartState,
 };
 use helix_installer_core::manifest::{
-    models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel,
-    SignedManifest, Step, Verified,
+    models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache,
+    ManifestError, RestoreSel, SignedManifest, Step, Verified,
 };
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
@@ -55,6 +55,8 @@ pub const DISCOVERY_TIME: Duration = Duration::from_secs(4);
 pub enum ErrorKind {
     /// No signed printer list verified, fetched or cached.
     NoPrinterList,
+    /// The published printer list needs a newer installer than this one.
+    TooNew,
     /// The candidate key is not one `discover` or `add_manual_host` returned.
     UnknownPrinter,
     UnknownRun,
@@ -695,6 +697,8 @@ impl AppCore {
 
     /// Fetches and verifies the list from `manifest_location`, caching it; otherwise falls
     /// back to the cached copy, which is used only while it verifies and is under 30 days old.
+    /// A published list that needs a newer installer is final: the cached copy may name steps
+    /// the published one has withdrawn, so the user is sent to update instead.
     async fn load_manifest(&self) -> Result<SignedManifest, CommandError> {
         let cache = self.manifest_cache();
         let mut problem = None;
@@ -710,6 +714,12 @@ impl AppCore {
                                 sig,
                                 manifest,
                             });
+                        }
+                        Err(e @ ManifestError::TooNew { .. }) => {
+                            return Err(CommandError::new(
+                                ErrorKind::TooNew,
+                                format!("{location}: {e}"),
+                            ));
                         }
                         Err(e) => problem = Some(format!("{location}: {e}")),
                     }

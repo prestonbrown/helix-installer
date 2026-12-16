@@ -15,6 +15,7 @@ import type {
 
 export type ErrorKind =
   | "no_printer_list"
+  | "too_new"
   | "unknown_printer"
   | "unknown_run"
   | "not_an_address"
@@ -30,6 +31,7 @@ export type ErrorKind =
 const MESSAGES: Record<ErrorKind, string> = {
   no_printer_list:
     "The installer couldn't load its list of printers. Check that this computer is connected to the internet, then try again.",
+  too_new: "This installer is too old for the current printer list. Update the installer to continue.",
   unknown_printer: "That printer isn't in the list any more. Search again.",
   unknown_run: "That install can't be found on this computer any more.",
   not_an_address:

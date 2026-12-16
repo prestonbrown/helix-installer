@@ -290,6 +290,8 @@ const shots = [
     },
   ],
   ["no-printer-list", "no_list", async (p) => p.getByText("Can't load the printer list").waitFor()],
+  ["too-new", "too_new", async (p) => p.getByText("Update to 0.3.0 and restart").waitFor()],
+  ["too-new-no-update", "too_new_no_update", async (p) => p.getByText("Download the new installer").waitFor()],
 ];
 
 const server = await createServer({ mode: "mock", server: { port: 5199, strictPort: false }, logLevel: "error" });
