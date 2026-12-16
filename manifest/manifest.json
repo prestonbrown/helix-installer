@@ -578,12 +578,54 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "cc1_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker"
+          },
+          "recipe": "cc1_install"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#elegoo-centauri-carbon"
       },
-      "refused": true
+      "restore": "cc1_restore",
+      "remove": "cc1_remove",
+      "restore_backup": "cc1_restore_backup",
+      "backup": "cc1_backup",
+      "restores_to": {
+        "cc1_remove": "the screen COSMOS chooses"
+      },
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-16",
+        "firmware": "OpenCentauri COSMOS 26.10.1",
+        "runs": [
+          {
+            "date": "2026-12-16",
+            "printer": "Elegoo Centauri Carbon, root login",
+            "firmware": "OpenCentauri COSMOS 26.10.1",
+            "helixscreen": "none (after cc1_remove from 1.2.0-alpha.8) -> v1.1.4 (installer bd7b46d, staging list)",
+            "recipe": "cc1_install",
+            "behavior_sha256": "2e4b490fd6882fabf9533d64cb387b28aeb163671a01f66c0d5a2362db27ab7e"
+          },
+          {
+            "date": "2026-12-16",
+            "printer": "Elegoo Centauri Carbon, root login",
+            "firmware": "OpenCentauri COSMOS 26.10.1",
+            "helixscreen": "v1.1.4, up to date, nothing written (installer bd7b46d, staging list)",
+            "recipe": "cc1_update",
+            "behavior_sha256": "b944c385eeee60449d46b96f5a755ffa298982b24a08be193bbf7cc17e25eba1"
+          }
+        ]
+      }
     },
     {
       "id": "flashforge_creator5_reforge",
@@ -1213,6 +1255,191 @@
           "cfg"
         ],
         "commits": true
+      }
+    ],
+    "cc1_install": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/init.d/helixscreen && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "dry_run": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "commits": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-cc1/"
+      }
+    ],
+    "cc1_update": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/init.d/helixscreen && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "require",
+        "fact": "helix_installed",
+        "equals": "true",
+        "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
+        "doc": "https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "update": true,
+        "dry_run": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "update": true,
+        "commits": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-cc1/"
+      }
+    ],
+    "cc1_restore": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from the printer. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/user-resource"
+      }
+    ],
+    "cc1_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from the printer, then restarts it so COSMOS starts its screen. The guide explains what the printer shows afterward: https://helixscreen.org/guide/install-cc1/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "cc1",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/user-resource"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 600,
+        "message": "The printer is restarting so the screen COSMOS chooses starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-cc1/",
+        "expected_s": 120
+      }
+    ],
+    "cc1_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        },
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/helixscreen"
+          ]
+        }
+      }
+    ],
+    "cc1_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        }
       }
     ]
   }
