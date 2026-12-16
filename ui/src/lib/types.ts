@@ -194,6 +194,10 @@ export interface RunInfo {
   done_kind: DoneKind | null;
   /** The name the printer's own system goes by, as on its picker card. */
   host_name: string | null;
+  /** The model the printer database named it on the card the run started from. */
+  model: string | null;
+  /** That card's pictures to try in turn, then the run's printer's own. */
+  photos: string[];
   /** The version a finished update installed; null for a first install. */
   updated_to: string | null;
   /** Lines the finish screen adds about what the run kept for the user. */

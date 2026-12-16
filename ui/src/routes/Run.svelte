@@ -27,7 +27,7 @@
     usuallyText,
   } from "../lib/text";
   import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
-  import { nameLines } from "../lib/candidates";
+  import { runHeading } from "../lib/candidates";
   import { canStop } from "../lib/runs";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
@@ -191,9 +191,10 @@
 
 <div class="run">
   {#if run}
-    {@const named = nameLines(run.printer_name, run.host_name)}
+    {@const named = runHeading(run)}
     <header class="strip">
-      <div>
+      <PrinterTile photos={run.photos} name={named.subtitle ?? named.title} size={64} />
+      <div class="who">
         <div class="printer">{named.title}</div>
         {#if named.subtitle}<div class="muted">{named.subtitle}</div>{/if}
         {#if run.total_steps > 0 && ev?.event !== "done"}
@@ -623,9 +624,12 @@
   }
   .strip {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    gap: 1.5rem;
+    gap: 1rem;
+  }
+  .who {
+    flex: 1;
+    min-width: 0;
   }
   .printer {
     font-weight: 700;

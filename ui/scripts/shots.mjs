@@ -144,7 +144,7 @@ const shots = [
   ["sudo-password", "sudo", async (p) => (await install(p), p.getByText("Your printer needs your password").waitFor())],
   ["choose-drive", "drive", async (p) => (await install(p), p.waitForSelector(".drive"))],
   ["choose-drive-empty", "drive_empty", async (p) => (await install(p), p.getByText("Check again").waitFor())],
-  ["progress", "progress", async (p) => (await install(p), p.waitForSelector(".bar"))],
+  ["progress", "progress", async (p) => (await install(p), await p.waitForSelector(".bar"), p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
   ["done", "done", async (p) => (await install(p), p.getByText("HelixScreen is installed").waitFor())],
   ["done-kept", "done_kept", async (p) => (await install(p), p.getByText("were kept").waitFor())],
   ["done-kept-short", "done_kept_short", async (p) => (await install(p), p.getByText("set aside").waitFor())],

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
-import type { CandidateView, PrinterView } from "./types";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, runHeading, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import type { CandidateView, PrinterView, RunInfo } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
   key: "k",
@@ -273,5 +273,22 @@ describe("the removal line on a card", () => {
   it("says what the printer goes back to when the printer list says", () => {
     expect(removeLine("QIDI's own screen")).toBe("Removing it backs up the printer, then puts back QIDI's own screen.");
     expect(removeLine(null)).toBe("Removing it backs up the printer first.");
+  });
+});
+
+describe("runHeading", () => {
+  const run = (over: Partial<RunInfo>) =>
+    ({ printer_name: "Klipper host", host_name: null, model: null, photos: [], ...over }) as RunInfo;
+
+  it("names the run by the model its card showed, under the printer's own name", () => {
+    expect(runHeading(run({ model: "Voron 2.4", host_name: "bigtreetech-cb1" }))).toEqual({
+      title: "bigtreetech-cb1",
+      subtitle: "Voron 2.4",
+    });
+    expect(runHeading(run({ model: "Voron 2.4" }))).toEqual({ title: "Voron 2.4", subtitle: null });
+  });
+
+  it("names it by the printer the run is for when the card named no model", () => {
+    expect(runHeading(run({ host_name: "mainsailos" }))).toEqual({ title: "mainsailos", subtitle: "Klipper host" });
   });
 });

@@ -152,7 +152,9 @@ const found: CandidateView[] = [
     address: "192.168.1.64",
     connection: "network",
     name: "Raspberry Pi with Klipper",
-    photo: null,
+    photo: "printers/voron-v0.png",
+    photos: ["printers/voron-v0.png"],
+    model: "Voron 0.2",
     printer_id: "pi",
     status: "ready",
     answered: true,
@@ -288,6 +290,8 @@ const klipperHost = {
   printer_name: "Raspberry Pi with Klipper",
   address: "192.168.1.163",
   host_name: "helixpi",
+  model: null,
+  photos: ["printers/generic-corexy.png"],
   guide: "https://helixscreen.org/installation/",
 };
 
@@ -295,6 +299,8 @@ const ktouchRun = {
   printer_name: "BTT K-Touch",
   address: "/dev/ttyUSB0",
   host_name: null,
+  model: null,
+  photos: [],
   guide: "https://helixscreen.org/1.1/guide/install-esp32/",
 };
 
@@ -311,6 +317,8 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   done_note: null,
   done_kind: null,
   host_name: "k1-printer",
+  model: "Creality K1",
+  photos: ["printers/creality-k1.png"],
   updated_to: null,
   finish_notes: [],
   set_aside: null,
@@ -330,6 +338,8 @@ const q2Run = {
   printer_name: "QIDI Q2",
   address: "192.168.1.61",
   host_name: "linaro-alip",
+  model: null,
+  photos: ["printers/qidi-q2.png"],
   guide: "https://helixscreen.org/guide/install-qidi/",
 };
 

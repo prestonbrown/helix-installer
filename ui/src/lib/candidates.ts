@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the picker says about each printer it found, by how it is reached and what it runs.
 import { sentence } from "./text";
-import type { CandidateView, PrinterView } from "./types";
+import type { CandidateView, PrinterView, RunInfo } from "./types";
 
 /** Where the candidate is: its network address, or the USB port a screen is plugged into. */
 export function whereLine(c: CandidateView): string {
@@ -72,6 +72,12 @@ export function cardSubtitle(c: CandidateView): string | null {
 export function nameLines(displayName: string, hostName: string | null): { title: string; subtitle: string | null } {
   const own = hostTitle(hostName);
   return own === null ? { title: displayName, subtitle: null } : { title: own, subtitle: displayName };
+}
+
+/** The run's header names the printer as its card did: the model the printer database named
+ * when there is one, else the printer the run is for. */
+export function runHeading(run: RunInfo): { title: string; subtitle: string | null } {
+  return nameLines(run.model ?? run.printer_name, run.host_name);
 }
 
 /** What a card says about a printer the installer turns away: that it can't, and why. */
