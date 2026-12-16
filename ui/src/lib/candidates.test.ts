@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -220,6 +220,30 @@ describe("manualNext", () => {
       expect(next.kind).toBe("need_address");
       expect(next.kind === "need_address" && next.message).toMatch(/address/);
     }
+  });
+});
+
+describe("modelOffer", () => {
+  const model = (id: string, name: string): PrinterView => ({ id, name, photo: null, verified: null, usb_only: false, address_hint: null });
+  const k1c = model("k1c", "Creality K1C");
+  const ad5m = model("ad5m", "FlashForge Adventurer 5M");
+  const k2 = model("k2", "Creality K2");
+  const printers = [k1c, ad5m, k2];
+  it("offers the model the printer answered as", () => {
+    expect(modelOffer(candidate({ status: "ready", printer_id: "k1c" }), "ad5m", printers)).toEqual([k1c]);
+  });
+  it("offers the other models a printer that could be several might be", () => {
+    expect(modelOffer(candidate({ status: "choose", printer_id: null, choices: [k1c, ad5m, k2] }), "ad5m", printers)).toEqual([k1c, k2]);
+  });
+  it("offers nothing when the answer names nothing else", () => {
+    expect(modelOffer(candidate({ status: "ready", printer_id: "ad5m" }), "ad5m", printers)).toEqual([]);
+    expect(modelOffer(candidate({ status: "no_answer", printer_id: null }), "ad5m", printers)).toEqual([]);
+    expect(modelOffer(candidate({ status: "unsupported", printer_id: "k1c" }), "ad5m", printers)).toEqual([]);
+  });
+  it("names every model it offers", () => {
+    const line = modelOfferLine([k1c, k2]);
+    expect(line).toContain("Creality K1C");
+    expect(line).toContain("Creality K2");
   });
 });
 

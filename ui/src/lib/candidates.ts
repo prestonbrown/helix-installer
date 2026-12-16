@@ -145,6 +145,24 @@ export function manualNext(model: string | null, address: string): ManualNext {
   return model ? { kind: "start", model } : { kind: "probe" };
 }
 
+/** The models to offer in place of the one picked, from what the printer at the typed address
+ * answered: the model it was identified as, or the models it could be. Empty when its answer
+ * names nothing else to try. */
+export function modelOffer(c: CandidateView, picked: string, printers: PrinterView[]): PrinterView[] {
+  if (c.status === "ready" && c.printer_id && c.printer_id !== picked) {
+    return printers.filter((p) => p.id === c.printer_id);
+  }
+  if (c.status === "choose") return c.choices.filter((p) => p.id !== picked);
+  return [];
+}
+
+/** The line that offers `models` in place of the one picked. */
+export function modelOfferLine(models: PrinterView[]): string {
+  const names = models.map((p) => p.name);
+  const list = names.length < 3 ? names.join(" or ") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  return `It looks like ${list.match(/^[AEIOU]/) ? "an" : "a"} ${list}.`;
+}
+
 /** The line under the address field: where this model shows its address, or where printers
  * usually do. */
 export function addressHelp(model: PrinterView | undefined): string {

@@ -951,7 +951,15 @@ export function install(): void {
         const list = text.startsWith("10.9.") ? [] : [found[0], forgex];
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));
       }
-      case "start_run":
+      case "start_run": {
+        // A typed address answers as a Creality K1: another model picked for it is refused.
+        const typed = /^\d+\.\d+\.\d+\.\d+$/.test(String(a.candidateKey)) && !found.some((f) => f.key === a.candidateKey);
+        if (typed && a.printerId && a.printerId !== found[0].printer_id) {
+          const name = printers.find((p) => p.id === a.printerId)?.name ?? String(a.printerId);
+          throw { kind: "unsupported", message: `this printer answers as a different model, not ${name}`, doc: null };
+        }
+        return "run-mock";
+      }
       case "start_task":
         return "run-mock";
       case "advance": {

@@ -277,6 +277,18 @@ const shots = [
       await p.getByText("At 192.168.1.99").waitFor();
     },
   ],
+  [
+    "picker-manual-wrong-model",
+    "picker",
+    async (p) => {
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByRole("radio", { name: /FlashForge Adventurer 5M/ }).click();
+      await p.getByPlaceholder("192.168.1.50").fill("192.168.30.182");
+      await p.getByRole("button", { name: "Continue" }).click();
+      await p.getByRole("button", { name: /^Use / }).waitFor();
+    },
+  ],
   ["no-printer-list", "no_list", async (p) => p.getByText("Can't load the printer list").waitFor()],
 ];
 

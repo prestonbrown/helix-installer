@@ -11,6 +11,8 @@
     emptyLines,
     manualModels,
     manualNext,
+    modelOffer,
+    modelOfferLine,
     noAnswerLines,
     readyLine,
     removeLine,
@@ -40,6 +42,12 @@
   const manual = $derived(manualModels(session.printers));
   let address = $state("");
   let addressError = $state<string | null>(null);
+  /** What Continue ran into, and the models the printer's own answer suggests instead. Both show
+   * beside the Continue button, where the user is when it fails. */
+  let continueError = $state<ApiError | null>(null);
+  let continueOffer = $state<{ key: string; models: PrinterView[] } | null>(null);
+  /** A network search that failed for a reason other than what was typed. */
+  let networkFailure = $state<ApiError | null>(null);
   let network = $state("");
   let networkError = $state<string | null>(null);
   /** The network last searched when nothing on it answered. */
@@ -116,14 +124,18 @@
   async function startManual() {
     error = null;
     addressError = null;
+    continueError = null;
+    continueOffer = null;
     const next = manualNext(model, address);
     if (next.kind === "need_address") {
       addressError = next.message;
       return;
     }
     busy = "manual";
+    let probed: CandidateView | null = null;
     try {
       const c = await api.addManualHost(address.trim());
+      probed = c;
       if (next.kind === "start") {
         onstart(await api.startRun(c.key, next.model));
         return;
@@ -135,7 +147,26 @@
     } catch (e) {
       const err = e as ApiError;
       if (err.kind === "not_an_address") addressError = err.message;
-      else error = err;
+      else {
+        continueError = err;
+        const models = probed && model ? modelOffer(probed, model, session.printers) : [];
+        if (probed && models.length > 0) continueOffer = { key: probed.key, models };
+      }
+    } finally {
+      busy = null;
+    }
+  }
+
+  /** Starts the printer at the typed address as `printerId`, the model its answer suggested. */
+  async function useOffered(key: string, printerId: string) {
+    model = printerId;
+    continueError = null;
+    continueOffer = null;
+    busy = "manual";
+    try {
+      onstart(await api.startRun(key, printerId));
+    } catch (e) {
+      continueError = e as ApiError;
     } finally {
       busy = null;
     }
@@ -151,6 +182,7 @@
     busy = "network";
     error = null;
     networkError = null;
+    networkFailure = null;
     try {
       const typed = network.trim();
       const hits = await api.searchNetwork(typed);
@@ -163,7 +195,7 @@
       if (err.kind === "not_an_address") {
         networkError = "That doesn't look like a network. Type it like 192.168.30.0/24 or 192.168.30.x.";
       } else if (err.kind === "network_refused") networkError = err.message;
-      else error = err;
+      else networkFailure = err;
     } finally {
       busy = null;
     }
@@ -366,8 +398,6 @@
     <p class="muted">Type your printer's address. Pick its model too if you know it.</p>
   </header>
 
-  {#if error}{@render failure(error)}{/if}
-
   <h2>1. Your printer's model</h2>
   <div class="models" role="radiogroup" aria-label="Printer model">
     {#each manual.models as p (p.id)}
@@ -391,7 +421,6 @@
     <span class="visually-hidden">Printer address</span>
     <input type="text" inputmode="decimal" placeholder="192.168.1.50" bind:value={address} />
   </label>
-  {#if addressError}<p class="field-error" role="alert">{addressError}</p>{/if}
   <p class="muted small">{addressHelp(manual.models.find((p) => p.id === model))}</p>
 
   <h2 class="second">Or search a network</h2>
@@ -407,12 +436,28 @@
     <button disabled={!network.trim() || busy !== null} onclick={searchNetwork}>Search this network</button>
   </div>
   {#if networkError}<p class="field-error" role="alert">{networkError}</p>{/if}
+  {#if networkFailure}{@render failure(networkFailure)}{/if}
   <ul class="muted small net-rules">
     <li>Only home and office networks can be searched.</li>
     <li>It looks at one network of up to 254 addresses.</li>
   </ul>
 
   <div class="actions sticky">
+    {#if addressError || continueError}
+      <div class="manual-feedback">
+        {#if addressError}<p class="field-error" role="alert">{addressError}</p>{/if}
+        {#if continueError}{@render failure(continueError)}{/if}
+        {#if continueOffer}
+          {@const offer = continueOffer}
+          <div class="manual-offer">
+            <p>{modelOfferLine(offer.models)}</p>
+            {#each offer.models as p (p.id)}
+              <button disabled={busy !== null} onclick={() => useOffered(offer.key, p.id)}>Use {p.name}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
     <button
       class="primary"
       disabled={busy !== null}
@@ -602,6 +647,22 @@
   .field-error {
     color: var(--danger);
     font-weight: 600;
+  }
+  .manual-feedback {
+    flex-basis: 100%;
+  }
+  .manual-feedback .notice {
+    margin: 0;
+  }
+  .manual-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+  }
+  .manual-offer p {
+    margin: 0;
   }
   .tips {
     margin: 0.25rem 0 0;
