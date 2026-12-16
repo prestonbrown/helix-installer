@@ -2262,3 +2262,69 @@ async fn a_self_committing_step_that_stopped_before_its_commit_is_not_called_may
         e => panic!("a retry should run the step again, not ask: {e:?}"),
     }
 }
+
+/// A run on `recipe` of `switching_manifest("helix_installed")` whose discovery saw HelixScreen
+/// in Moonraker's service list, and whose SSH probe answers `answer`.
+fn listed_as_installed_run(recipe: &str, answer: &str) -> Runner {
+    let f = Fakes::new();
+    f.ssh.accept(ADDR, "root", PASSWORD);
+    f.ssh.on_command("probe", out(answer));
+    let facts = json!({
+        "model": "K1",
+        "has_moonraker": true,
+        "helix_installed": true,
+        "services": ["klipper", "moonraker", "helixscreen"]
+    });
+    let state = RunState::new(
+        "run1",
+        "k1",
+        recipe,
+        Host::new(ADDR),
+        serde_json::from_value(facts).unwrap(),
+    );
+    Runner::new(f.env(), switching_manifest("helix_installed"), state)
+        .with_handler("ssh_login", Arc::new(TestLogin))
+}
+
+#[tokio::test]
+async fn a_probe_that_cannot_find_a_listed_install_refuses_without_claiming_it_is_missing() {
+    let mut r = listed_as_installed_run("update", "no\n");
+    match settle(&mut r, None).await {
+        Event::Refused { doc, reason, .. } => {
+            assert_eq!(doc, PRINTER_DOC);
+            assert!(
+                reason.contains("reported HelixScreen as installed when it was found")
+                    && reason.contains("Creality K1"),
+                "{reason}"
+            );
+            assert!(!reason.contains("not installed"), "{reason}");
+        }
+        e => panic!("expected a refusal, got {e:?}"),
+    }
+    assert_eq!(
+        r.state().recipe_id,
+        "update",
+        "no switch to the install recipe"
+    );
+    assert!(!r.state().committed);
+    let log = &r.state().log;
+    assert!(
+        log.iter().any(|e| e.text.contains("service list")
+            && e.text.contains("probe")
+            && e.text.contains("true")
+            && e.text.contains("false")),
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_probe_that_finds_a_listed_install_goes_on() {
+    let mut r = listed_as_installed_run("update", "yes\n");
+    assert_eq!(info_text(&settle(&mut r, None).await), "Update");
+}
+
+#[tokio::test]
+async fn a_restore_of_a_listed_install_is_not_held_to_the_probe() {
+    let mut r = listed_as_installed_run("restore", "no\n");
+    assert_eq!(info_text(&settle(&mut r, None).await), "Restore");
+}
