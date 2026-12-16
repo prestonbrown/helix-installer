@@ -195,6 +195,31 @@ class Build(unittest.TestCase):
         self.assertEqual(k1["backup"], [{"when": {"cpu_arch": "mips"}, "recipe": "k1_back_up"}])
         self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore", "k1_back_up"})
 
+    def with_two_removals(self):
+        st = self.with_tasks()
+        k1 = st["printers"][0]
+        k1["remove"] = [
+            {"when": {"cpu_arch": "mips"}, "recipe": "k1_remove"},
+            {"when": {"cpu_arch": "aarch64"}, "recipe": "k1_other_remove"},
+        ]
+        k1["restores_to"] = {"k1_remove": "the screen it had before", "k1_other_remove": "another screen"}
+        st["recipes"]["k1_other_remove"] = [{"type": "ssh_run", "command": "true", "timeout_s": 5, "commits": True}]
+        return st
+
+    def test_a_task_published_by_recipe_keeps_only_those_choices(self):
+        s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": {"remove": ["k1_remove"]}})
+        m = pm.build(self.with_two_removals(), s, images())
+        k1 = m["printers"][0]
+        self.assertEqual(k1["remove"], [{"when": {"cpu_arch": "mips"}, "recipe": "k1_remove"}])
+        self.assertEqual(k1["restores_to"], {"k1_remove": "the screen it had before"})
+        self.assertNotIn("backup", k1)
+        self.assertEqual(set(m["recipes"]), {"k1_update", "k1_restore", "k1_remove"})
+
+    def test_a_task_published_by_recipe_takes_a_single_recipe_task_whole(self):
+        s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": {"restore_backup": ["k1_put_back"]}})
+        m = pm.build(self.with_tasks(), s, images())
+        self.assertEqual(m["printers"][0]["restore_backup"], "k1_put_back")
+
     def test_a_printer_published_as_refused_has_no_tasks(self):
         m = pm.build(self.with_tasks(), spec(k1={"refuse": True}), images())
         for key in ("remove", "restores_to", "restore_backup", "backup"):
@@ -217,6 +242,15 @@ class Build(unittest.TestCase):
         ]:
             with self.subTest(bad=bad), self.assertRaises(pm.SpecError):
                 pm.build(staging(), bad, images())
+        for bad in [
+            {"remove": ["k1_nope"]},
+            {"remove": []},
+            {"uninstall": ["k1_remove"]},
+            {"backup": ["k1_remove"]},
+        ]:
+            s = spec(k1={"recipes": ["k1_update"], "verified": VERIFIED, "tasks": bad})
+            with self.subTest(bad=bad), self.assertRaises(pm.SpecError):
+                pm.build(self.with_two_removals(), s, images())
 
 
 class ShippedPhotos(unittest.TestCase):
