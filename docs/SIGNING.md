@@ -80,7 +80,8 @@ gh variable set MANIFEST_PUBLISH_ENABLED --body true -R prestonbrown/helix-insta
 ## 6. Publish
 
 Merge to `main`, approve the `manifest-publish` deployment when GitHub asks. The job writes
-`installer/manifest.json`, `installer/manifest.json.minisig` and `installer/img/`. The app
+`installer/manifest.json`, `installer/manifest.json.minisig`, `installer/img/`, and
+`installer/printer_database.json` with its `.minisig`, signed with the same key. The app
 fetches `https://releases.helixscreen.org/installer/manifest.json`; set
 `HELIX_INSTALLER_MANIFEST` to point a development build elsewhere.
 
