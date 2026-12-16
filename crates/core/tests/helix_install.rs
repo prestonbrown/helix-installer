@@ -3040,10 +3040,10 @@ fn installer_calls(f: &Fakes) -> Vec<String> {
     calls.filter(|c| c.starts_with("sh '")).collect()
 }
 
-/// The steps that send a whole installer or update: nothing goes out during a print, the retry
-/// after it does, and a dry run, which changes nothing, is not held back.
+/// The steps that send a whole installer or update, or run its dry run: nothing is copied to or
+/// run on a printer that prints, and the retry after the print does.
 #[tokio::test]
-async fn no_install_removal_or_update_starts_during_a_print() {
+async fn no_install_removal_update_or_dry_run_starts_during_a_print() {
     let step = |extra: Value| {
         let mut s = json!({"type": "helix_install", "platform": "k1", "commits": true});
         s.as_object_mut()
@@ -3051,32 +3051,97 @@ async fn no_install_removal_or_update_starts_during_a_print() {
             .extend(extra.as_object().unwrap().clone());
         json!([s])
     };
-    for recipe in [step(json!({})), step(json!({"uninstall": true}))] {
+    let cases = [
+        (step(json!({})), json!({})),
+        (step(json!({"uninstall": true})), json!({})),
+        (
+            step(json!({"update": true})),
+            json!({ "helix_version": "v1.1.0" }),
+        ),
+        (step(json!({"dry_run": true, "commits": false})), json!({})),
+    ];
+    for (recipe, facts) in cases {
         let f = Fakes::standard(&["k1"]);
         f.moonraker.set_json(ADDR, PRINT_STATS, doing("printing"));
-        let mut r = f.runner("root", recipe.clone(), json!({}));
+        let mut r = f.runner("root", recipe.clone(), facts);
         let (ev, _) = settle(&mut r).await;
         assert!(
             matches!(&ev, Event::Failed { committed: false, reason, .. }
                 if reason.contains("the printer is printing")),
             "{recipe}: {ev:?}"
         );
-        assert!(installer_calls(&f).is_empty(), "{recipe}");
+        assert!(
+            f.ssh.uploads().is_empty(),
+            "{recipe}: {:?}",
+            f.ssh.uploads()
+        );
+        let ran: Vec<String> = f
+            .ssh
+            .commands()
+            .into_iter()
+            .filter(|c| !c.contains("print_stats"))
+            .collect();
+        assert!(ran.is_empty(), "{recipe}: {ran:?}");
 
         f.moonraker.set_json(ADDR, PRINT_STATS, doing("complete"));
         f.ssh.script_job(vec![("", Some(1))]);
         settle(&mut r).await;
         assert_eq!(installer_calls(&f).len(), 1, "{recipe}");
     }
+}
 
-    let f = Fakes::standard(&["k1"]);
-    f.moonraker.set_json(ADDR, PRINT_STATS, doing("printing"));
-    f.ssh.script_job(vec![("", Some(0))]);
-    let dry = json!([{"type": "helix_install", "platform": "k1", "dry_run": true}]);
-    let mut r = f.runner("root", dry, json!({}));
-    settle(&mut r).await;
-    assert_eq!(installer_calls(&f).len(), 1);
+/// A print that starts after the dry run sent the files still stops the install, at its start
+/// or at its launch, and the files this run sent are taken off the printer again.
+#[tokio::test]
+async fn a_print_started_after_the_dry_run_stops_the_install_and_removes_the_files() {
+    // Print checks answered in turn: the dry run's, then the install's before it prepares,
+    // then the install's at its launch.
+    for checks in [
+        vec!["standby", "printing"],
+        vec!["standby", "standby", "printing"],
+    ] {
+        let f = Fakes::standard(&["ad5m"]);
+        f.moonraker.script_json(
+            ADDR,
+            PRINT_STATS,
+            checks.iter().map(|s| Some(doing(s))).collect(),
+        );
+        f.ssh.script_job(vec![
+            (&pl(&["platform", "ad5m"]), None),
+            (&pl(&["result", "ok"]), Some(0)),
+        ]);
+        let steps = json!([
+            { "type": "helix_install", "platform": "ad5m", "dir": "/data", "dry_run": true },
+            { "type": "helix_install", "platform": "ad5m", "dir": "/data", "commits": true }
+        ]);
+        let mut r = f.runner("root", steps, json!({}));
+        let (ev, _) = settle(&mut r).await;
+        assert!(
+            matches!(&ev, Event::Failed { committed: false, reason, .. }
+                if reason.contains("the printer is printing")),
+            "{checks:?}: {ev:?}"
+        );
+        assert_eq!(
+            installer_calls(&f).len(),
+            1,
+            "{checks:?}: only the dry run ran"
+        );
+        let sent: Vec<String> = f.ssh.uploads().into_iter().map(|(p, _)| p).collect();
+        assert!(sent.contains(&"/data/install.sh".to_string()), "{sent:?}");
+        let commands = f.ssh.commands();
+        for path in &sent {
+            assert!(
+                commands
+                    .iter()
+                    .any(|c| c.starts_with("rm -f ") && c.contains(&format!("'{path}'"))),
+                "{checks:?}: {path} left on the printer: {commands:?}"
+            );
+        }
+    }
+}
 
+#[tokio::test]
+async fn a_moonraker_update_is_not_sent_during_a_print() {
     let f = Fakes::standard(&[]);
     f.moonraker.set_json(ADDR, PRINT_STATS, doing("printing"));
     let update = json!([{"type": "moonraker_update", "name": "helixscreen", "commits": true}]);

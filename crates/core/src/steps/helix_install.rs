@@ -119,9 +119,10 @@ pub async fn run(
     }
     let prepared = ctx.session.prepared_install.take();
     if let Some(prepared) = prepared.filter(|p| p.step == ctx.step) {
-        // install.sh restarts services, and some removals restart the printer.
+        // install.sh restarts services, and some removals restart the printer: a print that
+        // started since the check below stops the launch too.
         if !run.dry_run {
-            if let Some(refused) = printing::refuse_while_printing(ctx).await {
+            if let Some(refused) = refuse_while_printing(ctx).await {
                 return refused;
             }
         }
@@ -140,6 +141,11 @@ pub async fn run(
             (false, _) => "install",
         };
         return progress(format!("Preparing to {verb} HelixScreen"), None);
+    }
+    // Nothing is read from, copied to or run on a printer that prints, a dry run included:
+    // the copy and install.sh load a small printer enough to spoil the print.
+    if let Some(refused) = refuse_while_printing(ctx).await {
+        return refused;
     }
     // The run-wide override (testing, beta testers) wins over the recipe.
     let pinned = ctx.channel_override.or(channel);
@@ -642,6 +648,14 @@ async fn remote_matches(
         .and_then(|l| l.split_whitespace().next())
         .map(str::to_ascii_lowercase);
     out.exit == 0 && got_size == Some(size) && got_sha.as_deref() == Some(sha256)
+}
+
+/// `printing::refuse_while_printing`, with every file this run sent removed before the refusal,
+/// so a printer that prints is left as the run found it.
+async fn refuse_while_printing(ctx: &mut StepCtx<'_>) -> Option<StepOutcome> {
+    let refused = printing::refuse_while_printing(ctx).await?;
+    remove_uploaded(ctx).await;
+    Some(refused)
 }
 
 /// Removes the exact files this run uploaded. A failure is logged, never a step failure.
