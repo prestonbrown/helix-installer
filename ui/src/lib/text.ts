@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Wording the screens share, keyed by the manifest step type the engine reports.
-import type { Choice, DoneKind, FinishNote, RunTask } from "./types";
+import type { Busy, BusyAmount, Choice, DoneKind, FinishNote, RunTask, SearchView, StageKind } from "./types";
 
 const STEP_LABELS: Record<string, string> = {
   info: "Getting ready",
@@ -254,4 +254,50 @@ const kTileLabelChars = 40;
  * none has a picture and at least one is a sentence too long for a tile. */
 export function answersAsList(choices: Choice[]): boolean {
   return !choices.some((c) => c.image) && choices.some((c) => c.label.length > kTileLabelChars);
+}
+
+/** Every run stage's name on the run screen. The engine decides the stages; this is the only
+ * place they are worded. */
+export const STAGE_LABELS: Record<StageKind, string> = {
+  connect: "Connect to your printer",
+  back_up: "Back up your printer",
+  restore: "Restore your backup",
+  download: "Download HelixScreen",
+  send: "Send it to your printer",
+  check: "Check your printer",
+  install: "Install HelixScreen",
+  update: "Update HelixScreen",
+  remove: "Remove HelixScreen",
+  restart: "Restart your printer",
+  start: "Start HelixScreen",
+  wait: "Wait for your printer",
+  stick: "Copy files to the USB stick",
+  flash: "Write HelixScreen to the screen",
+};
+
+/** The busy screen's heading: what the engine says it is doing, else the current stage. */
+export function busyHeading(busy: Busy): string {
+  if (busy.doing) return busy.doing;
+  const current = busy.stages.find((s) => s.state === "current");
+  return current ? STAGE_LABELS[current.kind] : "Working";
+}
+
+/** A measured amount in the user's words. */
+export function amountText(a: BusyAmount): string {
+  if (a.unit === "bytes") return `${formatBytes(a.done)} of ${formatBytes(a.total)}`;
+  if (a.unit === "files") return `${a.done} of ${a.total} files`;
+  return `Step ${a.done} of ${a.total}`;
+}
+
+/** How far a search for printers has got, in one line. */
+export function searchLine(v: SearchView): string {
+  if (v.stage === "asking") {
+    if (v.answered === 0) return "Nothing answered on that network.";
+    return v.answered === 1
+      ? "Asking the one address that answered what it is"
+      : `Asking the ${v.answered} addresses that answered what they are`;
+  }
+  if (v.addresses === 0) return "Looking for printers";
+  const answered = v.answered === 1 ? "1 answered" : `${v.answered} answered`;
+  return `${v.tried} of ${v.addresses} addresses tried, ${answered}`;
 }

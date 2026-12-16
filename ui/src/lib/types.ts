@@ -165,7 +165,7 @@ export type RunEvent =
       title: string;
       detail: string | null;
       fraction: number | null;
-      /** PROTOTYPE: the busy view the core classifies; absent from engines that predate it. */
+      /** What the run is busy with; every progress event the engine sends carries one. */
       busy?: Busy;
     }
   | { event: "done" }
@@ -252,13 +252,30 @@ export type Input =
   | { input: "cancel" };
 
 /** One stage of a run as the user sees it: several engine steps (sign in, probes, checks) can
- * make up one stage. `kind` names it; the UI words it. */
+ * make up one stage, and one step can pass through several. The engine decides the kind; the
+ * UI words it (`STAGE_LABELS`). */
+export type StageKind =
+  | "connect"
+  | "back_up"
+  | "restore"
+  | "download"
+  | "send"
+  | "check"
+  | "install"
+  | "update"
+  | "remove"
+  | "restart"
+  | "start"
+  | "wait"
+  | "stick"
+  | "flash";
+
 export interface BusyStage {
-  kind: "connect" | "check" | "back_up" | "download" | "send" | "install" | "restart";
+  kind: StageKind;
   state: "done" | "current" | "to_come";
 }
 
-/** A measured amount: the bar is drawn only when the engine has one. */
+/** A measured amount: a bar is drawn only when the engine sends one. */
 export interface BusyAmount {
   done: number;
   total: number;
@@ -267,13 +284,23 @@ export interface BusyAmount {
 
 export interface Busy {
   stages: BusyStage[];
-  /** What is happening now, as one line the user can read. */
-  doing: string;
-  /** The latest line the printer printed, for waits with no amount. */
+  /** What is happening now; null when the step has not said and the stage name is all there is. */
+  doing: string | null;
+  /** The latest thing the printer reported doing. */
   activity: string | null;
   amount: BusyAmount | null;
-  /** When the current stage began, on the engine's clock. */
+  /** When the current stage began, in seconds since the epoch. */
   since_unix: number;
-  /** How long this stage usually takes, from timed runs on real printers; null when unknown. */
+  /** How long the current stage usually takes, from timed runs on real printers. */
   usually_s: number | null;
+}
+
+/** How far a search for printers has got. */
+export interface SearchView {
+  stage: "looking" | "asking";
+  addresses: number;
+  tried: number;
+  answered: number;
+  asked: number;
+  since_unix: number;
 }

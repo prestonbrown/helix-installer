@@ -1439,6 +1439,7 @@ async fn copy(
     hold_moonraker(ctx, spec, job.holds_moonraker(), Vec::new(), None);
     match ticked {
         Ok(Tick::Working { fraction, detail }) => {
+            ctx.live.amount(Some(job.amount()));
             ctx.session.backup = Some(State::Copying(Box::new(job)));
             StepOutcome::Progress {
                 title: "Backing up the printer".into(),
@@ -2136,6 +2137,7 @@ async fn write_back(
     );
     match ticked {
         Ok(Some((fraction, detail))) => {
+            ctx.live.amount(Some(job.amount()));
             ctx.session.backup = Some(State::Restoring(Box::new(job)));
             StepOutcome::Progress {
                 title: "Writing the backup back to the printer".into(),

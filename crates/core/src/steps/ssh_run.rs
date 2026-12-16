@@ -9,6 +9,9 @@ use crate::runner::Input;
 use crate::transport::TransportError;
 use std::time::Duration;
 
+/// The run screen's line for a command whose recipe does not say what it does.
+const GENERIC_TITLE: &str = "Running a command on the printer";
+
 /// `command` comes from the signed manifest only. `timeout_s` bounds how long the command may
 /// print nothing, not how long it may run. Nothing is sent to a printer that is printing: the
 /// commands recipes run restart it or replace its firmware.
@@ -16,15 +19,17 @@ pub async fn run(
     ctx: &mut StepCtx<'_>,
     command: &str,
     timeout_s: u64,
+    label: Option<&str>,
     input: Option<Input>,
 ) -> StepOutcome {
+    let title = label.unwrap_or(GENERIC_TITLE);
     if let Some(ask) = ctx.need_login(input).await {
         return ask;
     }
     let Some(running) = ctx.job.clone() else {
         if ctx.calls == 0 {
             return StepOutcome::Progress {
-                title: "Running a command on the printer".into(),
+                title: title.into(),
                 detail: None,
                 fraction: None,
             };
@@ -45,7 +50,7 @@ pub async fn run(
             Ok(j) => {
                 *ctx.job = Some(j);
                 StepOutcome::Progress {
-                    title: "Running a command on the printer".into(),
+                    title: title.into(),
                     detail: None,
                     fraction: None,
                 }
@@ -83,7 +88,7 @@ pub async fn run(
             "the command printed nothing for {timeout_s} seconds{tail}"
         )),
         Followed::Event => StepOutcome::Progress {
-            title: "Running a command on the printer".into(),
+            title: title.into(),
             detail: None,
             fraction: None,
         },

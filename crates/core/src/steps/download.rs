@@ -87,7 +87,11 @@ pub async fn run(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
     let Some(dir) = ctx.cache_dir else {
         return StepOutcome::failed("no download cache directory is set");
     };
-    match fetch_artifact(ctx.env, a, dir, &|_, _| {}).await {
+    let live = ctx.live;
+    let report = |done: u64, total: Option<u64>| {
+        live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
+    };
+    match fetch_artifact(ctx.env, a, dir, &report).await {
         Ok(_) => StepOutcome::Done,
         Err(e) => StepOutcome::failed(format!("{name}: {e}")),
     }

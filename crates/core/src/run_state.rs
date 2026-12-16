@@ -112,6 +112,9 @@ pub struct RunState {
     /// (a removal or backup shared by all of them); the run is named by them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// When the stage the run screen shows as current began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_since: Option<crate::busy::StageSince>,
 }
 
 /// Moonraker stopped by a backup or restore, and how to start it again.
@@ -198,6 +201,7 @@ impl RunState {
             moonraker_stopped: None,
             kept_db: Vec::new(),
             models: Vec::new(),
+            stage_since: None,
         }
     }
 }

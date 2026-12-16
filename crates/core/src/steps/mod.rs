@@ -227,6 +227,8 @@ pub struct StepCtx<'a> {
     pub(crate) moonraker_stopped: &'a mut Option<crate::run_state::MoonrakerHold>,
     /// The database names this run's first restore kept (`RunState::kept_db`).
     pub(crate) kept_db: &'a mut Vec<String>,
+    /// What the run screen shows while this step runs; a long transfer reports into it.
+    pub live: &'a crate::busy::Live,
 }
 
 impl StepCtx<'_> {
@@ -482,6 +484,7 @@ pub(crate) struct Detached {
     session: Session,
     moonraker_stopped: Option<crate::run_state::MoonrakerHold>,
     kept_db: Vec<String>,
+    live: crate::busy::Live,
 }
 
 impl Detached {
@@ -518,6 +521,7 @@ impl Detached {
             session: &mut self.session,
             moonraker_stopped: &mut self.moonraker_stopped,
             kept_db: &mut self.kept_db,
+            live: &self.live,
         }
     }
 }
@@ -643,8 +647,11 @@ pub(crate) async fn run_builtin(
         Step::MoonrakerGcode { script, .. } => moonraker::gcode(ctx, script).await,
         Step::MoonrakerUpdate { name, .. } => moonraker::update(ctx, name).await,
         Step::SshRun {
-            command, timeout_s, ..
-        } => ssh_run::run(ctx, command, *timeout_s, input).await,
+            command,
+            timeout_s,
+            label,
+            ..
+        } => ssh_run::run(ctx, command, *timeout_s, label.as_deref(), input).await,
         Step::KeepGcodes {
             dir, into, restore, ..
         } => keep_gcodes::run(ctx, dir, into, *restore, input).await,

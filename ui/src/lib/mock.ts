@@ -8,6 +8,7 @@ import { setHandler } from "./mock-core";
 import type {
   Busy,
   BusyStage,
+  SearchView,
   AdvanceView,
   CandidateView,
   KeptBackup,
@@ -433,17 +434,6 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     },
     run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),
   },
-  restore_progress: {
-    event: {
-      event: "progress",
-      step: 1,
-      total: 2,
-      title: "Restoring your backup",
-      detail: "37 of 151 files, 50 MB of 1.3 GB",
-      fraction: 0.04,
-    },
-    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", committed: true, task: "restore_backup" }),
-  },
   moonraker_held: {
     event: {
       event: "failed",
@@ -678,37 +668,7 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     },
     run: run({ printer_name: "FlashForge Adventurer 5M", step: 4, total_steps: 10, step_kind: "write_stick" }),
   },
-  progress_wait: {
-    event: {
-      event: "progress",
-      step: 8,
-      total: 9,
-      title: "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-      detail: null,
-      fraction: null,
-    },
-    run: run({
-      printer_name: "FlashForge Adventurer 5M",
-      address: "192.168.1.62",
-      host_name: "ad5m",
-      step: 8,
-      step_kind: "wait_for",
-      expected_s: 240,
-      committed: true,
-    }),
-  },
-  ...busyProto(),
-  progress: {
-    event: {
-      event: "progress",
-      step: 7,
-      total: 9,
-      title: "Installing HelixScreen",
-      detail: "Step 3 of 6: Copying files to the printer",
-      fraction: 0.42,
-    },
-    run: run({ step: 7, step_kind: "helix_install", committed: true }),
-  },
+  ...busyScreens(),
   done: { event: { event: "done" }, run: run({ step: 9, step_kind: null, committed: true }) },
   done_kept: {
     event: { event: "done" },
@@ -823,6 +783,9 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
   },
 };
 
+/** How long a mock network search takes. */
+const SEARCH_MS = 6000;
+
 let unfinished: RunSummary[] = [
   {
     run_id: "run-mock",
@@ -903,6 +866,8 @@ export function install(): void {
   const screen = params.get("screen") ?? "picker";
   const staging = params.get("list") === "staging";
   let advanced = false;
+  /** When the running network search began; null when none runs. */
+  const searchStarted: { network: number | null; own: number | null } = { network: null, own: null };
   setHandler((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     switch (cmd) {
@@ -924,7 +889,15 @@ export function install(): void {
           picker_photos: withPhotos,
         };
         const list = lists[screen] ?? found;
-        return new Promise((resolve) => setTimeout(() => resolve(list), 300));
+        // picker_searching keeps the search running long enough to see its progress.
+        const ms = screen === "picker_searching" ? SEARCH_MS : 300;
+        searchStarted.own = Date.now();
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            searchStarted.own = null;
+            resolve(list);
+          }, ms),
+        );
       }
       case "unfinished_runs":
         return screen === "resume" ? unfinished : [];
@@ -952,8 +925,31 @@ export function install(): void {
           throw { kind: "not_an_address", message: `not a network: "${text}"`, doc: null };
         }
         const list = text.startsWith("10.9.") ? [] : [found[0], forgex];
-        return new Promise((resolve) => setTimeout(() => resolve(list), 300));
+        searchStarted.network = Date.now();
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            searchStarted.network = null;
+            resolve(list);
+          }, SEARCH_MS),
+        );
       }
+      case "search_progress": {
+        const started = a.network ? searchStarted.network : searchStarted.own;
+        if (started === null) return null;
+        // Knocks on 253 addresses through the search's first four fifths, then asks the two
+        // that answered.
+        const part = Math.min(1, (Date.now() - started) / (SEARCH_MS * 0.8));
+        return {
+          stage: part < 1 ? "looking" : "asking",
+          addresses: 253,
+          tried: Math.round(253 * part),
+          answered: part > 0.3 ? 2 : part > 0.1 ? 1 : 0,
+          asked: 0,
+          since_unix: Math.floor(started / 1000),
+        } satisfies SearchView;
+      }
+      case "run_busy":
+        return null;
       case "start_run": {
         // A typed address answers as a Creality K1: another model picked for it is refused.
         const typed = /^\d+\.\d+\.\d+\.\d+$/.test(String(a.candidateKey)) && !found.some((f) => f.key === a.candidateKey);
@@ -990,49 +986,75 @@ export function install(): void {
   });
 }
 
-/** PROTOTYPE screens for the busy view: a Creality K1C update at three points, with timings
- * from the lab runs (the K1 install itself 81-83 s over three runs; the AD5M restart wait
- * 68-69 s over four). */
-function busyProto() {
-  const k1c = run({ printer_name: "Creality K1C", step: 6, step_kind: "helix_install", committed: false });
-  const stages = (current: number, kinds: BusyStage["kind"][]): BusyStage[] =>
-    kinds.map((kind, i) => ({ kind, state: i < current ? "done" : i === current ? "current" : "to_come" }));
-  const update: BusyStage["kind"][] = ["connect", "check", "download", "send", "install", "restart"];
-  const at = (ago: number) => Math.floor(Date.now() / 1000) - ago;
-  const ev = (busy: Busy) => ({ event: "progress" as const, step: 6, total: 8, title: busy.doing, detail: null, fraction: null, busy });
+/** A progress event the way the engine sends it: `busy` is what the run screen shows. */
+function busyEvent(step: number, total: number, busy: Busy) {
+  return { event: "progress" as const, step, total, title: busy.doing ?? "", detail: null, fraction: null, busy };
+}
+
+function stages(current: number, kinds: BusyStage["kind"][]): BusyStage[] {
+  return kinds.map((kind, i) => ({ kind, state: i < current ? "done" : i === current ? "current" : "to_come" }));
+}
+
+/** A Creality K1C update downloading its release, and two more running screens, with timings
+ * from the lab runs: the K1 install itself took 81-83 s over three runs, the AD5M's restart
+ * wait 68-69 s over four. */
+function busyScreens() {
+  // Called while the screens table is built, before later module constants exist.
+  const secondsAgo = (s: number) => Math.floor(Date.now() / 1000) - s;
+  const k1cUpdate: BusyStage["kind"][] = ["connect", "download", "send", "check", "update", "start"];
+  const k1c = run({ printer_name: "Creality K1C", step: 5, total_steps: 8, step_kind: "helix_install", committed: false });
   return {
     busy_download: {
-      event: ev({
-        stages: stages(2, update),
-        doing: "Downloading HelixScreen 1.1.3",
+      event: busyEvent(5, 8, {
+        stages: stages(1, k1cUpdate),
+        doing: "Downloading HelixScreen 1.1.4",
         activity: null,
         amount: { done: 18_400_000, total: 31_200_000, unit: "bytes" },
-        since_unix: at(23),
+        since_unix: secondsAgo(23),
         usually_s: null,
       }),
       run: k1c,
     },
-    busy_install: {
-      event: ev({
-        stages: stages(4, update),
-        doing: "Installing HelixScreen 1.1.3",
-        activity: "Copying files to the printer",
+    progress: {
+      event: busyEvent(6, 8, {
+        stages: stages(4, k1cUpdate),
+        doing: "Updating HelixScreen 1.0.3 \u2192 1.1.4",
+        activity: "Setting up service",
         amount: { done: 3, total: 6, unit: "steps" },
-        since_unix: at(41),
+        since_unix: secondsAgo(41),
         usually_s: 82,
       }),
-      run: { ...k1c, step: 7, committed: true },
+      run: { ...k1c, step: 6, committed: true },
     },
-    busy_wait: {
-      event: ev({
-        stages: stages(6, ["connect", "check", "back_up", "download", "send", "install", "restart"]),
-        doing: "Waiting for the printer to restart",
-        activity: "Forge-X starts HelixScreen when the printer boots",
+    progress_wait: {
+      event: busyEvent(8, 9, {
+        stages: stages(5, ["connect", "back_up", "download", "send", "install", "restart", "start"]),
+        doing: "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now.",
+        activity: null,
         amount: null,
-        since_unix: at(47),
+        since_unix: secondsAgo(47),
         usually_s: 68,
       }),
-      run: run({ printer_name: "FlashForge Adventurer 5M", host_name: "ad5m", step: 8, step_kind: "wait_for", committed: true, expected_s: 68 }),
+      run: run({
+        printer_name: "FlashForge Adventurer 5M",
+        address: "192.168.1.62",
+        host_name: "ad5m",
+        step: 8,
+        step_kind: "wait_for",
+        expected_s: 68,
+        committed: true,
+      }),
+    },
+    restore_progress: {
+      event: busyEvent(1, 2, {
+        stages: stages(1, ["connect", "restore"]),
+        doing: "Writing the backup back to the printer",
+        activity: null,
+        amount: { done: 50_000_000, total: 1_300_000_000, unit: "bytes" },
+        since_unix: secondsAgo(12),
+        usually_s: null,
+      }),
+      run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", committed: true, task: "restore_backup" }),
     },
   };
 }

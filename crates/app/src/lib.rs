@@ -120,6 +120,8 @@ pub fn run() {
             ipc::start_run,
             ipc::start_task,
             ipc::advance,
+            ipc::run_busy,
+            ipc::search_progress,
             ipc::unfinished_runs,
             ipc::dismiss_run,
             ipc::forget_moonraker,

@@ -13,7 +13,7 @@
   import { signInInput, sudoInput } from "../lib/login";
   import {
     answersAsList,
-    clockText,
+    busyHeading,
     confirmHeading,
     finishScreen,
     formatBytes,
@@ -25,12 +25,11 @@
     stepLabel,
     stoppedHeading,
     unchangedLines,
-    usuallyText,
   } from "../lib/text";
   import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
   import { nameLines } from "../lib/candidates";
   import { canStop } from "../lib/runs";
-  import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
+  import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Busy, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
 
   let { runId, onexit }: { runId: string; onexit: () => void } = $props();
@@ -60,25 +59,30 @@
   const ev = $derived(view?.event ?? null);
   const run = $derived(view?.run ?? null);
 
-  // How long the current wait has been on screen: the clock restarts when the step changes.
-  let waitStep = $state<number | null>(null);
-  let waitStarted = $state(0);
-  let now = $state(Date.now());
-  const waiting = $derived(ev?.event === "progress" && run?.step_kind === "wait_for");
+  // The engine's busy view read while a long step (a download, an upload) still runs inside
+  // `advance`; it gives way to the next event's own view.
+  const BUSY_POLL_MS = 500;
+  let liveBusy = $state<Busy | null>(null);
+  let pollRound = 0;
+  const shownBusy = $derived(ev?.event === "progress" ? (liveBusy ?? ev.busy ?? null) : null);
 
-  $effect(() => {
-    if (!waiting || !run) {
-      waitStep = null;
-      return;
+  /** `api.advance`, reading the busy view every half second until it answers. */
+  async function advanceWatched(input: Input | null = null): Promise<AdvanceView> {
+    const round = ++pollRound;
+    const timer = setInterval(async () => {
+      const busy = await api.runBusy(runId).catch(() => null);
+      if (round === pollRound && busy) liveBusy = busy;
+    }, BUSY_POLL_MS);
+    try {
+      return await api.advance(runId, input);
+    } finally {
+      clearInterval(timer);
+      if (round === pollRound) {
+        pollRound++;
+        liveBusy = null;
+      }
     }
-    if (waitStep !== run.step) {
-      waitStep = run.step;
-      waitStarted = Date.now();
-      now = waitStarted;
-    }
-    const timer = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(timer);
-  });
+  }
 
   /** Sends the answer, then keeps asking while the engine reports progress. */
   async function send(input: Input | null = null) {
@@ -86,11 +90,11 @@
     error = null;
     const sentLogin = input?.input === "login";
     try {
-      let v = await api.advance(runId, input);
+      let v = await advanceWatched(input);
       while (alive) {
         view = v;
         if (v.event.event !== "progress") break;
-        v = await api.advance(runId);
+        v = await advanceWatched();
       }
       loginRefused = sentLogin && v.event.event === "need_input" && v.event.prompt === "login";
       if (v.event.event === "need_input" && v.event.prompt === "backup" && !shownBackup) {
@@ -197,13 +201,13 @@
       <div>
         <div class="printer">{named.title}</div>
         {#if named.subtitle}<div class="muted">{named.subtitle}</div>{/if}
-        {#if run.total_steps > 0 && ev?.event !== "done" && !(ev?.event === "progress" && ev.busy)}
+        {#if run.total_steps > 0 && ev?.event !== "done" && !shownBusy}
           <div class="muted">
             Step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(run.step_kind, run.committed, run.task)}
           </div>
         {/if}
       </div>
-      {#if run.total_steps > 0 && !(ev?.event === "progress" && ev.busy)}
+      {#if run.total_steps > 0 && !shownBusy}
         <div
           class="steps"
           role="progressbar"
@@ -531,28 +535,17 @@
         </div>
       </form>
     </section>
-  {:else if ev.event === "progress" && ev.busy}
-    {@const warning = run?.committed ? progressWarning(run.step_kind ?? null, ev.busy.doing, ev.busy.usually_s) : null}
-    <section class="card body">
-      <BusyView busy={ev.busy} />
-      {#if warning}
-        <div class="notice warn" role="status">{warning}</div>
-      {/if}
-    </section>
   {:else if ev.event === "progress"}
-    {@const warning = run?.committed ? progressWarning(run.step_kind ?? null, ev.title, run.expected_s ?? null) : null}
+    {@const warning = run?.committed
+      ? progressWarning(run.step_kind ?? null, shownBusy ? busyHeading(shownBusy) : ev.title, shownBusy?.usually_s ?? null)
+      : null}
     <section class="card body">
-      <h1>{ev.title}</h1>
-      {#if ev.detail}<p class="muted">{ev.detail}</p>{/if}
-      {#if waiting}
-        <p class="wait-clock" role="timer">
-          <strong>Waiting {clockText((now - waitStarted) / 1000)}</strong>
-          {#if run?.expected_s}<span class="muted"> {usuallyText(run.expected_s)}</span>{/if}
-        </p>
+      {#if shownBusy}
+        <BusyView busy={shownBusy} />
+      {:else}
+        <h1>{ev.title}</h1>
+        {#if ev.detail}<p class="muted">{ev.detail}</p>{/if}
       {/if}
-      <div class="bar" class:indeterminate={ev.fraction === null}>
-        <span style:width={ev.fraction === null ? "35%" : `${Math.round(ev.fraction * 100)}%`}></span>
-      </div>
       <!-- Nothing on the printer changes before the point of no return, so no warning until then. -->
       {#if warning}
         <div class="notice warn" role="status">{warning}</div>
@@ -759,34 +752,6 @@
   }
   .drive-name {
     font-weight: 600;
-  }
-  .wait-clock {
-    margin: 0.5rem 0 0;
-  }
-  .bar {
-    height: 10px;
-    border-radius: 5px;
-    background: var(--surface-2);
-    overflow: hidden;
-    margin: 1.25rem 0;
-  }
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
-    border-radius: 5px;
-    transition: width 0.3s;
-  }
-  .bar.indeterminate span {
-    animation: slide 1.4s ease-in-out infinite;
-  }
-  @keyframes slide {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(300%);
-    }
   }
   .badge {
     width: 56px;

@@ -2,6 +2,7 @@
 
 //! A /24 sweep for hosts listening on a Moonraker port, through the injectable `Net`.
 
+use super::progress::SearchProgress;
 use crate::transport::{Host, Net};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::net::Ipv4Addr;
@@ -107,7 +108,12 @@ pub fn subnet_targets(iface: Iface) -> Vec<Ipv4Addr> {
 /// Every other host on the interfaces' subnets (at most 4 of them) that accepts a connection
 /// on port 7125, or else on port 80, among those answering within `window`. A port-80 host
 /// counts as a printer only once Moonraker answers there.
-pub async fn sweep(net: &dyn Net, ifaces: &[Iface], window: Duration) -> Vec<Host> {
+pub async fn sweep(
+    net: &dyn Net,
+    ifaces: &[Iface],
+    window: Duration,
+    progress: &SearchProgress,
+) -> Vec<Host> {
     let permits = Semaphore::new(CONCURRENT_CONNECTS);
     let mut targets: Vec<Ipv4Addr> = ifaces
         .iter()
@@ -117,6 +123,7 @@ pub async fn sweep(net: &dyn Net, ifaces: &[Iface], window: Duration) -> Vec<Hos
         .collect();
     targets.sort();
     targets.dedup();
+    progress.addresses(targets.len());
 
     let mut probes: FuturesUnordered<_> = targets
         .into_iter()
@@ -130,8 +137,10 @@ pub async fn sweep(net: &dyn Net, ifaces: &[Iface], window: Duration) -> Vec<Hos
                     net.tcp_banner(&host, WEB_PORT, CONNECT_TIMEOUT),
                 );
                 if usual.is_ok() {
+                    progress.tried(true);
                     return Some(host);
                 }
+                progress.tried(web.is_ok());
                 web.ok()?;
                 host.moonraker_port = WEB_PORT;
                 Some(host)

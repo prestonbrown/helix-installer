@@ -5,6 +5,7 @@
 pub mod app_log;
 pub mod backup;
 pub mod bundle;
+pub mod busy;
 pub mod cache;
 pub mod discovery;
 pub mod facts;

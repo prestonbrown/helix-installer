@@ -868,6 +868,18 @@ impl BackupJob {
         self.moonraker.held()
     }
 
+    /// How far the copy has got: bytes, or files when the files hold none.
+    pub fn amount(&self) -> crate::busy::Amount {
+        if self.bytes_total == 0 {
+            return crate::busy::Amount {
+                done: self.next as u64,
+                total: self.items.len() as u64,
+                unit: crate::busy::Unit::Files,
+            };
+        }
+        crate::busy::Amount::bytes(self.bytes_done, self.bytes_total)
+    }
+
     fn fraction(&self) -> f32 {
         if self.bytes_total == 0 {
             return self.next as f32 / self.items.len().max(1) as f32;
@@ -1679,6 +1691,18 @@ impl RestoreJob {
             }
         }
         Err(release_after_error(fs, &mut self.moonraker, e).await)
+    }
+
+    /// How far the restore has got: bytes, or files when the files hold none.
+    pub fn amount(&self) -> crate::busy::Amount {
+        if self.bytes_total == 0 {
+            return crate::busy::Amount {
+                done: self.next as u64,
+                total: self.plan.writes.len() as u64,
+                unit: crate::busy::Unit::Files,
+            };
+        }
+        crate::busy::Amount::bytes(self.bytes_done, self.bytes_total)
     }
 
     fn progress(&self) -> (f32, String) {

@@ -665,6 +665,10 @@ pub enum Step {
     SshRun {
         command: String,
         timeout_s: u64,
+        /// What the command does, as the run screen says it while it runs ("Restarting the
+        /// printer").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
         #[serde(default)]
         commits: bool,
     },
@@ -764,6 +768,10 @@ pub enum Step {
         check: bool,
         #[serde(default)]
         dir: Option<String>,
+        /// How long install.sh usually runs here, in seconds, from timed runs on the printer.
+        /// Display only, as for `wait_for`; the download and upload before it are not counted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_s: Option<u64>,
         #[serde(default)]
         commits: bool,
     },
@@ -809,7 +817,7 @@ impl Step {
     /// How long the step usually takes, for the few that say so.
     pub fn expected_s(&self) -> Option<u64> {
         match self {
-            Step::WaitFor { expected_s, .. } => *expected_s,
+            Step::WaitFor { expected_s, .. } | Step::HelixInstall { expected_s, .. } => *expected_s,
             _ => None,
         }
     }

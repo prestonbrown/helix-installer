@@ -5,6 +5,7 @@
 
 pub mod flashforge;
 pub mod mdns;
+pub mod progress;
 pub mod sweep;
 pub mod target;
 pub mod usb;
@@ -21,6 +22,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 pub use flashforge::parse_flashforge_reply;
+pub use progress::{SearchProgress, SearchStage, SearchView};
 
 /// A printer found on the network. `key` is its serial, else its MAC, else its address.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,9 +138,15 @@ pub async fn probe_typed_host(mr: &dyn Moonraker, mut host: Host) -> (Host, Opti
 }
 
 /// The printers answering on Moonraker's port in the one network the user typed.
-pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Vec<Candidate> {
-    let hosts = sweep::sweep(env.net.as_ref(), &[net], window).await;
-    futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
+pub async fn sweep_network(
+    env: &Env,
+    net: sweep::Iface,
+    window: Duration,
+    progress: &SearchProgress,
+) -> Vec<Candidate> {
+    let hosts = sweep::sweep(env.net.as_ref(), &[net], window, progress).await;
+    progress.asking(hosts.len());
+    futures_util::future::join_all(hosts.into_iter().map(|h| asked(env, h, progress)))
         .await
         .into_iter()
         .flatten()
@@ -203,6 +211,12 @@ async fn installed_facts(mr: &dyn Moonraker, host: &Host, f: &mut Facts) {
     }
 }
 
+async fn asked(env: &Env, host: Host, progress: &SearchProgress) -> Option<Candidate> {
+    let found = candidate_for(env, host).await;
+    progress.asked();
+    found
+}
+
 async fn candidate_for(env: &Env, host: Host) -> Option<Candidate> {
     probe_host(env.moonraker.as_ref(), &host)
         .await
@@ -211,11 +225,11 @@ async fn candidate_for(env: &Env, host: Host) -> Option<Candidate> {
 
 /// Looks for printers for `timeout`: mDNS, a sweep of the local /24s and FlashForge UDP run
 /// together, and what they find is merged by `Candidate::key`; panels on USB follow.
-pub async fn discover(env: &Env, timeout: Duration) -> Vec<Candidate> {
+pub async fn discover(env: &Env, timeout: Duration, progress: &SearchProgress) -> Vec<Candidate> {
     let own = sweep::local_private_ifaces();
     let (announced, swept, flashforge) = tokio::join!(
         mdns::browse(timeout),
-        sweep::sweep(env.net.as_ref(), &own, timeout),
+        sweep::sweep(env.net.as_ref(), &own, timeout, progress),
         flashforge::scan(timeout),
     );
     let mut hosts: Vec<Host> = Vec::new();
@@ -224,7 +238,8 @@ pub async fn discover(env: &Env, timeout: Duration) -> Vec<Candidate> {
             hosts.push(h);
         }
     }
-    let probed = futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
+    progress.asking(hosts.len());
+    let probed = futures_util::future::join_all(hosts.into_iter().map(|h| asked(env, h, progress)))
         .await
         .into_iter()
         .flatten();

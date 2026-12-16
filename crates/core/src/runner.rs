@@ -4,6 +4,7 @@
 //! point of no return: before it a stop is a refusal (nothing changed), after it every stop is a
 //! committed failure the UI must turn into recovery.
 
+use crate::busy::{self, Busy, Live};
 use crate::facts::Facts;
 use crate::identify::{self, Identified, StartState, GENERIC_REFUSE_DOC};
 use crate::manifest::{verify_and_parse, Channel, Choice, Login, Manifest, Secret, Step};
@@ -106,6 +107,9 @@ pub enum Event {
         title: String,
         detail: Option<String>,
         fraction: Option<f32>,
+        /// What the run is busy with, as the run screen shows it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        busy: Option<Busy>,
     },
     Done,
     Refused {
@@ -148,6 +152,7 @@ pub struct Runner {
     /// The step reporting progress and the largest fraction it has reported, so its bar never
     /// moves backwards: install.sh reuses a step number after a skip.
     progress_floor: Option<(usize, f32)>,
+    live: Arc<Live>,
 }
 
 impl Runner {
@@ -155,6 +160,8 @@ impl Runner {
     /// another printer by now.
     pub fn new(env: Env, manifest: Arc<Manifest>, mut state: RunState) -> Runner {
         state.fresh.clear();
+        let live = Arc::new(Live::new(env.clock.clone()));
+        live.restore_since(state.stage_since);
         Runner {
             env,
             manifest,
@@ -171,7 +178,13 @@ impl Runner {
             replayed_for: None,
             first_attempt: None,
             progress_floor: None,
+            live,
         }
+    }
+
+    /// The run's busy view, readable while `advance` is still running a long step.
+    pub fn live(&self) -> Arc<Live> {
+        self.live.clone()
     }
 
     /// Starts a run in `dir`: verifies the manifest, keeps a copy of its bytes and signature
@@ -520,6 +533,7 @@ impl Runner {
                         title,
                         detail,
                         fraction,
+                        busy: None,
                     });
                 }
                 StepOutcome::Refused { doc, reason } if !self.state.committed => {
@@ -626,6 +640,7 @@ impl Runner {
             title: title.into(),
             detail: None,
             fraction: None,
+            busy: None,
         }))
     }
 
@@ -666,6 +681,12 @@ impl Runner {
         if self.calls == 0 {
             self.session.begin_step();
         }
+        let steps = manifest
+            .recipes
+            .get(&self.state.recipe_id)
+            .map_or(&[][..], Vec::as_slice);
+        self.live
+            .enter_step(busy::plan(steps), self.state.step_index, step.expected_s());
         let handler = self.handlers.get(step.type_name()).cloned();
         let mut ctx = self.step_ctx(manifest);
         match handler {
@@ -702,6 +723,7 @@ impl Runner {
             session: &mut self.session,
             moonraker_stopped: &mut self.state.moonraker_stopped,
             kept_db: &mut self.state.kept_db,
+            live: &self.live,
         }
     }
 
@@ -721,13 +743,14 @@ impl Runner {
                 if let Err(e) = self.autosave() {
                     return Some(self.fail(format!("could not save install progress: {e}"), None));
                 }
-                Some(Event::Progress {
+                Some(self.with_busy(Event::Progress {
                     step: index,
                     total,
                     title,
                     detail,
                     fraction: None,
-                })
+                    busy: None,
+                }))
             }
             StepOutcome::Failed { reason, help } => {
                 self.restart_failed();
@@ -856,6 +879,7 @@ impl Runner {
     /// Saves if autosave is on. A save error replaces `event`: the UI must not report progress
     /// that would be lost if the app closed now.
     fn persist(&mut self, event: Event) -> Event {
+        let event = self.with_busy(event);
         let Err(e) = self.autosave() else {
             return event;
         };
@@ -871,6 +895,33 @@ impl Runner {
             step: self.state.step_index,
             reason,
             help: None,
+        }
+    }
+
+    /// Fills in a progress event's busy view, and keeps the current stage's start with the run
+    /// so a reopened run counts from it.
+    fn with_busy(&mut self, event: Event) -> Event {
+        self.state.stage_since = self.live.since();
+        match event {
+            Event::Progress {
+                step,
+                total,
+                title,
+                detail,
+                fraction,
+                busy: None,
+            } => {
+                self.live.doing_if_unnamed(&title);
+                Event::Progress {
+                    step,
+                    total,
+                    title,
+                    detail,
+                    fraction,
+                    busy: self.live.snapshot(),
+                }
+            }
+            e => e,
         }
     }
 
