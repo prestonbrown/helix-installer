@@ -499,8 +499,7 @@ fn score_printer(p: &DbPrinter, hw: &HardwareData) -> Option<Score> {
             Outcome::Score(_) | Outcome::Unknown => {}
         }
     }
-    // Stable, so equal confidences keep the database's order, as std::sort happens to in
-    // HelixScreen for the few matches one entry has; only the first identifying one is read.
+    // Strongest first; equal confidences keep the database's order.
     matches.sort_by_key(|m| Reverse(m.confidence));
     let identifying = matches.iter().find(|m| !m.corroborating)?;
     if identifying.volume_based
