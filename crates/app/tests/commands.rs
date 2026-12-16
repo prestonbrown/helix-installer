@@ -15,7 +15,7 @@ use helix_installer_core::steps::helix_install::releases_manifest_url;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial, FakeSsh,
 };
-use helix_installer_core::transport::{Env, ExecOutput, Host};
+use helix_installer_core::transport::{Env, ExecOutput, Host, TransportError};
 use serde_json::{json, Value};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -246,6 +246,71 @@ async fn without_a_verified_manifest_every_printer_command_says_so() {
         .expect_err("a tampered manifest loaded");
     assert_eq!(err.kind, ErrorKind::NoPrinterList);
     assert!(err.message.contains("signature"), "{}", err.message);
+}
+
+const LIST_URL: &str = "https://releases.example.test/installer/manifest.json";
+
+/// The printer list served at `LIST_URL`, its first requests failing with `failures`, and an
+/// app that logs.
+fn served_list(f: &Fakes, data: &Path, logs: &Path, failures: Vec<TransportError>) -> AppCore {
+    let bytes = serde_json::to_vec(&manifest_json()).unwrap();
+    f.fetch
+        .add(&format!("{LIST_URL}.minisig"), sign(&bytes).into_bytes());
+    f.fetch.add(LIST_URL, bytes);
+    f.fetch.fail(LIST_URL, failures);
+    let log = Arc::new(AppLog::open(logs, std::time::SystemTime::now()).unwrap());
+    core_with_log(f, data, Some(LIST_URL.into()), log)
+}
+
+fn list_requests(f: &Fakes) -> usize {
+    f.fetch.requests().iter().filter(|u| *u == LIST_URL).count()
+}
+
+#[tokio::test]
+async fn a_printer_list_that_cannot_be_reached_is_tried_once_more() {
+    let why = || TransportError::Unreachable(Some("dns error: no such host".into()));
+    let (data, logs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let f = Fakes::new();
+    let c = served_list(&f, data.path(), logs.path(), vec![why()]);
+    assert_eq!(c.printers().await.unwrap().len(), 3);
+    assert_eq!(list_requests(&f), 2);
+
+    // Twice: the list is not there, and the message and the log both say why.
+    let (data, logs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let f = Fakes::new();
+    let c = served_list(&f, data.path(), logs.path(), vec![why(), why()]);
+    let err = c.printers().await.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::NoPrinterList);
+    assert!(
+        err.message.contains("dns error: no such host"),
+        "{}",
+        err.message
+    );
+    assert_eq!(list_requests(&f), 2);
+    let log = std::fs::read_dir(logs.path())
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.contains(&format!("could not fetch {LIST_URL}"))
+                && l.contains("dns error: no such host"))
+            .count(),
+        2,
+        "{log}"
+    );
+
+    // An answer from the server is not a network failure: it is not asked again.
+    let (data, logs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let f = Fakes::new();
+    let c = served_list(
+        &f,
+        data.path(),
+        logs.path(),
+        vec![TransportError::Http(503)],
+    );
+    assert_eq!(kind(c.printers().await), ErrorKind::NoPrinterList);
+    assert_eq!(list_requests(&f), 1);
 }
 
 #[tokio::test]

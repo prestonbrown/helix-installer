@@ -36,7 +36,7 @@ use helix_installer_core::steps::backup::{self as backup_step, BackupHost, KeptB
 use helix_installer_core::steps::keep_gcodes;
 use helix_installer_core::steps::release;
 use helix_installer_core::steps::{RESTORES_TO_FACT, UPDATED_TO_FACT};
-use helix_installer_core::transport::Env;
+use helix_installer_core::transport::{Env, TransportError};
 use helix_installer_core::version::ReleaseVersion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -111,6 +111,9 @@ impl Discovery for LanDiscovery {
         discovery::discover(env, DISCOVERY_TIME).await
     }
 }
+
+/// How long a printer list fetch that found no connection waits before its one retry.
+const FETCH_RETRY_DELAY: Duration = Duration::from_secs(2);
 
 pub struct AppConfig {
     /// Runs, the download cache, the cached printer list and SSH host keys live under here.
@@ -728,15 +731,8 @@ impl AppCore {
     async fn fetch_signed(&self, location: &str) -> Result<(Vec<u8>, String), String> {
         let sig_location = format!("{location}.minisig");
         if is_url(location) {
-            let fetch = &self.cfg.env.fetch;
-            let bytes = fetch
-                .get_text(location)
-                .await
-                .map_err(|e| format!("{location}: {e}"))?;
-            let sig = fetch
-                .get_text(&sig_location)
-                .await
-                .map_err(|e| format!("{sig_location}: {e}"))?;
+            let bytes = self.fetch_text(location).await?;
+            let sig = self.fetch_text(&sig_location).await?;
             return Ok((bytes.into_bytes(), sig));
         }
         let bytes = tokio::fs::read(location)
@@ -746,6 +742,28 @@ impl AppCore {
             .await
             .map_err(|e| format!("{sig_location}: {e}"))?;
         Ok((bytes, sig))
+    }
+
+    /// `url`'s text, asked once more after `FETCH_RETRY_DELAY` when no connection could be made:
+    /// a first launch can find the network not ready yet. Each failure goes to the app log
+    /// with its cause.
+    async fn fetch_text(&self, url: &str) -> Result<String, String> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match self.cfg.env.fetch.get_text(url).await {
+                Ok(text) => return Ok(text),
+                Err(e) => {
+                    self.log(&format!("could not fetch {url}: {e}"), &[]);
+                    let network =
+                        matches!(e, TransportError::Unreachable(_) | TransportError::Timeout);
+                    if !network || tries == 2 {
+                        return Err(format!("{url}: {e}"));
+                    }
+                    self.cfg.env.clock.sleep(FETCH_RETRY_DELAY).await;
+                }
+            }
+        }
     }
 
     pub async fn printers(&self) -> Result<Vec<PrinterView>, CommandError> {

@@ -4,7 +4,7 @@
 //! `Arc` and records what it was asked so tests can assert on it afterwards.
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -728,6 +728,7 @@ impl Drives for FakeDrives {
 pub struct FakeFetch {
     bodies: Mutex<HashMap<String, Vec<u8>>>,
     requests: Mutex<Vec<String>>,
+    failures: Mutex<HashMap<String, VecDeque<TransportError>>>,
 }
 
 impl FakeFetch {
@@ -741,12 +742,22 @@ impl FakeFetch {
     pub fn remove(&self, url: &str) {
         lock(&self.bodies).remove(url);
     }
+    /// The next requests for `url` fail with these, in turn, before it is served again.
+    pub fn fail(&self, url: &str, errors: Vec<TransportError>) {
+        lock(&self.failures).insert(url.into(), errors.into());
+    }
     /// Every URL requested, in order, including misses.
     pub fn requests(&self) -> Vec<String> {
         lock(&self.requests).clone()
     }
     fn body(&self, url: &str) -> Result<Vec<u8>> {
         lock(&self.requests).push(url.into());
+        if let Some(e) = lock(&self.failures)
+            .get_mut(url)
+            .and_then(VecDeque::pop_front)
+        {
+            return Err(e);
+        }
         lock(&self.bodies)
             .get(url)
             .cloned()
