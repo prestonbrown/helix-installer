@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import helixMark from "./assets/helix-mark.png";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
   import { ApiError } from "./lib/api";
@@ -99,7 +100,7 @@
 
 <div class="shell">
   <header class="top">
-    <span class="logo">HelixScreen Installer</span>
+    <span class="logo"><img class="logo-mark" src={helixMark} alt="HelixScreen logo" />HelixScreen Installer</span>
   {#if newVersion}
     <div class="update" role="status">
       Version {newVersion} is available.
@@ -158,8 +159,16 @@
     background: var(--surface);
   }
   .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
     font-weight: 700;
     letter-spacing: 0.01em;
+  }
+  /* A little taller than the title's capitals; the 4x bitmap stays sharp on HiDPI screens. */
+  .logo-mark {
+    height: 1.375em;
+    width: auto;
   }
   .update {
     display: flex;
