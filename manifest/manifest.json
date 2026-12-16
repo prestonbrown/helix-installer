@@ -200,6 +200,7 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-k2/"
       },
+      "address_hint": "On the printer's screen, open Settings, then Network.",
       "refused": true
     },
     {
@@ -211,6 +212,9 @@
           "cpu_arch": "armv7l",
           "klipper_objects": {
             "contains": "motor_control"
+          },
+          "os_distribution": {
+            "not_prefix": "Buildroot"
           }
         }
       ],

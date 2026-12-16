@@ -80,7 +80,9 @@
         "backup"
       ]
     },
-    "k2_systemd_image": {},
+    "k2_systemd_image": {
+      "refuse": true
+    },
     "k2": {
       "recipes": [
         "k2_update"
