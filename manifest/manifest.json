@@ -661,12 +661,40 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix"
+          },
+          "recipe": "creator5_beta_update"
+        }
+      ],
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       },
-      "refused": true
+      "restore": "creator5_restore",
+      "remove": "creator5_remove",
+      "restore_backup": "creator5_restore_backup",
+      "backup": "creator5_backup",
+      "restores_to": {
+        "creator5_remove": "Z-Mod's own screen, with HelixScreen kept installed"
+      },
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-16",
+        "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+        "runs": [
+          {
+            "date": "2026-12-16",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+            "helixscreen": "v1.1.0-rc.3 on the beta channel: refused before any change, with the guide (installer ec95ab3, staging list)",
+            "recipe": "creator5_beta_update",
+            "behavior_sha256": "579d1209f4af3092085a922f11a8eb7d0cd7b807c8a79d9a1327cd1629f74e15"
+          }
+        ]
+      }
     },
     {
       "id": "anycubic_kobra",
@@ -1349,6 +1377,40 @@
         "dir": "/user-resource"
       }
     ],
+    "creator5_beta_update": [
+      {
+        "type": "require",
+        "fact": "helix_update_entry",
+        "equals": "true",
+        "reason": "HelixScreen on this printer follows the beta channel, and Moonraker has no update entry for it, so the installer cannot update it. The guide shows how to update it by hand.",
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 60,
+        "message": "Waiting for HelixScreen on the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_restore": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to Z-Mod's own screen. HelixScreen stays installed."
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
     "cc1_remove": [
       {
         "type": "info",
@@ -1399,6 +1461,54 @@
         "expected_s": 120
       }
     ],
+    "creator5_remove": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to Z-Mod's own screen. HelixScreen stays installed."
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/usr/data/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
     "cc1_restore_backup": [
       {
         "type": "ssh_login",
@@ -1416,6 +1526,58 @@
         "helix": {
           "installed": [
             "/etc/init.d/helixscreen"
+          ]
+        }
+      }
+    ],
+    "creator5_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "db_dir": "/usr/data/config/mod_data/database",
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "helix = 1",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "helix =",
+                  "guppy =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
           ]
         }
       }
@@ -1439,6 +1601,38 @@
         "moonraker": {
           "stop": "/etc/init.d/moonraker stop",
           "start": "/etc/init.d/moonraker start"
+        }
+      }
+    ],
+    "creator5_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/usr/data/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
         }
       }
     ]

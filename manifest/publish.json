@@ -224,7 +224,29 @@
     },
     "flashforge_creator5_reforge": {},
     "flashforge_creator5": {
-      "refuse": true
+      "recipes": [
+        "creator5_beta_update"
+      ],
+      "tasks": [
+        "remove",
+        "restore_backup",
+        "backup"
+      ],
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-16",
+        "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+        "runs": [
+          {
+            "date": "2026-12-16",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+            "helixscreen": "v1.1.0-rc.3 on the beta channel: refused before any change, with the guide (installer ec95ab3, staging list)",
+            "recipe": "creator5_beta_update",
+            "behavior_sha256": "579d1209f4af3092085a922f11a8eb7d0cd7b807c8a79d9a1327cd1629f74e15"
+          }
+        ]
+      }
     },
     "anycubic_kobra": {},
     "ktouch": {
