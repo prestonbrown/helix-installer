@@ -333,6 +333,33 @@ async fn a_verified_manifest_is_cached_for_the_next_launch() {
 }
 
 #[tokio::test]
+async fn a_list_for_a_newer_installer_says_so_and_never_falls_back_to_the_cache() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let cached = core(&f, data.path(), Some(write_manifest(src.path(), false)));
+    assert_eq!(cached.printers().await.unwrap().len(), 3);
+
+    let mut v = manifest_json();
+    v["min_app_version"] = json!("0.2.0");
+    let bytes = serde_json::to_vec(&v).unwrap();
+    let newer = tempfile::tempdir().unwrap();
+    std::fs::write(newer.path().join("manifest.json"), &bytes).unwrap();
+    std::fs::write(newer.path().join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    let location = newer
+        .path()
+        .join("manifest.json")
+        .to_string_lossy()
+        .into_owned();
+
+    let c = core(&f, data.path(), Some(location));
+    let err = c.printers().await.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::TooNew);
+    assert!(err.message.contains("0.2.0"), "{}", err.message);
+    assert_eq!(kind(c.discover().await), ErrorKind::TooNew);
+}
+
+#[tokio::test]
 async fn discover_names_each_printer_and_what_can_be_done_with_it() {
     let f = Fakes::new();
     let data = tempfile::tempdir().unwrap();

@@ -47,6 +47,13 @@ describe("printers", () => {
     expect(e.message).not.toMatch(/manifest/i);
     expect(e.detail).toBe("manifest signature is not valid");
   });
+  it("sends the user to update when the list needs a newer installer, not to check the internet", async () => {
+    rejectWith("too_new", "manifest needs installer 0.3.0 or newer");
+    const e = await failure(api.printers());
+    expect(e.kind).toBe("too_new");
+    expect(e.message).toMatch(/Update the installer/);
+    expect(e.message).not.toMatch(/internet/);
+  });
 });
 
 describe("discover", () => {

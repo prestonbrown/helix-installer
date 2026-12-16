@@ -85,6 +85,11 @@ Merge to `main`, approve the `manifest-publish` deployment when GitHub asks. The
 fetches `https://releases.helixscreen.org/installer/manifest.json`; set
 `HELIX_INSTALLER_MANIFEST` to point a development build elsewhere.
 
+A list that raises `min_app_version` above the live list's is refused until the app's
+`latest.json` offers that version or newer (`scripts/check_app_ready.py`): release the app
+first, then merge the list. An app older than a live list's `min_app_version` shows "Update the
+installer" and never falls back to its cached list.
+
 ## Checking a signature by hand
 
 ```sh

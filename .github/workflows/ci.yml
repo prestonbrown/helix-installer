@@ -58,6 +58,9 @@ jobs:
       - name: Test the printer database sync
         if: runner.os == 'Linux'
         run: python3 scripts/test_sync_printer_db.py
+      - name: Test the publish-order check
+        if: runner.os == 'Linux'
+        run: python3 scripts/test_check_app_ready.py
       - name: Check help links against the site's address scheme
         if: runner.os == 'Linux'
         run: |

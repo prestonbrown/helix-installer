@@ -934,10 +934,13 @@ export function install(): void {
     const a = (args ?? {}) as Record<string, unknown>;
     switch (cmd) {
       case "pending_update":
-        return null;
+        return screen === "too_new" ? "0.3.0" : null;
       case "app_info":
         return { version: "0.2.0", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
       case "printers":
+        if (screen === "too_new" || screen === "too_new_no_update") {
+          throw { kind: "too_new", message: "manifest needs installer 0.3.0 or newer", doc: null };
+        }
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
         }
