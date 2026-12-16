@@ -28,7 +28,12 @@ export interface CandidateView {
   address: string;
   connection: Connection;
   name: string;
+  /** The first of `photos`. */
   photo: string | null;
+  /** Pictures to try in turn: the detected model's, then the matched printer's. */
+  photos: string[];
+  /** The model HelixScreen's printer database names it, when detection is sure. */
+  model: string | null;
   printer_id: string | null;
   status: CandidateStatus;
   answered: boolean;

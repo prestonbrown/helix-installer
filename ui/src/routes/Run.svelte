@@ -303,7 +303,7 @@
         {#each ev.candidates as id (id)}
           <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: id })}>
             <PrinterTile
-              photo={session.printers.find((p) => p.id === id)?.photo ?? null}
+              photos={[session.printers.find((p) => p.id === id)?.photo ?? null]}
               name={printerName(id)}
             />
             <span>{printerName(id)}</span>

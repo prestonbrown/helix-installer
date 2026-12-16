@@ -10,6 +10,8 @@ const candidate = (over: Partial<CandidateView>): CandidateView => ({
   connection: "network",
   name: "Printer",
   photo: null,
+  photos: [],
+  model: null,
   printer_id: "p",
   status: "ready",
   answered: true,
@@ -98,6 +100,12 @@ describe("the card's title and subtitle", () => {
     expect(cardTitle(klipperHost("voron-2024"))).toBe("voron-2024");
     expect(cardTitle(klipperHost("printer-facade"))).toBe("printer-facade");
     expect(cardTitle(klipperHost("bigtreetech-cb1"))).toBe("bigtreetech-cb1");
+  });
+  it("puts the model the printer database names under the host name, ahead of the matched printer", () => {
+    const c = { ...klipperHost("bigtreetech-cb1"), model: "Voron 2.4" };
+    expect(cardTitle(c)).toBe("bigtreetech-cb1");
+    expect(cardSubtitle(c)).toBe("Voron 2.4");
+    expect(cardTitle({ ...klipperHost(null), model: "Voron 2.4" })).toBe("Voron 2.4");
   });
   it("uses the display name alone when the printer gives no host name", () => {
     const c = klipperHost(null);

@@ -69,6 +69,8 @@ const found: CandidateView[] = [
     connection: "network",
     name: "Creality K1",
     photo: printers[0].photo,
+    photos: [printers[0].photo!],
+    model: null,
     printer_id: "k1",
     status: "ready",
     answered: true,
@@ -88,6 +90,8 @@ const found: CandidateView[] = [
     connection: "network",
     name: "QIDI Q2",
     photo: printers[4].photo,
+    photos: [printers[4].photo!],
+    model: null,
     printer_id: "q2",
     status: "ready",
     answered: true,
@@ -107,6 +111,8 @@ const found: CandidateView[] = [
     connection: "network",
     name: "Ender-3 V3",
     photo: null,
+    photos: [],
+    model: null,
     printer_id: null,
     status: "unsupported",
     answered: true,
@@ -126,6 +132,8 @@ const found: CandidateView[] = [
     connection: "usb",
     name: "BTT K-Touch",
     photo: null,
+    photos: [],
+    model: null,
     printer_id: "ktouch",
     status: "ready",
     answered: true,
@@ -166,6 +174,8 @@ const forgex: CandidateView = {
   connection: "network",
   name: "FlashForge Adventurer 5X with Forge-X",
   photo: null,
+  photos: [],
+  model: null,
   printer_id: "ad5x_forgex",
   status: "unsupported",
   answered: true,
@@ -186,6 +196,8 @@ const silent: CandidateView = {
   connection: "network",
   name: "Unknown printer",
   photo: null,
+  photos: [],
+  model: null,
   printer_id: null,
   status: "no_answer",
   answered: false,
@@ -218,11 +230,12 @@ const turnedAway: CandidateView[] = [
 /** The picker as it looks with the repo's real printer pictures (`?screen=picker_photos`). A
  * Forge-X printer that already runs HelixScreen shows its version like any other installed one. */
 const withPhotos: CandidateView[] = [
-  { ...found[0], photo: "printers/creality-k1.png" },
-  { ...found[1], photo: "printers/qidi-q2.png" },
+  { ...found[0], photo: "printers/creality-k1.png", photos: ["printers/creality-k1.png"] },
+  { ...found[1], photo: "printers/qidi-q2.png", photos: ["printers/qidi-q2.png"] },
   {
     ...forgex,
     photo: "printers/flashforge-adventurer-5x.png",
+    photos: ["printers/flashforge-adventurer-5x.png"],
     status: "ready",
     helix_version: "1.2.0-alpha.11",
     helix_offer: null,
@@ -230,6 +243,45 @@ const withPhotos: CandidateView[] = [
     reason: null,
   },
   found[3],
+];
+
+/** Klipper hosts the printer list knows only as generic, named by HelixScreen's printer database
+ * (`?screen=picker_models`). The V0's first picture is missing, so it shows its second. */
+const generic = {
+  ...found[0],
+  printer_id: "generic_klipper",
+  name: "Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)",
+  helix_version: "1.1.3",
+};
+const withModels: CandidateView[] = [
+  {
+    ...generic,
+    key: "192.168.1.112",
+    address: "192.168.1.112",
+    host_name: "bigtreetech-cb1",
+    model: "Voron 2.4",
+    photo: "printers/voron-v2.png",
+    photos: ["printers/voron-v2.png", "printers/generic-corexy.png"],
+  },
+  {
+    ...generic,
+    key: "192.168.1.133",
+    address: "192.168.1.133",
+    host_name: "voronv0",
+    model: "Voron 0.2",
+    photo: "printers/missing-voron-v0.png",
+    photos: ["printers/missing-voron-v0.png", "printers/voron-v0.png", "printers/generic-corexy.png"],
+  },
+  {
+    ...generic,
+    key: "192.168.1.163",
+    address: "192.168.1.163",
+    host_name: "mainsailos",
+    model: null,
+    photo: "printers/generic-corexy.png",
+    photos: ["printers/generic-corexy.png"],
+  },
+  { ...found[1], photo: "printers/qidi-q2.png", photos: ["printers/qidi-q2.png"] },
 ];
 
 const klipperHost = {
@@ -911,7 +963,7 @@ export function install(): void {
         if (screen === "no_list") {
           throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
         }
-        return staging || screen === "picker_photos" ? stagingPrinters() : printers;
+        return staging || screen === "picker_photos" || screen === "picker_models" ? stagingPrinters() : printers;
       case "discover": {
         const lists: Record<string, CandidateView[]> = {
           picker_forgex: [found[0], forgex, found[3]],
@@ -919,6 +971,7 @@ export function install(): void {
           picker_silent: [found[0], silent],
           picker_unsupported: turnedAway,
           picker_photos: withPhotos,
+          picker_models: withModels,
         };
         const list = lists[screen] ?? found;
         return new Promise((resolve) => setTimeout(() => resolve(list), 300));

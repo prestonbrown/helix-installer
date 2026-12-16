@@ -57,6 +57,7 @@ const shots = [
     },
   ],
   ["picker-photos", "picker_photos", async (p) => (await p.waitForSelector(".candidate >> nth=3"), p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
+  ["picker-models", "picker_models", async (p) => (await p.waitForSelector(".candidate >> nth=3"), p.waitForFunction(() => document.images.length === 4 && [...document.images].every((i) => i.complete && i.naturalWidth > 0)))],
   [
     "picker-photos-models",
     "picker_photos",

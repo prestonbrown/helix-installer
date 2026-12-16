@@ -57,13 +57,14 @@ function hostTitle(host: string | null): string | null {
  * name for it), since its host name is often a model id (`ad5m`) that says nothing to the user. */
 export function cardTitle(c: CandidateView): string {
   if (c.status === "choose" && c.choices.length > 0) return c.name;
-  return nameLines(c.name, c.host_name).title;
+  return nameLines(c.model ?? c.name, c.host_name).title;
 }
 
-/** What the installer takes the printer for, under a title that is the printer's own name. */
+/** What the installer takes the printer for, under a title that is the printer's own name: the
+ * model its printer database names, else the printer the list matched. */
 export function cardSubtitle(c: CandidateView): string | null {
   if (c.status === "choose" && c.choices.length > 0) return null;
-  return nameLines(c.name, c.host_name).subtitle;
+  return nameLines(c.model ?? c.name, c.host_name).subtitle;
 }
 
 /** A printer's name for a heading: its own host name over the installer's name for it, or

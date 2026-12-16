@@ -268,7 +268,7 @@
     <ul class="found">
       {#each found as c (c.key)}
         <li class="card candidate">
-          <PrinterTile photo={c.photo} name={c.name} />
+          <PrinterTile photos={c.photos} name={c.model ?? c.name} />
           <div class="about">
             <h2>{cardTitle(c)}</h2>
             {#if cardSubtitle(c)}<p class="kind">{cardSubtitle(c)}</p>{/if}
@@ -408,7 +408,7 @@
         aria-checked={model === p.id}
         onclick={() => (model = p.id)}
       >
-        <PrinterTile photo={p.photo} name={p.name} size={72} />
+        <PrinterTile photos={[p.photo]} name={p.name} size={72} />
         <span class="model-name">{p.name}</span>
         {#if verifiedLine(p)}<span class="muted small">{verifiedLine(p)}</span>{/if}
       </button>

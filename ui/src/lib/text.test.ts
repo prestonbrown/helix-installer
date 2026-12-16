@@ -18,6 +18,7 @@ import {
   stoppedState,
   unchangedLines,
   usuallyText,
+  photoUrls,
 } from "./text";
 
 describe("a K-Touch flashed over USB", () => {
@@ -314,5 +315,23 @@ describe("the warning under a running step", () => {
   });
   it("keeps the K-Touch wording", () => {
     expect(progressWarning("serial_flash", "Writing", null)).toBe("Do not unplug the K-Touch. This can take a few minutes.");
+  });
+});
+
+describe("photoUrls", () => {
+  const base = "https://releases.example.org/installer/img/";
+  it("tries each picture built in first, then published", () => {
+    expect(photoUrls(["printers/voron-v2.png", "printers/generic-corexy.png"], base)).toEqual([
+      "printers/voron-v2.png",
+      `${base}printers/voron-v2.png`,
+      "printers/generic-corexy.png",
+      `${base}printers/generic-corexy.png`,
+    ]);
+  });
+  it("tries a picture once, and skips one that names nothing", () => {
+    expect(photoUrls(["printers/a.png", null, "printers/a.png"], base)).toEqual(["printers/a.png", `${base}printers/a.png`]);
+  });
+  it("has only the built-in copy when the list came from no address", () => {
+    expect(photoUrls(["printers/a.png"], null)).toEqual(["printers/a.png"]);
   });
 });

@@ -1,21 +1,22 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- A printer's photo, or a drawn printer when it has none or the photo will not load. -->
+<!-- A printer's photo: each of `photos` in turn until one loads, else a drawn printer. -->
 <script lang="ts">
-  import { imageUrl } from "./text";
+  import { photoUrls } from "./text";
   import { session } from "./session.svelte";
 
-  let { photo, name, size = 88 }: { photo: string | null; name: string; size?: number } = $props();
-  let broken = $state(false);
-  const url = $derived(imageUrl(photo, session.imageBase));
+  let { photos, name, size = 88 }: { photos: (string | null)[]; name: string; size?: number } = $props();
+  const urls = $derived(photoUrls(photos, session.imageBase));
+  let tried = $state(0);
   $effect(() => {
-    url;
-    broken = false;
+    urls;
+    tried = 0;
   });
+  const url = $derived(urls[tried] ?? null);
 </script>
 
 <div class="tile" style:width="{size}px" style:height="{size}px">
-  {#if url && !broken}
-    <img src={url} alt={name} onerror={() => (broken = true)} />
+  {#if url}
+    <img src={url} alt={name} onerror={() => (tried += 1)} />
   {:else}
     <svg viewBox="0 0 48 48" aria-hidden="true">
       <rect x="7" y="6" width="34" height="36" rx="4" />
