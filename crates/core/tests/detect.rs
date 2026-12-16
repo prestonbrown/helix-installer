@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Naming a printer's model from HelixScreen's printer database. The `fixtures/detect` printers
+//! are real ones, their Moonraker answers trimmed to what detection reads.
+
+use helix_installer_core::detect::{
+    detect, has_pattern, is_plain_image_name, knows_heuristic, model, HardwareData, Model,
+};
+use helix_installer_core::discovery::{config_facts, probe_host, CONFIG_QUERY};
+use helix_installer_core::facts::Facts;
+use helix_installer_core::printer_db::{self, bundled, PrinterDb};
+use helix_installer_core::transport::fake::FakeMoonraker;
+use helix_installer_core::transport::Host;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+fn fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/detect")
+        .join(name)
+}
+
+/// What discovery learns from the captured printer `name`, asked through the same calls it
+/// makes on the network.
+async fn discovered(name: &str) -> Facts {
+    let raw: Value =
+        serde_json::from_slice(&std::fs::read(fixture_path(&format!("{name}.json"))).unwrap())
+            .unwrap();
+    let mr = FakeMoonraker::new();
+    let addr = "192.0.2.10";
+    mr.set_printer_info(addr, raw["printer_info"].clone());
+    mr.set_system_info(addr, raw["system_info"].clone());
+    mr.set_objects_list(addr, raw["objects_list"].clone());
+    mr.set_json(addr, CONFIG_QUERY, raw["config_query"].clone());
+    probe_host(&mr, &Host::new(addr)).await.unwrap()
+}
+
+fn shown(name: &str, image: &str) -> Option<Model> {
+    Some(Model {
+        name: name.into(),
+        image: Some(image.into()),
+    })
+}
+
+#[tokio::test]
+async fn a_voron_2_4_on_a_generic_host_is_named_by_its_gantry() {
+    let f = discovered("voron24_afc").await;
+    assert_eq!(model(bundled(), &f), shown("Voron 2.4", "voron-v2.png"));
+}
+
+#[tokio::test]
+async fn a_voron_v0_is_named() {
+    let f = discovered("voron_v0").await;
+    assert_eq!(model(bundled(), &f), shown("Voron 0.2", "voron-v0.png"));
+}
+
+#[tokio::test]
+async fn a_centauri_carbon_with_moonraker_on_the_web_port_is_named() {
+    let f = discovered("centauri_carbon_cosmos").await;
+    assert_eq!(
+        model(bundled(), &f),
+        shown("Elegoo Centauri Carbon", "elegoo-centauri-carbon.png")
+    );
+}
+
+#[tokio::test]
+async fn an_ad5m_pro_on_forge_x_is_named() {
+    let f = discovered("ad5m_pro_forgex").await;
+    assert_eq!(
+        model(bundled(), &f),
+        shown(
+            "FlashForge Adventurer 5M Pro (ForgeX)",
+            "flashforge-adventurer-5m-pro.png"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_klipper_host_in_error_with_no_objects_shows_no_model() {
+    let f = discovered("pi3_klipper_error").await;
+    // Its CPU alone scores a low guess; that is below the floor.
+    let guess = detect(bundled(), &HardwareData::from_facts(&f)).unwrap();
+    assert!(guess.confidence < 70, "{guess:?}");
+    assert_eq!(model(bundled(), &f), None);
+}
+
+/// The Qidi Q2 and Qidi Plus 4 entries as they stood when this Q2 was captured.
+fn qidi_pair() -> PrinterDb {
+    printer_db::parse(&std::fs::read(fixture_path("qidi_q2_plus4_db.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_q2_that_scores_level_with_the_plus_4_shows_no_model() {
+    let f = discovered("qidi_q2").await;
+    let d = detect(&qidi_pair(), &HardwareData::from_facts(&f)).unwrap();
+    assert!(d.ambiguous, "{d:?}");
+    assert!(d.confidence >= 70, "{d:?}");
+    assert_eq!(model(&qidi_pair(), &f), None);
+}
+
+#[tokio::test]
+async fn the_config_query_adds_kinematics_bed_and_mcu() {
+    let f = discovered("voron24_afc").await;
+    assert_eq!(f["klipper_kinematics"], json!("corexy"));
+    assert_eq!(f["mcu_chip"], json!("stm32h723xx"));
+    assert_eq!(f["build_volume"]["x_min"], json!(-7.0));
+    assert_eq!(f["build_volume"]["x_max"], json!(300.0));
+    assert_eq!(f["os_codename"], json!("trixie"));
+}
+
+#[tokio::test]
+async fn a_config_answer_alone_is_no_printer() {
+    let mr = FakeMoonraker::new();
+    mr.set_json(
+        "192.0.2.11",
+        CONFIG_QUERY,
+        json!({"status": {"configfile": {"settings": {"printer": {"kinematics": "corexy"}}}}}),
+    );
+    assert_eq!(probe_host(&mr, &Host::new("192.0.2.11")).await, None);
+}
+
+#[test]
+fn a_declared_bed_reads_from_the_firmware_macro_even_as_text() {
+    let f = config_facts(&json!({"status": {"configfile": {"settings": {
+        "stepper_x": {"position_min": -5.0, "position_max": 360.0},
+        "stepper_y": {"position_min": 0.0, "position_max": 350.0},
+        "gcode_macro product_param": {"variable_bed_size_x": "350", "variable_bed_size_y": 350},
+    }}}}));
+    assert_eq!(f["build_volume"]["declared_bed_x"], json!(350.0));
+    assert_eq!(f["build_volume"]["declared_bed_y"], json!(350.0));
+}
+
+#[test]
+fn settings_without_axis_travel_give_no_bed() {
+    let f = config_facts(&json!({"status": {"configfile": {"settings": {
+        "printer": {"kinematics": "cartesian"},
+    }}}}));
+    assert!(!f.contains_key("build_volume"));
+    assert_eq!(f["klipper_kinematics"], json!("cartesian"));
+}
+
+#[test]
+fn every_heuristic_type_in_the_shipped_database_is_one_this_build_scores() {
+    let unknown: Vec<String> = bundled()
+        .printers
+        .iter()
+        .flat_map(|p| p.heuristics.iter())
+        .filter(|h| !knows_heuristic(h))
+        .map(|h| h["type"].to_string())
+        .collect();
+    assert!(unknown.is_empty(), "unknown heuristic types: {unknown:?}");
+}
+
+#[test]
+fn every_picture_the_shipped_database_names_is_a_plain_file_name() {
+    for p in &bundled().printers {
+        assert!(is_plain_image_name(&p.image), "{}: {:?}", p.id, p.image);
+    }
+}
+
+// --- Scoring rules, each on a small database ---
+
+fn db(printers: Value) -> PrinterDb {
+    printer_db::parse(
+        serde_json::to_string(&json!({"version": "2.0", "printers": printers}))
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap()
+}
+
+fn hw(objects: &[&str]) -> HardwareData {
+    let mut h = HardwareData::default();
+    h.set_objects(objects.iter().map(|s| s.to_string()).collect());
+    h
+}
+
+fn h(kind: &str, field: &str, pattern: &str, confidence: i64) -> Value {
+    json!({"type": kind, "field": field, "pattern": pattern, "confidence": confidence})
+}
+
+fn entry(name: &str, image: &str, heuristics: Vec<Value>) -> Value {
+    json!({"id": name, "name": name, "image": image, "heuristics": heuristics})
+}
+
+fn winner(d: &PrinterDb, hw: &HardwareData) -> Option<String> {
+    detect(d, hw).map(|d| d.name)
+}
+
+#[test]
+fn an_exclude_rules_the_entry_out_whatever_else_matches() {
+    let d = db(json!([
+        entry(
+            "A",
+            "a.png",
+            vec![
+                h("object_exists", "printer_objects", "quad_gantry_level", 95),
+                h("macro_exclude", "macros", "FORGE", 0),
+            ]
+        ),
+        entry(
+            "B",
+            "b.png",
+            vec![h(
+                "object_exists",
+                "printer_objects",
+                "quad_gantry_level",
+                60
+            )]
+        ),
+    ]));
+    assert_eq!(winner(&d, &hw(&["quad_gantry_level"])), Some("A".into()));
+    assert_eq!(
+        winner(
+            &d,
+            &hw(&["quad_gantry_level", "gcode_macro SUPPORT_FORGE_X"])
+        ),
+        Some("B".into())
+    );
+}
+
+#[test]
+fn a_required_object_counts_only_once_objects_were_reported() {
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![
+            h("hostname_match", "hostname", "voron", 80),
+            h("object_required", "printer_objects", "quad_gantry_level", 0),
+        ]
+    )]));
+    let mut unreported = HardwareData {
+        hostname: "voron".into(),
+        ..HardwareData::default()
+    };
+    assert_eq!(winner(&d, &unreported), Some("A".into()));
+    unreported.set_objects(vec!["z_tilt".into()]);
+    assert_eq!(winner(&d, &unreported), None);
+}
+
+#[test]
+fn corroborating_matches_alone_name_nothing() {
+    let mut volume = h("build_volume_range", "bed_mesh", "", 50);
+    volume["min_x"] = json!(200);
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![
+            json!({"type": "mcu_match", "field": "mcu", "pattern": "stm32", "confidence": 40, "corroborating": true}),
+            volume,
+        ]
+    )]));
+    let mut hw = hw(&[]);
+    hw.mcu = "stm32f407xx".into();
+    hw.build_volume.x_max = 300.0;
+    hw.build_volume.y_max = 300.0;
+    assert_eq!(detect(&d, &hw), None);
+}
+
+#[test]
+fn an_identifying_bed_needs_its_declared_kinematics() {
+    let mut volume = h("build_volume_range", "bed_mesh", "", 70);
+    volume["identifying"] = json!(true);
+    volume["min_x"] = json!(200);
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![
+            volume,
+            h("kinematics_match", "kinematics", "corexy", 30),
+            h("cpu_arch_match", "cpu_arch", "aarch64", 10),
+        ]
+    )]));
+    let mut hw = hw(&[]);
+    hw.build_volume.x_max = 250.0;
+    hw.build_volume.y_max = 250.0;
+    hw.cpu_arch = "aarch64".into();
+    hw.kinematics = "cartesian".into();
+    assert_eq!(detect(&d, &hw), None);
+    hw.kinematics = "corexy".into();
+    assert_eq!(detect(&d, &hw).unwrap().confidence, 76);
+}
+
+#[test]
+fn extra_identifying_matches_add_three_each_up_to_twelve() {
+    let many: Vec<Value> = (0..8)
+        .map(|i| h("object_exists", "printer_objects", &format!("thing{i}"), 50))
+        .collect();
+    let d = db(json!([entry("A", "a.png", many)]));
+    let two = hw(&["thing0", "thing1"]);
+    assert_eq!(detect(&d, &two).unwrap().confidence, 53);
+    let all: Vec<String> = (0..8).map(|i| format!("thing{i}")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    assert_eq!(detect(&d, &hw(&all)).unwrap().confidence, 62);
+}
+
+#[test]
+fn a_tie_between_two_machines_is_ambiguous_and_shows_no_model() {
+    let d = db(json!([
+        entry(
+            "A",
+            "a.png",
+            vec![h("object_exists", "printer_objects", "chamber", 80)]
+        ),
+        entry(
+            "B",
+            "b.png",
+            vec![h("object_exists", "printer_objects", "chamber", 80)]
+        ),
+    ]));
+    let found = detect(&d, &hw(&["chamber"])).unwrap();
+    assert!(found.ambiguous);
+    assert_eq!(found.name, "A");
+    let mut f = Facts::new();
+    f.insert("klipper_objects".into(), json!(["chamber"]));
+    assert_eq!(model(&d, &f), None);
+}
+
+#[test]
+fn a_tie_between_two_spellings_of_one_machine_is_not_ambiguous() {
+    let d = db(json!([
+        entry(
+            "A stock",
+            "a.png",
+            vec![h("object_exists", "printer_objects", "chamber", 80)]
+        ),
+        entry(
+            "A modded",
+            "a.png",
+            vec![h("object_exists", "printer_objects", "chamber", 80)]
+        ),
+    ]));
+    assert!(!detect(&d, &hw(&["chamber"])).unwrap().ambiguous);
+}
+
+#[test]
+fn a_separator_breaks_a_tie_between_strong_matches() {
+    // A corroborating separator: it adds no confidence, only lead over the look-alike.
+    let mut sep = h("object_exists", "printer_objects", "air_filter", 20);
+    sep["separator"] = json!(true);
+    sep["corroborating"] = json!(true);
+    let d = db(json!([
+        entry(
+            "Plain",
+            "plain.png",
+            vec![h("object_exists", "printer_objects", "chamber", 90)]
+        ),
+        entry(
+            "S",
+            "s.png",
+            vec![h("object_exists", "printer_objects", "chamber", 90), sep]
+        ),
+    ]));
+    let found = detect(&d, &hw(&["chamber", "air_filter"])).unwrap();
+    assert_eq!(found.confidence, 90);
+    assert!(!found.ambiguous, "{found:?}");
+}
+
+#[test]
+fn a_separator_adds_nothing_to_a_weak_match() {
+    let mut sep = h("object_exists", "printer_objects", "air_filter", 20);
+    sep["separator"] = json!(true);
+    sep["corroborating"] = json!(true);
+    let d = db(json!([
+        entry(
+            "Plain",
+            "plain.png",
+            vec![h("object_exists", "printer_objects", "chamber", 84)]
+        ),
+        entry(
+            "S",
+            "s.png",
+            vec![h("object_exists", "printer_objects", "chamber", 84), sep]
+        ),
+    ]));
+    assert!(
+        detect(&d, &hw(&["chamber", "air_filter"]))
+            .unwrap()
+            .ambiguous
+    );
+}
+
+#[test]
+fn an_add_on_never_names_the_printer() {
+    let d = db(json!([
+        {"id": "probe", "name": "Klicky", "image": "k.png", "show_in_list": false,
+         "heuristics": [h("object_exists", "printer_objects", "probe", 99)]},
+        entry("A", "a.png", vec![h("object_exists", "printer_objects", "probe", 40)]),
+    ]));
+    assert_eq!(winner(&d, &hw(&["probe"])), Some("A".into()));
+}
+
+#[test]
+fn below_seventy_shows_no_model() {
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![h("object_exists", "printer_objects", "x", 69)]
+    )]));
+    let mut f = Facts::new();
+    f.insert("klipper_objects".into(), json!(["x"]));
+    assert_eq!(model(&d, &f), None);
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![h("object_exists", "printer_objects", "x", 70)]
+    )]));
+    assert_eq!(model(&d, &f), shown("A", "a.png"));
+}
+
+#[test]
+fn a_picture_that_is_a_path_or_url_is_not_shown() {
+    for bad in [
+        "../a.png",
+        "https://x/a.png",
+        "A.png",
+        "a.svg",
+        ".png",
+        "a b.png",
+    ] {
+        assert!(!is_plain_image_name(bad), "{bad}");
+    }
+    assert!(is_plain_image_name("doron_velta.png"));
+}
+
+#[test]
+fn patterns_match_any_case_and_anchor_at_either_end() {
+    let names = ["gcode_macro BOX_UNLOAD", "box"];
+    assert!(has_pattern(&names, "Box_Unload"));
+    assert!(has_pattern(&names, "^box$"));
+    assert!(!has_pattern(&["gcode_macro BOX_UNLOAD"], "^box$"));
+    assert!(has_pattern(&["gcode_macro BOX_UNLOAD"], "unload$"));
+    assert!(!has_pattern(&["gcode_macro BOX_UNLOAD"], "^unload"));
+    assert!(!has_pattern(&names, "^$"));
+}
+
+#[test]
+fn objects_sort_into_the_buckets_helixscreen_reads() {
+    let h = hw(&[
+        "extruder",
+        "extruder1",
+        "extruder_stepper belt",
+        "heater_bed",
+        "temperature_sensor chamber",
+        "temperature_sensor weightValue",
+        "temperature_fan exhaust",
+        "bme280 enclosure",
+        "output_pin caselight",
+        "output_pin fan0",
+        "output_pin fan0_en",
+        "output_pin pump_en",
+        "neopixel status",
+        "led_effect rainbow",
+        "stepper_z1",
+        "mcu",
+    ]);
+    assert_eq!(h.heaters, ["extruder", "extruder1", "heater_bed"]);
+    assert_eq!(
+        h.sensors,
+        [
+            "temperature_sensor chamber",
+            "temperature_fan exhaust",
+            "bme280 enclosure"
+        ]
+    );
+    assert_eq!(
+        h.fans,
+        ["temperature_fan exhaust", "output_pin fan0"],
+        "an enable pin beside its fan is not a second fan"
+    );
+    assert_eq!(h.leds, ["output_pin caselight", "neopixel status"]);
+    assert_eq!(h.steppers, ["stepper_z1"]);
+}
+
+#[test]
+fn a_lone_fan_enable_pin_stays_a_fan() {
+    assert_eq!(hw(&["output_pin fan0_en"]).fans, ["output_pin fan0_en"]);
+}
+
+#[test]
+fn an_oversized_object_list_is_cut_to_five_thousand_names() {
+    let names: Vec<Value> = (0..6000).map(|i| json!(format!("o{i}"))).collect();
+    let long = "x".repeat(300);
+    let mut f = Facts::new();
+    f.insert(
+        "klipper_objects".into(),
+        Value::Array([vec![json!(long)], names].concat()),
+    );
+    f.insert("klipper_hostname".into(), json!("h".repeat(254)));
+    let hw = HardwareData::from_facts(&f);
+    assert_eq!(hw.printer_objects.len(), 5000);
+    assert_eq!(hw.printer_objects[0], "o0");
+    assert_eq!(hw.hostname, "");
+}
+
+#[test]
+fn another_major_version_is_refused() {
+    let bytes = br#"{"version": "3.0", "printers": []}"#;
+    assert!(matches!(
+        printer_db::parse(bytes),
+        Err(printer_db::DbError::Version(_))
+    ));
+    assert!(printer_db::parse(br#"{"version": "2.7", "printers": []}"#).is_ok());
+}
+
+#[test]
+fn the_database_is_published_beside_the_printer_list() {
+    assert_eq!(
+        printer_db::location_beside("https://releases.example.org/installer/manifest.json"),
+        "https://releases.example.org/installer/printer_database.json"
+    );
+    assert_eq!(
+        printer_db::location_beside("/tmp/list/manifest.json"),
+        "/tmp/list/printer_database.json"
+    );
+}
+
+// --- The published copy ---
+
+fn test_key(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn sign(bytes: &[u8]) -> String {
+    let sk_text = std::fs::read_to_string(test_key("test_key.sec")).unwrap();
+    let sk = minisign::SecretKeyBox::from_string(&sk_text)
+        .unwrap()
+        .into_unencrypted_secret_key()
+        .unwrap();
+    minisign::sign(None, &sk, std::io::Cursor::new(bytes), None, None)
+        .unwrap()
+        .into_string()
+}
+
+fn pubkey() -> String {
+    std::fs::read_to_string(test_key("test_key.pub")).unwrap()
+}
+
+fn at(secs: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)
+}
+
+const SMALL_DB: &[u8] =
+    br#"{"version": "2.1", "printers": [{"id": "a", "name": "A", "image": "a.png"}]}"#;
+
+#[test]
+fn a_published_copy_is_read_only_when_its_signature_verifies() {
+    let sig = sign(SMALL_DB);
+    let db = printer_db::verify_and_parse(SMALL_DB, &sig, &pubkey()).unwrap();
+    assert_eq!(db.printers[0].name, "A");
+    let tampered = [SMALL_DB, b" "].concat();
+    assert_eq!(
+        printer_db::verify_and_parse(&tampered, &sig, &pubkey()),
+        Err(printer_db::DbError::BadSignature)
+    );
+}
+
+#[test]
+fn the_cached_copy_serves_for_thirty_days_and_only_while_it_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = printer_db::DbCache::new(dir.path().to_path_buf(), &pubkey());
+    cache
+        .store(SMALL_DB, &sign(SMALL_DB), at(1_000_000))
+        .unwrap();
+    assert!(cache.load(at(1_000_000 + 29 * 86_400)).is_some());
+    assert!(cache.load(at(1_000_000 + 30 * 86_400)).is_none());
+    std::fs::write(dir.path().join("printer_database.json"), b"{}").unwrap();
+    assert!(cache.load(at(1_000_001)).is_none());
+}

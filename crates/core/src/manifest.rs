@@ -1173,27 +1173,23 @@ pub struct SignedManifest {
     pub manifest: Manifest,
 }
 
-/// On-disk copy of the last good manifest, usable offline for `CACHE_MAX_AGE`.
-pub struct ManifestCache {
+/// A signed file kept on disk with its signature and the time it was fetched, as
+/// `<stem>.json`, `<stem>.json.minisig` and `<stem>.fetched_at`. Verifying it is the reader's job.
+pub struct SignedFileCache {
     dir: PathBuf,
-    pubkey: String,
-    app_version: String,
+    stem: &'static str,
 }
 
-impl ManifestCache {
-    pub fn new(dir: PathBuf, pubkey: &str, app_version: &str) -> ManifestCache {
-        ManifestCache {
-            dir,
-            pubkey: pubkey.to_string(),
-            app_version: app_version.to_string(),
-        }
+impl SignedFileCache {
+    pub fn new(dir: PathBuf, stem: &'static str) -> SignedFileCache {
+        SignedFileCache { dir, stem }
     }
 
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+    fn path(&self, suffix: &str) -> PathBuf {
+        self.dir.join(format!("{}{suffix}", self.stem))
     }
 
-    /// Saves the manifest, its signature and the fetch time. The signature is checked again on load.
+    /// Saves the file, its signature and the fetch time.
     pub fn store(&self, bytes: &[u8], sig: &str, now: SystemTime) -> std::io::Result<()> {
         let secs = now
             .duration_since(UNIX_EPOCH)
@@ -1201,24 +1197,14 @@ impl ManifestCache {
             .as_secs();
         std::fs::create_dir_all(&self.dir)?;
         // The sidecar goes last: until it is renamed, the previous cache is still complete.
-        self.replace("manifest.json", bytes)?;
-        self.replace("manifest.json.minisig", sig.as_bytes())?;
-        self.replace("manifest.fetched_at", secs.to_string().as_bytes())
+        write_atomic(&self.path(".json"), bytes)?;
+        write_atomic(&self.path(".json.minisig"), sig.as_bytes())?;
+        write_atomic(&self.path(".fetched_at"), secs.to_string().as_bytes())
     }
 
-    fn replace(&self, name: &str, contents: &[u8]) -> std::io::Result<()> {
-        write_atomic(&self.path(name), contents)
-    }
-
-    /// Returns the cached manifest only if it was fetched under 30 days before `now` and still
-    /// verifies.
-    pub fn load(&self, now: SystemTime) -> Option<Manifest> {
-        self.load_signed(now).map(|s| s.manifest)
-    }
-
-    /// As `load`, keeping the signed bytes, which a run needs to keep its own copy.
-    pub fn load_signed(&self, now: SystemTime) -> Option<SignedManifest> {
-        let fetched: u64 = std::fs::read_to_string(self.path("manifest.fetched_at"))
+    /// The saved bytes and signature, when they were fetched under `CACHE_MAX_AGE` before `now`.
+    pub fn load(&self, now: SystemTime) -> Option<(Vec<u8>, String)> {
+        let fetched: u64 = std::fs::read_to_string(self.path(".fetched_at"))
             .ok()?
             .trim()
             .parse()
@@ -1229,8 +1215,42 @@ impl ManifestCache {
         if age >= CACHE_MAX_AGE {
             return None;
         }
-        let bytes = std::fs::read(self.path("manifest.json")).ok()?;
-        let sig = std::fs::read_to_string(self.path("manifest.json.minisig")).ok()?;
+        let bytes = std::fs::read(self.path(".json")).ok()?;
+        let sig = std::fs::read_to_string(self.path(".json.minisig")).ok()?;
+        Some((bytes, sig))
+    }
+}
+
+/// On-disk copy of the last good manifest, usable offline for `CACHE_MAX_AGE`.
+pub struct ManifestCache {
+    files: SignedFileCache,
+    pubkey: String,
+    app_version: String,
+}
+
+impl ManifestCache {
+    pub fn new(dir: PathBuf, pubkey: &str, app_version: &str) -> ManifestCache {
+        ManifestCache {
+            files: SignedFileCache::new(dir, "manifest"),
+            pubkey: pubkey.to_string(),
+            app_version: app_version.to_string(),
+        }
+    }
+
+    /// Saves the manifest, its signature and the fetch time. The signature is checked again on load.
+    pub fn store(&self, bytes: &[u8], sig: &str, now: SystemTime) -> std::io::Result<()> {
+        self.files.store(bytes, sig, now)
+    }
+
+    /// Returns the cached manifest only if it was fetched under 30 days before `now` and still
+    /// verifies.
+    pub fn load(&self, now: SystemTime) -> Option<Manifest> {
+        self.load_signed(now).map(|s| s.manifest)
+    }
+
+    /// As `load`, keeping the signed bytes, which a run needs to keep its own copy.
+    pub fn load_signed(&self, now: SystemTime) -> Option<SignedManifest> {
+        let (bytes, sig) = self.files.load(now)?;
         let manifest = verify_and_parse(&bytes, &sig, &self.pubkey, &self.app_version).ok()?;
         Some(SignedManifest {
             bytes,

@@ -145,13 +145,18 @@ pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Ve
         .collect()
 }
 
+/// Klipper's parsed config and its main MCU's constants, for the kinematics, bed and MCU chip
+/// `detect` reads.
+pub const CONFIG_QUERY: &str = "/printer/objects/query?configfile=settings&mcu=mcu_constants";
+
 /// Asks Moonraker what it can see. `None` when it answers none of the questions.
 pub async fn probe_host(mr: &dyn Moonraker, host: &Host) -> Option<Facts> {
-    let (info, system, update, objects) = tokio::join!(
+    let (info, system, update, objects, config) = tokio::join!(
         mr.printer_info(host),
         mr.system_info(host),
         mr.update_status(host),
         mr.objects_list(host),
+        mr.get_json(host, CONFIG_QUERY),
     );
     let answers = [
         (MoonrakerProbe::PrinterInfo, info),
@@ -170,9 +175,84 @@ pub async fn probe_host(mr: &dyn Moonraker, host: &Host) -> Option<Facts> {
         }
     }
     if let Some(f) = facts.as_mut() {
+        // Only beside an answer above: alone it would make any web server a printer.
+        if let Ok(v) = config {
+            f.extend(config_facts(&v));
+        }
         installed_facts(mr, host, f).await;
     }
     facts
+}
+
+/// The facts `detect` reads from a `CONFIG_QUERY` answer: `klipper_kinematics`, `mcu_chip` and
+/// `build_volume`. Only those few settings are kept; the rest of the config is dropped here.
+pub fn config_facts(v: &Value) -> Facts {
+    let mut f = Facts::new();
+    let status = v.get("status");
+    let settings = status
+        .and_then(|s| s.pointer("/configfile/settings"))
+        .filter(|s| s.is_object());
+    if let Some(k) = settings
+        .and_then(|s| s.pointer("/printer/kinematics"))
+        .and_then(Value::as_str)
+    {
+        f.insert("klipper_kinematics".into(), Value::String(k.into()));
+    }
+    if let Some(chip) = status
+        .and_then(|s| s.pointer("/mcu/mcu_constants/MCU"))
+        .and_then(Value::as_str)
+    {
+        f.insert("mcu_chip".into(), Value::String(chip.into()));
+    }
+    if let Some(volume) = settings.and_then(build_volume) {
+        f.insert("build_volume".into(), volume);
+    }
+    f
+}
+
+/// The bed from Klipper's settings, as HelixScreen's `parse_build_volume` reads it: axis travel
+/// from `stepper_x`/`stepper_y`, and the bed a firmware's own config declares (the Creality K2's
+/// `product_param` macro). `None` when neither axis has a positive maximum.
+fn build_volume(settings: &Value) -> Option<Value> {
+    let read = |section: &str, field: &str| {
+        settings
+            .get(section)
+            .and_then(|s| s.get(field))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    let (x_max, y_max) = (
+        read("stepper_x", "position_max"),
+        read("stepper_y", "position_max"),
+    );
+    if x_max <= 0.0 && y_max <= 0.0 {
+        return None;
+    }
+    // A macro variable reaches the settings as a string ("350").
+    let declared = |key: &str| {
+        let v = settings.get("gcode_macro product_param")?.get(key)?;
+        let n = match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.parse::<f64>().ok(),
+            _ => None,
+        }?;
+        (n.is_finite() && n > 0.0).then_some(n)
+    };
+    let (bed_x, bed_y) = match (
+        declared("variable_bed_size_x"),
+        declared("variable_bed_size_y"),
+    ) {
+        (Some(x), Some(y)) => (x, y),
+        _ => (0.0, 0.0),
+    };
+    Some(serde_json::json!({
+        "x_min": read("stepper_x", "position_min"),
+        "x_max": x_max,
+        "y_min": read("stepper_y", "position_min"),
+        "y_max": y_max,
+        "declared_bed_x": bed_x,
+        "declared_bed_y": bed_y,
+    }))
 }
 
 /// Adds what the printer's own files say about HelixScreen to `f`, which holds Moonraker's

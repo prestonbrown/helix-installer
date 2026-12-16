@@ -148,6 +148,10 @@ pub fn moonraker_facts(kind: MoonrakerProbe, v: &Value) -> Facts {
                 "os_distribution",
                 str_at(v, &["system_info", "distribution", "name"]),
             );
+            put(
+                "os_codename",
+                str_at(v, &["system_info", "distribution", "codename"]),
+            );
             let services = v
                 .pointer("/system_info/available_services")
                 .filter(|s| s.is_array());

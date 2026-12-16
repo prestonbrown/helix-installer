@@ -1,0 +1,174 @@
+{
+ "port": 80,
+ "printer_info": {
+  "hostname": "centauri-carbon-1",
+  "state": "ready"
+ },
+ "system_info": {
+  "system_info": {
+   "cpu_info": {
+    "processor": "armv7l",
+    "model": ""
+   },
+   "distribution": {
+    "name": "OpenCentauri Cosmos 26.10.1 (wrynose)",
+    "codename": "wrynose"
+   }
+  }
+ },
+ "objects_list": {
+  "objects": [
+   "gcode",
+   "webhooks",
+   "configfile",
+   "mcu",
+   "mcu bed",
+   "mcu hotend",
+   "probe_list",
+   "gcode_macro _COSMOS_SETTINGS",
+   "gcode_macro _CHECK_CALIBRATION_VARS",
+   "gcode_macro CHECK_CALIBRATION",
+   "gcode_macro _CALIBRATE_ALL_STEP_1",
+   "gcode_macro _CALIBRATE_ALL_STEP_2",
+   "gcode_macro SAVE_CONFIG",
+   "gcode_macro _SAVE_CONFIG_PROMPT",
+   "gcode_move",
+   "print_stats",
+   "virtual_sdcard",
+   "pause_resume",
+   "display_status",
+   "gcode_macro CANCEL_PRINT",
+   "gcode_macro PAUSE",
+   "gcode_macro RESUME",
+   "gcode_macro SET_PAUSE_NEXT_LAYER",
+   "gcode_macro SET_PAUSE_AT_LAYER",
+   "gcode_macro SET_PRINT_STATS_INFO",
+   "gcode_macro _TOOLHEAD_PARK_PAUSE_CANCEL",
+   "gcode_macro _CLIENT_EXTRUDE",
+   "gcode_macro _CLIENT_RETRACT",
+   "gcode_macro _CLIENT_LINEAR_MOVE",
+   "gcode_macro _KAMP_Settings",
+   "gcode_macro LINE_PURGE",
+   "gcode_macro ELEGOO_PURGE",
+   "gcode_macro SMART_PARK",
+   "exclude_object",
+   "idle_timeout",
+   "stepper_enable",
+   "tmc2209 stepper_x",
+   "tmc2209 stepper_y",
+   "tmc2209 stepper_z",
+   "tmc2209 extruder",
+   "heaters",
+   "heater_fan extruder",
+   "fan",
+   "heater_bed",
+   "bed_mesh",
+   "probe",
+   "load_cell_probe",
+   "filament_switch_sensor filament_sensor",
+   "led case",
+   "led hotend",
+   "temperature_sensor chamber",
+   "fan_generic aux_fan",
+   "fan_generic case_fan",
+   "temperature_sensor mcu_toolhead",
+   "temperature_sensor mcu_bed",
+   "temperature_host mainboard",
+   "temperature_fan mainboard",
+   "screws_tilt_adjust",
+   "pwm_cycle_time _buzzer_mainboard",
+   "gcode_button extruder_board_detect",
+   "gcode_macro _GUPPYSCREEN_EXTRUDE",
+   "gcode_macro _GUPPYSCREEN_RETRACT",
+   "gcode_macro _global_var",
+   "gcode_macro PRINT_START",
+   "gcode_macro M191",
+   "gcode_macro PRINT_END",
+   "gcode_macro _LOAD_FILAMENT_STEP_PUSH",
+   "gcode_macro _LOAD_FILAMENT_STEP_DONE",
+   "gcode_macro LOAD_FILAMENT",
+   "gcode_macro _LOAD_FILAMENT_CANCEL",
+   "gcode_macro UNLOAD_FILAMENT",
+   "gcode_macro CUT_FILAMENT",
+   "gcode_macro _LOAD_DEFAULT_BED_MESH",
+   "gcode_macro _CG28",
+   "gcode_macro LOADCELL_Z_HOME",
+   "gcode_macro _SAVE_Z_OFFSET",
+   "gcode_macro Z_OFFSET_APPLY_ENDSTOP",
+   "gcode_macro CALIBRATE_Z_OFFSET",
+   "gcode_macro BED_MESH_CALIBRATE",
+   "gcode_macro MANUAL_LEVELING",
+   "gcode_macro SCREWS_TILT_CALCULATE",
+   "gcode_macro _SCREWS_TILT_PROMPT",
+   "gcode_macro _SCREWS_TILT_MESH",
+   "gcode_macro _SCREWS_TILT_CLOSE",
+   "gcode_macro _IDLE_TIMEOUT",
+   "gcode_macro TURN_OFF_FANS",
+   "gcode_macro _SAVE_FAN_STATE",
+   "gcode_macro _RESTORE_FAN_STATE",
+   "gcode_macro M600",
+   "gcode_macro M106",
+   "gcode_macro M107",
+   "gcode_macro _SHOW_PROMPT",
+   "gcode_macro _CLOSE_PROMPT",
+   "gcode_macro SET_DISPLAY_TEXT",
+   "gcode_macro LOAD_SKEW_IF_EXISTS",
+   "gcode_macro CLEAR_SKEW_IF_EXISTS",
+   "gcode_macro PURGE",
+   "gcode_macro M300",
+   "gcode_macro BEEP_SUCCESS",
+   "gcode_macro DOOM",
+   "gcode_macro REBOOT_MACHINE",
+   "gcode_macro _UPDATE_COSMOS",
+   "gcode_macro M729",
+   "gcode_macro M8213",
+   "gcode_macro CLEAN_NOZZLE",
+   "gcode_macro MOVE_TO_TRAY",
+   "gcode_macro KICK",
+   "gcode_macro SYNC_CAMERA_LED",
+   "telemetry",
+   "motion_report",
+   "query_endstops",
+   "toolhead",
+   "extruder",
+   "system_stats",
+   "manual_probe"
+  ]
+ },
+ "config_query": {
+  "status": {
+   "configfile": {
+    "settings": {
+     "stepper_x": {
+      "position_min": -2.0,
+      "position_max": 256.0
+     },
+     "stepper_y": {
+      "position_min": -2.0,
+      "position_max": 265.0
+     },
+     "stepper_z": {
+      "position_min": -4.0,
+      "position_max": 258.0
+     },
+     "bed_mesh": {
+      "mesh_min": [
+       10.0,
+       10.0
+      ],
+      "mesh_max": [
+       246.0,
+       246.0
+      ]
+     },
+     "printer": {
+      "kinematics": "corexy"
+     }
+    }
+   },
+   "mcu": {
+    "mcu_constants": null
+   }
+  }
+ }
+}

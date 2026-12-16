@@ -1,0 +1,170 @@
+{
+ "version": "2.0",
+ "printers": [
+  {
+   "id": "qidi_plus_4",
+   "name": "Qidi Plus 4",
+   "manufacturer": "Qidi",
+   "image": "qidi-plus-4.png",
+   "heuristics": [
+    {
+     "type": "kinematics_match",
+     "field": "kinematics",
+     "pattern": "corexy",
+     "confidence": 40
+    },
+    {
+     "type": "sensor_match",
+     "field": "sensors",
+     "pattern": "chamber",
+     "confidence": 70,
+     "corroborating": true
+    },
+    {
+     "type": "object_exists",
+     "field": "printer_objects",
+     "pattern": "heater_generic chamber",
+     "confidence": 80
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "qidi",
+     "confidence": 80
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "plus4",
+     "confidence": 90
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "plus-4",
+     "confidence": 90
+    },
+    {
+     "type": "mcu_match",
+     "field": "mcu",
+     "pattern": "STM32F402",
+     "confidence": 35
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M141",
+     "confidence": 75,
+     "corroborating": true
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M191",
+     "confidence": 80,
+     "corroborating": true
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "CLEAR_NOZZLE",
+     "confidence": 60
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M4029",
+     "confidence": 45
+    },
+    {
+     "type": "mcu_match",
+     "field": "mcu",
+     "pattern": "rp2040",
+     "confidence": 45,
+     "corroborating": true
+    }
+   ]
+  },
+  {
+   "id": "qidi_q2",
+   "name": "Qidi Q2",
+   "manufacturer": "Qidi",
+   "image": "qidi-q2.png",
+   "heuristics": [
+    {
+     "type": "kinematics_match",
+     "field": "kinematics",
+     "pattern": "corexy",
+     "confidence": 40
+    },
+    {
+     "type": "sensor_match",
+     "field": "sensors",
+     "pattern": "chamber",
+     "confidence": 70,
+     "corroborating": true
+    },
+    {
+     "type": "object_exists",
+     "field": "printer_objects",
+     "pattern": "heater_generic chamber",
+     "confidence": 80
+    },
+    {
+     "type": "build_volume_range",
+     "field": "bed_mesh",
+     "min_x": 245,
+     "max_x": 290,
+     "min_y": 245,
+     "max_y": 310,
+     "confidence": 50
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "qidi",
+     "confidence": 80
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "q2",
+     "confidence": 90
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M141",
+     "confidence": 75,
+     "corroborating": true
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M191",
+     "confidence": 80,
+     "corroborating": true
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "CLEAR_NOZZLE",
+     "confidence": 60
+    },
+    {
+     "type": "macro_match",
+     "field": "macros",
+     "pattern": "M4029",
+     "confidence": 45
+    },
+    {
+     "type": "mcu_match",
+     "field": "mcu",
+     "pattern": "STM32F407",
+     "confidence": 35,
+     "corroborating": true
+    }
+   ]
+  }
+ ]
+}

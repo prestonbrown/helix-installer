@@ -1,0 +1,36 @@
+{
+ "port": 7125,
+ "printer_info": {
+  "hostname": "mainsailos",
+  "state": "error"
+ },
+ "system_info": {
+  "system_info": {
+   "cpu_info": {
+    "processor": "aarch64",
+    "model": "Raspberry Pi 3 Model B Rev 1.2"
+   },
+   "distribution": {
+    "name": "Debian GNU/Linux 13 (trixie)",
+    "codename": "trixie"
+   }
+  }
+ },
+ "objects_list": {
+  "objects": [
+   "gcode",
+   "webhooks",
+   "configfile"
+  ]
+ },
+ "config_query": {
+  "status": {
+   "configfile": {
+    "settings": {}
+   },
+   "mcu": {
+    "mcu_constants": null
+   }
+  }
+ }
+}
