@@ -22,6 +22,9 @@ jobs:
         run: python3 scripts/publish_manifest.py --check
       - name: Lint the manifest
         run: target/release/manifest-lint manifest/manifest.json manifest/img
+      # HelixScreen's printer database as the installer ships it: stripped, and every picture there.
+      - name: Check the printer database copy
+        run: python3 scripts/sync_printer_db.py --check
       # Recipes not yet run on hardware: linted like the published list, never signed or uploaded.
       - name: Lint the staging manifest
         run: target/release/manifest-lint manifest/staging.json manifest/img --allow-unverified
@@ -38,6 +41,8 @@ jobs:
           minisign -G -W -p "$d/throwaway.pub" -s "$d/throwaway.key"
           minisign -S -H -s "$d/throwaway.key" -m manifest/manifest.json -x "$d/manifest.json.minisig"
           target/release/manifest-lint --verify manifest/manifest.json --sig "$d/manifest.json.minisig" --pubkey "$d/throwaway.pub"
+          minisign -S -H -s "$d/throwaway.key" -m manifest/printer_database.json -x "$d/printer_database.json.minisig"
+          target/release/manifest-lint --verify manifest/printer_database.json --sig "$d/printer_database.json.minisig" --pubkey "$d/throwaway.pub"
           cp manifest/manifest.json "$d/tampered.json"
           echo " " >> "$d/tampered.json"
           if target/release/manifest-lint --verify "$d/tampered.json" --sig "$d/manifest.json.minisig" --pubkey "$d/throwaway.pub"; then
@@ -129,9 +134,11 @@ jobs:
           key=$RUNNER_TEMP/manifest.key
           printf '%s\n' "$MANIFEST_SIGNING_KEY" > "$key"
           printf '%s\n' "$MANIFEST_SIGNING_KEY_PASSWORD" | minisign -S -H -s "$key" -m manifest/manifest.json -x manifest/manifest.json.minisig
+          printf '%s\n' "$MANIFEST_SIGNING_KEY_PASSWORD" | minisign -S -H -s "$key" -m manifest/printer_database.json -x manifest/printer_database.json.minisig
           rm -f "$key"
           # The app verifies against the key compiled into it; a signature it would refuse is not published.
           target/release/manifest-lint --verify manifest/manifest.json --sig manifest/manifest.json.minisig --pubkey "$MANIFEST_PUBKEY"
+          target/release/manifest-lint --verify manifest/printer_database.json --sig manifest/printer_database.json.minisig --pubkey "$MANIFEST_PUBKEY"
       - name: Upload to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -142,6 +149,8 @@ jobs:
           dest="s3://${R2_BUCKET}/installer"
           # Images land first so a manifest never names one that is not there yet.
           aws s3 sync manifest/img "$dest/img" --endpoint-url "$R2_ENDPOINT" --exclude ".gitkeep"
+          aws s3 cp manifest/printer_database.json "$dest/printer_database.json" --endpoint-url "$R2_ENDPOINT" --content-type application/json
+          aws s3 cp manifest/printer_database.json.minisig "$dest/printer_database.json.minisig" --endpoint-url "$R2_ENDPOINT" --content-type text/plain
           aws s3 cp manifest/manifest.json "$dest/manifest.json" --endpoint-url "$R2_ENDPOINT" --content-type application/json
           aws s3 cp manifest/manifest.json.minisig "$dest/manifest.json.minisig" --endpoint-url "$R2_ENDPOINT" --content-type text/plain
       - name: Verify what was published
@@ -151,3 +160,6 @@ jobs:
           curl -fsS "$R2_PUBLIC_URL/installer/manifest.json" -o "$d/manifest.json"
           curl -fsS "$R2_PUBLIC_URL/installer/manifest.json.minisig" -o "$d/manifest.json.minisig"
           target/release/manifest-lint --verify "$d/manifest.json" --sig "$d/manifest.json.minisig" --pubkey "$MANIFEST_PUBKEY"
+          curl -fsS "$R2_PUBLIC_URL/installer/printer_database.json" -o "$d/printer_database.json"
+          curl -fsS "$R2_PUBLIC_URL/installer/printer_database.json.minisig" -o "$d/printer_database.json.minisig"
+          target/release/manifest-lint --verify "$d/printer_database.json" --sig "$d/printer_database.json.minisig" --pubkey "$MANIFEST_PUBKEY"

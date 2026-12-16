@@ -55,6 +55,9 @@ jobs:
       - name: Test the published manifest builder
         if: runner.os == 'Linux'
         run: python3 scripts/test_publish_manifest.py
+      - name: Test the printer database sync
+        if: runner.os == 'Linux'
+        run: python3 scripts/test_sync_printer_db.py
       - name: Check help links against the site's address scheme
         if: runner.os == 'Linux'
         run: |
