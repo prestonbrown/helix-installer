@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Busy, SearchView } from "./types";
 import {
+  STAGE_HEADINGS,
   STAGE_LABELS,
   amountText,
   answersAsList,
@@ -342,7 +343,7 @@ describe("the busy screen", () => {
   });
 
   it("heads with the current stage when the engine has not said", () => {
-    expect(busyHeading(busy())).toBe(STAGE_LABELS.update);
+    expect(busyHeading(busy())).toBe(STAGE_HEADINGS.update);
   });
 
   it("words bytes, files and the installer's steps", () => {
@@ -352,7 +353,9 @@ describe("the busy screen", () => {
   });
 
   it("names every stage the engine can send", () => {
-    for (const label of Object.values(STAGE_LABELS)) expect(label).not.toBe("");
+    for (const label of [...Object.values(STAGE_LABELS), ...Object.values(STAGE_HEADINGS)]) {
+      expect(label).not.toBe("");
+    }
   });
 });
 

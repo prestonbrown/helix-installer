@@ -988,7 +988,7 @@ export function install(): void {
 
 /** A progress event the way the engine sends it: `busy` is what the run screen shows. */
 function busyEvent(step: number, total: number, busy: Busy) {
-  return { event: "progress" as const, step, total, title: busy.doing ?? "", detail: null, fraction: null, busy };
+  return { event: "progress" as const, step, total, title: busy.doing ?? busy.why ?? "", detail: null, fraction: null, busy };
 }
 
 function stages(current: number, kinds: BusyStage["kind"][]): BusyStage[] {
@@ -1029,7 +1029,8 @@ function busyScreens() {
     progress_wait: {
       event: busyEvent(8, 9, {
         stages: stages(5, ["connect", "back_up", "download", "send", "install", "restart", "start"]),
-        doing: "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now.",
+        doing: null,
+        why: "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
         activity: null,
         amount: null,
         since_unix: secondsAgo(47),

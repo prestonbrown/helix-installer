@@ -86,6 +86,10 @@ pub struct Busy {
     /// What is happening now, in a sentence; `None` when the step has not said, and the stage
     /// name is all there is.
     pub doing: Option<String>,
+    /// Why the stage takes as long as it does, in the recipe's words, for small text under a
+    /// heading that is only the stage's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     /// The latest thing the printer reported doing, for work with no amount to show.
     pub activity: Option<String>,
     pub amount: Option<Amount>,
@@ -242,6 +246,7 @@ struct Frame {
     step: Option<usize>,
     phase: Option<StageKind>,
     doing: Option<String>,
+    why: Option<String>,
     amount: Option<Amount>,
     activity: Option<String>,
     usually_s: Option<u64>,
@@ -308,6 +313,7 @@ impl Live {
             if f.step != Some(step) || f.plan != plan {
                 f.phase = None;
                 f.doing = None;
+                f.why = None;
                 f.amount = None;
                 f.activity = None;
             }
@@ -344,10 +350,20 @@ impl Live {
         self.with(|f| f.doing = Some(doing));
     }
 
-    /// Names what the step is doing unless it already said.
+    /// Leaves the heading to the stage's name and keeps the step's own longer words as the
+    /// reason under it.
+    pub(crate) fn why(&self, why: &str) {
+        let why = why.to_string();
+        self.with(|f| {
+            f.doing = None;
+            f.why = Some(why);
+        });
+    }
+
+    /// Names what the step is doing unless it already said, or gave a reason instead.
     pub(crate) fn doing_if_unnamed(&self, doing: &str) {
         self.with(|f| {
-            if f.doing.is_none() {
+            if f.doing.is_none() && f.why.is_none() {
                 f.doing = Some(doing.to_string());
             }
         });
@@ -400,6 +416,7 @@ impl Live {
                     })
                     .collect(),
                 doing: f.doing.clone(),
+                why: f.why.clone(),
                 activity: f.activity.clone(),
                 amount: f.amount,
                 since_unix: f.since.map_or(0, |s| s.unix),

@@ -286,6 +286,8 @@ export interface Busy {
   stages: BusyStage[];
   /** What is happening now; null when the step has not said and the stage name is all there is. */
   doing: string | null;
+  /** Why the stage takes as long as it does, under a heading that is only its name. */
+  why?: string | null;
   /** The latest thing the printer reported doing. */
   activity: string | null;
   amount: BusyAmount | null;

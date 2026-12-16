@@ -38,6 +38,7 @@
 
   <div class="busy-now">
     <h1>{busyHeading(busy)}</h1>
+    {#if busy.why}<p class="busy-why muted">{busy.why}</p>{/if}
     {#if busy.amount}
       <div
         class="busy-bar"
@@ -147,6 +148,9 @@
   }
   .busy-now h1 {
     margin-top: 0;
+  }
+  .busy-why {
+    margin: -0.25rem 0 0.75rem;
   }
   .busy-bar {
     height: 10px;

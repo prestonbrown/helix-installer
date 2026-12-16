@@ -2305,7 +2305,12 @@ async fn a_wait_shows_its_stage_with_the_stages_before_it_done_and_its_usual_tim
     assert_eq!(current_stage(b), StageKind::Wait);
     assert_eq!(b.stages[0].kind, StageKind::Connect);
     assert_eq!(b.stages[0].state, StageState::Done);
-    assert_eq!(b.doing.as_deref(), Some(WAIT_BACK));
+    assert_eq!(b.doing, None, "the heading is the stage's own name");
+    assert_eq!(
+        b.why.as_deref(),
+        Some(WAIT_BACK),
+        "the recipe's words go under it"
+    );
     assert_eq!(b.usually_s, Some(70));
     assert_eq!(b.amount, None, "a wait has nothing to measure");
     let now = f

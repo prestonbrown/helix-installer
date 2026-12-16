@@ -275,11 +275,29 @@ export const STAGE_LABELS: Record<StageKind, string> = {
   flash: "Write HelixScreen to the screen",
 };
 
+/** The busy screen's heading for a stage while it runs, when the engine names nothing more. */
+export const STAGE_HEADINGS: Record<StageKind, string> = {
+  connect: "Connecting to your printer",
+  back_up: "Backing up your printer",
+  restore: "Restoring your backup",
+  download: "Downloading HelixScreen",
+  send: "Sending HelixScreen to your printer",
+  check: "Checking your printer",
+  install: "Installing HelixScreen",
+  update: "Updating HelixScreen",
+  remove: "Removing HelixScreen",
+  restart: "Restarting your printer",
+  start: "Starting HelixScreen",
+  wait: "Waiting for your printer",
+  stick: "Copying files to the USB stick",
+  flash: "Writing HelixScreen to the screen",
+};
+
 /** The busy screen's heading: what the engine says it is doing, else the current stage. */
 export function busyHeading(busy: Busy): string {
   if (busy.doing) return busy.doing;
   const current = busy.stages.find((s) => s.state === "current");
-  return current ? STAGE_LABELS[current.kind] : "Working";
+  return current ? STAGE_HEADINGS[current.kind] : "Working";
 }
 
 /** A measured amount in the user's words. */
