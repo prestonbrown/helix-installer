@@ -17,6 +17,9 @@ Staging holds every printer and recipe. manifest/publish.json names what is publ
                                                the printer's removal (`remove`, `restores_to`),
                                                restore-from-backup and backup runs to publish;
                                                left out, the published printer has none
+          "tasks": {"remove": ["<recipe>", ...], ...}
+                                               the same, keeping only the task choices that
+                                               name these recipes
       },
       "<printer id>": {"refuse": true},        published as refused: identified, installs nothing
       "<refused staging printer>": {}          copied as it is
@@ -83,14 +86,38 @@ def step_artifacts(s):
 
 
 def drop_tasks(out, tasks):
-    """Leaves only the printer's tasks the selection publishes."""
-    if "remove" not in tasks:
-        out.pop("remove", None)
-        out.pop("restores_to", None)
-    for task in ("restore_backup", "backup"):
+    """Leaves only the printer's tasks the selection publishes: `tasks` maps each to the recipes
+    its choices may name, or to None for all of them."""
+    for task in ("remove", "restore_backup", "backup"):
         if task not in tasks:
             out.pop(task, None)
+        elif tasks[task] is not None and isinstance(out.get(task), list):
+            out[task] = [c for c in out[task] if c["recipe"] in tasks[task]]
+    removals = set(restore_recipes(out.get("restore")) + restore_recipes(out.get("remove")))
+    if "remove" not in tasks:
+        out.pop("restores_to", None)
+    elif "restores_to" in out:
+        out["restores_to"] = {k: v for k, v in out["restores_to"].items() if k in removals}
     return out
+
+
+def task_selection(p, sel):
+    """The selection's tasks as {task: recipes kept, or None for all}, checked against staging."""
+    given = sel.get("tasks", [])
+    tasks = {t: None for t in given} if isinstance(given, list) else dict(given)
+    if set(tasks) - TASKS:
+        raise SpecError(f"{p['id']}: unknown tasks {sorted(set(tasks) - TASKS)}")
+    for t, keep in tasks.items():
+        if t not in p:
+            raise SpecError(f"{p['id']}: staging gives it no {t}")
+        if keep is None:
+            continue
+        if not keep:
+            raise SpecError(f"{p['id']}: {t} names no recipes to publish")
+        unknown = set(keep) - set(restore_recipes(p[t]))
+        if unknown:
+            raise SpecError(f"{p['id']}: no {t} choice names {sorted(unknown)}")
+    return tasks
 
 
 def publish_printer(p, sel):
@@ -109,15 +136,10 @@ def publish_printer(p, sel):
         out["recipes"] = []
         out.pop("restore", None)
         out.pop("verified", None)
-        return drop_tasks(out, set())
+        return drop_tasks(out, {})
     keep = sel.get("recipes", [])
     route = sel.get("route", {})
-    tasks = set(sel.get("tasks", []))
-    if tasks - TASKS:
-        raise SpecError(f"{p['id']}: unknown tasks {sorted(tasks - TASKS)}")
-    for t in tasks:
-        if t not in p:
-            raise SpecError(f"{p['id']}: staging gives it no {t}")
+    tasks = task_selection(p, sel)
     if not keep:
         raise SpecError(f"{p['id']}: name the recipes to publish, or publish it refused")
     if "verified" not in sel:
