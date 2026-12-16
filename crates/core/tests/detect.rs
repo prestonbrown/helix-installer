@@ -109,6 +109,30 @@ async fn the_config_query_adds_kinematics_bed_and_mcu() {
 }
 
 #[tokio::test]
+async fn a_long_kinematics_mcu_or_os_name_is_cut_before_it_is_kept() {
+    let mr = FakeMoonraker::new();
+    let addr = "192.0.2.12";
+    let long = "é".repeat(5000);
+    mr.set_printer_info(addr, json!({"hostname": "printer"}));
+    mr.set_system_info(
+        addr,
+        json!({"system_info": {"distribution": {"codename": long}}}),
+    );
+    mr.set_json(
+        addr,
+        CONFIG_QUERY,
+        json!({"status": {
+            "configfile": {"settings": {"printer": {"kinematics": long}}},
+            "mcu": {"mcu_constants": {"MCU": long}},
+        }}),
+    );
+    let f = probe_host(&mr, &Host::new(addr)).await.unwrap();
+    for key in ["klipper_kinematics", "mcu_chip", "os_codename"] {
+        assert_eq!(f[key], json!("é".repeat(128)), "{key}");
+    }
+}
+
+#[tokio::test]
 async fn a_config_answer_alone_is_no_printer() {
     let mr = FakeMoonraker::new();
     mr.set_json(
@@ -185,6 +209,50 @@ fn entry(name: &str, image: &str, heuristics: Vec<Value>) -> Value {
 
 fn winner(d: &PrinterDb, hw: &HardwareData) -> Option<String> {
     detect(d, hw).map(|d| d.name)
+}
+
+#[tokio::test]
+async fn the_machine_name_a_vendor_firmware_reports_is_matched_over_the_os_host_name() {
+    let d = db(json!([entry(
+        "QIDI family",
+        "q.png",
+        vec![h("hostname_match", "hostname", "qidi", 90)]
+    )]));
+    // The Q2's OS calls itself linaro-alip; its Moonraker reports the machine as QIDI.
+    let f = discovered("qidi_q2").await;
+    assert_eq!(f["klipper_hostname"], json!("linaro-alip"));
+    assert_eq!(
+        winner(&d, &HardwareData::from_facts(&f)).as_deref(),
+        Some("QIDI family")
+    );
+
+    let mut no_machine_name = f.clone();
+    no_machine_name.remove("machine_name");
+    assert_eq!(
+        winner(&d, &HardwareData::from_facts(&no_machine_name)),
+        None
+    );
+}
+
+#[test]
+fn a_matching_heuristic_of_confidence_minus_one_rules_the_entry_out() {
+    let d = db(json!([
+        entry(
+            "Strong",
+            "s.png",
+            vec![
+                h("object_exists", "printer_objects", "box", 95),
+                h("object_exists", "printer_objects", "tray", -1),
+            ]
+        ),
+        entry(
+            "Weaker",
+            "w.png",
+            vec![h("object_exists", "printer_objects", "box", 80)]
+        ),
+    ]));
+    assert_eq!(winner(&d, &hw(&["box"])).as_deref(), Some("Strong"));
+    assert_eq!(winner(&d, &hw(&["box", "tray"])).as_deref(), Some("Weaker"));
 }
 
 #[test]
@@ -566,6 +634,55 @@ fn the_cached_copy_serves_for_thirty_days_and_only_while_it_verifies() {
         .unwrap();
     assert!(cache.load(at(1_000_000 + 29 * 86_400)).is_some());
     assert!(cache.load(at(1_000_000 + 30 * 86_400)).is_none());
-    std::fs::write(dir.path().join("printer_database.json"), b"{}").unwrap();
+    // A valid database put in its place without its signature is not read.
+    std::fs::write(dir.path().join("printer_database.json"), SMALL_DB_B).unwrap();
+    assert!(printer_db::parse(SMALL_DB_B).is_ok());
     assert!(cache.load(at(1_000_001)).is_none());
+}
+
+const SMALL_DB_B: &[u8] =
+    br#"{"version": "2.1", "printers": [{"id": "a", "name": "B", "image": "a.png"}]}"#;
+
+#[test]
+fn a_signed_copy_that_scores_by_an_unknown_heuristic_type_is_refused() {
+    let newer = br#"{"version": "2.0", "printers": [{"id": "a", "name": "A", "image": "a.png",
+        "heuristics": [{"type": "board_exclude", "field": "mcu", "pattern": "x"}]}]}"#;
+    assert_eq!(
+        printer_db::verify_and_parse(newer, &sign(newer), &pubkey()),
+        Err(printer_db::DbError::UnknownHeuristic(
+            "board_exclude".into()
+        ))
+    );
+    let known = br#"{"version": "2.0", "printers": [{"id": "a", "name": "A", "image": "a.png",
+        "heuristics": [{"type": "hostname_exclude", "field": "hostname", "pattern": "x"}]}]}"#;
+    assert!(printer_db::verify_and_parse(known, &sign(known), &pubkey()).is_ok());
+}
+
+#[test]
+fn versions_order_by_each_number() {
+    use printer_db::compare_versions;
+    use std::cmp::Ordering::*;
+    assert_eq!(compare_versions("2.10", "2.9"), Greater);
+    assert_eq!(compare_versions("2.0", "2"), Equal);
+    assert_eq!(compare_versions("2.0", "2.0.1"), Less);
+    assert_eq!(compare_versions("2.1", "2.0"), Greater);
+}
+
+#[test]
+fn offline_the_cache_serves_unless_the_built_in_copy_is_newer() {
+    let a = printer_db::parse(SMALL_DB).unwrap();
+    let b = printer_db::parse(SMALL_DB_B).unwrap();
+    let pick = |cached: &PrinterDb, built_in: &PrinterDb| {
+        let (db, from) = printer_db::offline_copy(Some(cached.clone()), built_in);
+        (db.printers[0].name.clone(), from)
+    };
+    // SMALL_DB is 2.1, SMALL_DB_B 2.1: a tie keeps the copy fetched last.
+    let older = printer_db::PrinterDb {
+        version: "2.0".into(),
+        ..a.clone()
+    };
+    assert_eq!(pick(&b, &a), ("B".to_string(), "cached"));
+    assert_eq!(pick(&older, &b), ("B".to_string(), "built-in"));
+    assert_eq!(pick(&b, &older), ("B".to_string(), "cached"));
+    assert_eq!(printer_db::offline_copy(None, &a).1, "built-in");
 }

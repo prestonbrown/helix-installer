@@ -138,11 +138,21 @@ pub async fn probe_typed_host(mr: &dyn Moonraker, mut host: Host) -> (Host, Opti
 /// The printers answering on Moonraker's port in the one network the user typed.
 pub async fn sweep_network(env: &Env, net: sweep::Iface, window: Duration) -> Vec<Candidate> {
     let hosts = sweep::sweep(env.net.as_ref(), &[net], window).await;
-    futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
-        .await
-        .into_iter()
-        .flatten()
+    probe_hosts(env, hosts).await
+}
+
+/// How many found hosts are asked their questions at once: each holds its parsed replies
+/// until its facts are read, so this bounds the memory a crowd of hostile hosts can take.
+pub const PROBE_HOSTS_AT_ONCE: usize = 8;
+
+/// The candidates among `hosts`, in their order, `PROBE_HOSTS_AT_ONCE` asked at a time.
+async fn probe_hosts(env: &Env, hosts: Vec<Host>) -> Vec<Candidate> {
+    use futures_util::StreamExt;
+    futures_util::stream::iter(hosts.into_iter().map(|h| candidate_for(env, h)))
+        .buffered(PROBE_HOSTS_AT_ONCE)
+        .filter_map(|c| async move { c })
         .collect()
+        .await
 }
 
 /// Klipper's parsed config and its main MCU's constants, for the kinematics, bed and MCU chip
@@ -196,13 +206,13 @@ pub fn config_facts(v: &Value) -> Facts {
         .and_then(|s| s.pointer("/printer/kinematics"))
         .and_then(Value::as_str)
     {
-        f.insert("klipper_kinematics".into(), Value::String(k.into()));
+        f.insert("klipper_kinematics".into(), crate::facts::text_fact(k));
     }
     if let Some(chip) = status
         .and_then(|s| s.pointer("/mcu/mcu_constants/MCU"))
         .and_then(Value::as_str)
     {
-        f.insert("mcu_chip".into(), Value::String(chip.into()));
+        f.insert("mcu_chip".into(), crate::facts::text_fact(chip));
     }
     if let Some(volume) = settings.and_then(build_volume) {
         f.insert("build_volume".into(), volume);
@@ -304,14 +314,11 @@ pub async fn discover(env: &Env, timeout: Duration) -> Vec<Candidate> {
             hosts.push(h);
         }
     }
-    let probed = futures_util::future::join_all(hosts.into_iter().map(|h| candidate_for(env, h)))
-        .await
-        .into_iter()
-        .flatten();
+    let probed = probe_hosts(env, hosts).await;
     let udp = flashforge
         .into_iter()
         .map(|(host, facts)| Candidate::new(host, facts));
-    let mut found = merge(probed.chain(udp).collect());
+    let mut found = merge(probed.into_iter().chain(udp).collect());
     found.extend(usb::scan(env.serial.as_ref()));
     found
 }

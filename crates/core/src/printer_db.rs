@@ -48,6 +48,9 @@ pub enum DbError {
     /// The database's major version is not `SUPPORTED_MAJOR`.
     Version(String),
     Malformed(String),
+    /// A heuristic type this build cannot score. A newer database may add an exclusion this
+    /// build would skip and so name the wrong printer: such a copy is not used.
+    UnknownHeuristic(String),
 }
 
 impl std::fmt::Display for DbError {
@@ -59,6 +62,10 @@ impl std::fmt::Display for DbError {
                 "printer database version {v:?} is not {SUPPORTED_MAJOR}.x"
             ),
             DbError::Malformed(m) => write!(f, "printer database is malformed: {m}"),
+            DbError::UnknownHeuristic(t) => write!(
+                f,
+                "printer database scores by {t:?}, which this installer does not know"
+            ),
         }
     }
 }
@@ -157,13 +164,45 @@ pub fn parse(bytes: &[u8]) -> Result<PrinterDb, DbError> {
     Ok(PrinterDb { version, printers })
 }
 
-/// Checks the signature with the printer list's key, then parses.
+/// Checks the signature with the printer list's key, then parses, refusing a copy that scores
+/// by a heuristic type this build does not know.
 pub fn verify_and_parse(bytes: &[u8], sig: &str, pubkey: &str) -> Result<PrinterDb, DbError> {
     verify_signature(bytes, sig, pubkey).map_err(|e| match e {
         ManifestError::BadSignature => DbError::BadSignature,
         other => DbError::Malformed(other.to_string()),
     })?;
-    parse(bytes)
+    let db = parse(bytes)?;
+    if let Some(h) = db
+        .printers
+        .iter()
+        .flat_map(|p| &p.heuristics)
+        .find(|h| !crate::detect::knows_heuristic(h))
+    {
+        return Err(DbError::UnknownHeuristic(str_field(h, "type").to_string()));
+    }
+    Ok(db)
+}
+
+/// Orders two database versions by their dot-separated numbers ("2.10" after "2.9"); a part
+/// that is not a number counts as 0.
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    let (a, b) = (parts(a), parts(b));
+    let len = a.len().max(b.len());
+    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
+    (0..len)
+        .map(|i| at(&a, i).cmp(&at(&b, i)))
+        .find(|o| o.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// The copy to use when no published one could be had: the cached one unless the built-in
+/// copy (`bundled()`) is a newer version, as after an app update. Says which it is.
+pub fn offline_copy(cached: Option<PrinterDb>, built_in: &PrinterDb) -> (PrinterDb, &'static str) {
+    match cached {
+        Some(db) if compare_versions(&built_in.version, &db.version).is_le() => (db, "cached"),
+        _ => (built_in.clone(), "built-in"),
+    }
 }
 
 /// The copy built into the app, for when no published one can be had.

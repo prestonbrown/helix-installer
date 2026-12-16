@@ -150,7 +150,17 @@ pub fn moonraker_facts(kind: MoonrakerProbe, v: &Value) -> Facts {
             );
             put(
                 "os_codename",
-                str_at(v, &["system_info", "distribution", "codename"]),
+                v.pointer("/system_info/distribution/codename")
+                    .and_then(Value::as_str)
+                    .map(crate::facts::text_fact),
+            );
+            // Vendor forks (QIDI) name the machine here; upstream Moonraker sends no such field.
+            put(
+                "machine_name",
+                v.pointer("/system_info/machine_name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.is_empty())
+                    .map(crate::facts::text_fact),
             );
             let services = v
                 .pointer("/system_info/available_services")

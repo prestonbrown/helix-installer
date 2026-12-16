@@ -654,3 +654,102 @@ async fn a_typed_network_is_swept_for_moonraker_and_nothing_else() {
     assert_eq!(addrs, ["192.168.30.254"]);
     assert_eq!(found[0].facts["klipper_hostname"], json!("ad5x"));
 }
+
+/// Answers every host's printer info after a moment, counting how many hosts are being asked
+/// at once; everything else fails.
+struct Crowded {
+    asking: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl helix_installer_core::transport::Moonraker for Crowded {
+    async fn printer_info(&self, _: &Host) -> helix_installer_core::transport::Result<Value> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.asking.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        self.asking.fetch_sub(1, SeqCst);
+        Ok(json!({"hostname": "printer"}))
+    }
+    async fn system_info(&self, _: &Host) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn update_status(&self, _: &Host) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn objects_list(&self, _: &Host) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn proc_stats(&self, _: &Host) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn json_file(
+        &self,
+        _: &Host,
+        _: &str,
+        _: &str,
+    ) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn text_file(
+        &self,
+        _: &Host,
+        _: &str,
+        _: &str,
+    ) -> helix_installer_core::transport::Result<String> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn gcode(&self, _: &Host, _: &str) -> helix_installer_core::transport::Result<()> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn update_upgrade(
+        &self,
+        _: &Host,
+        _: &str,
+    ) -> helix_installer_core::transport::Result<()> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn delete_dir(&self, _: &Host, _: &str) -> helix_installer_core::transport::Result<()> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+    async fn get_json(&self, _: &Host, _: &str) -> helix_installer_core::transport::Result<Value> {
+        Err(helix_installer_core::transport::TransportError::Http(404))
+    }
+}
+
+#[tokio::test]
+async fn a_crowded_network_is_asked_a_few_hosts_at_a_time_and_keeps_every_answer() {
+    use helix_installer_core::discovery::{sweep_network, PROBE_HOSTS_AT_ONCE};
+    use helix_installer_core::transport::fake::{
+        FakeClock, FakeDrives, FakeFetch, FakeSerial, FakeSsh,
+    };
+    use helix_installer_core::transport::Env;
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::sync::Arc;
+
+    let net = Arc::new(FakeNet::new());
+    for last in 1..=30 {
+        net.answer(&format!("192.168.30.{last}"), 7125, None);
+    }
+    let mr = Arc::new(Crowded {
+        asking: 0.into(),
+        most: 0.into(),
+    });
+    let env = Env {
+        moonraker: mr.clone(),
+        ssh: Arc::new(FakeSsh::new()),
+        drives: Arc::new(FakeDrives::new()),
+        fetch: Arc::new(FakeFetch::new()),
+        clock: Arc::new(FakeClock::new()),
+        net,
+        serial: Arc::new(FakeSerial::new()),
+    };
+    let typed = Iface {
+        ip: Ipv4Addr::new(192, 168, 30, 0),
+        mask: Ipv4Addr::new(255, 255, 255, 0),
+    };
+    let found = sweep_network(&env, typed, std::time::Duration::from_secs(5)).await;
+    assert_eq!(found.len(), 30);
+    assert_eq!(mr.most.load(SeqCst), PROBE_HOSTS_AT_ONCE);
+}

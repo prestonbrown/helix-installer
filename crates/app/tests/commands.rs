@@ -467,6 +467,35 @@ async fn a_run_shows_its_card_picture_and_model_and_keeps_them_after_a_restart()
 }
 
 #[tokio::test]
+async fn a_run_saved_before_runs_kept_pictures_opens_with_its_printer_picture() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    let c = core_finding(
+        &f,
+        data.path(),
+        Some(manifest.clone()),
+        vec![voron_on_a_pi()],
+    );
+    let card = c.discover().await.unwrap().remove(0);
+    let run = c.start_run(&card.key, None).await.unwrap();
+    c.advance(&run, None).await.unwrap();
+    // The run as an older installer saved it: no model and no pictures.
+    let path = data.path().join("runs").join(format!("{run}.json"));
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let fields = saved.as_object_mut().unwrap();
+    assert!(fields.remove("model").is_some() && fields.remove("photos").is_some());
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let reopened = core(&f, data.path(), Some(manifest));
+    let shown = reopened.advance(&run, None).await.unwrap().run;
+    assert_eq!(shown.model, None);
+    assert_eq!(shown.photos, ["printers/generic-corexy.png"]);
+}
+
+#[tokio::test]
 async fn a_run_on_a_model_the_user_picked_shows_that_model_picture() {
     let f = Fakes::new();
     let data = tempfile::tempdir().unwrap();

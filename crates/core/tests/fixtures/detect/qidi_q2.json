@@ -13,7 +13,8 @@
    "distribution": {
     "name": "Debian GNU/Linux 11 (bullseye)",
     "codename": "bullseye"
-   }
+   },
+   "machine_name": "QIDI"
   }
  },
  "objects_list": {

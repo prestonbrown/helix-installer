@@ -72,7 +72,10 @@ impl HardwareData {
     /// From the facts discovery gathered (`discovery::probe_host`), within the size limits above.
     pub fn from_facts(f: &Facts) -> HardwareData {
         let mut hw = HardwareData {
-            hostname: Some(fact_str(f, "klipper_hostname"))
+            // HelixScreen detects by the machine name a vendor fork reports, over the OS's.
+            hostname: Some(fact_str(f, "machine_name"))
+                .filter(|n| !n.is_empty())
+                .or_else(|| Some(fact_str(f, "klipper_hostname")))
                 .filter(|h| h.len() <= MAX_HOSTNAME_LEN)
                 .unwrap_or_default(),
             kinematics: fact_str(f, "klipper_kinematics"),
@@ -356,6 +359,9 @@ enum Outcome {
     Unknown,
 }
 
+/// The confidence that means "not this printer" (HelixScreen's `kHeuristicExclude`).
+const HEURISTIC_EXCLUDE: i64 = -1;
+
 fn execute_known(h: &Value, hw: &HardwareData) -> Outcome {
     let kind = str_field(h, "type");
     let field = str_field(h, "field");
@@ -486,7 +492,9 @@ fn score_printer(p: &DbPrinter, hw: &HardwareData) -> Option<Score> {
         let is_kinematics = str_field(h, "type") == "kinematics_match";
         declares_kinematics |= is_kinematics;
         match execute_known(h, hw) {
-            Outcome::Exclude => return None,
+            // A matching heuristic whose confidence is -1 excludes, as HelixScreen's own
+            // exclusions do: the two share one value there.
+            Outcome::Exclude | Outcome::Score(HEURISTIC_EXCLUDE) => return None,
             Outcome::Score(c) if c > 0 => {
                 kinematics_matched |= is_kinematics;
                 matches.push(Match1 {
