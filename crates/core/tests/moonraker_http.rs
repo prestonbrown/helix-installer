@@ -193,7 +193,12 @@ async fn a_failed_tls_handshake_says_why_and_counts_as_unreachable() {
     let TransportError::Unreachable(Some(why)) = &err else {
         panic!("{err:?}")
     };
-    assert!(why.to_lowercase().contains("corrupt message"), "{why}");
+    // The words are the platform's: a corrupt-message alert on one, a reset on another.
+    assert!(!why.trim().is_empty(), "{err:?}");
+    assert!(
+        !why.contains("https://"),
+        "the reason, not the URL it failed on: {why}"
+    );
     assert!(err.to_string().contains(why.as_str()), "{err}");
 }
 
