@@ -300,6 +300,11 @@ export function busyHeading(busy: Busy): string {
   return current ? STAGE_HEADINGS[current.kind] : "Working";
 }
 
+/** Everything the busy screen says in words: its heading and the step's own message under it. */
+export function busyWords(busy: Busy): string {
+  return busy.why ? `${busyHeading(busy)} ${busy.why}` : busyHeading(busy);
+}
+
 /** A measured amount in the user's words. */
 export function amountText(a: BusyAmount): string {
   if (a.unit === "bytes") return `${formatBytes(a.done)} of ${formatBytes(a.total)}`;

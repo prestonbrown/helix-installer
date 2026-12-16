@@ -7,6 +7,7 @@ import {
   amountText,
   answersAsList,
   busyHeading,
+  busyWords,
   searchLine,
   aRun,
   clockText,
@@ -344,6 +345,15 @@ describe("the busy screen", () => {
 
   it("heads with the current stage when the engine has not said", () => {
     expect(busyHeading(busy())).toBe(STAGE_HEADINGS.update);
+  });
+
+  it("does not repeat a warning the step's own message gives under the heading", () => {
+    const restart = busy({
+      doing: "Restarting your printer",
+      why: "The printer is restarting now. Do not power off the printer.",
+      usually_s: 60,
+    });
+    expect(progressWarning("wait_for", busyWords(restart), restart.usually_s)).toBeNull();
   });
 
   it("words bytes, files and the installer's steps", () => {

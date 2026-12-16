@@ -13,7 +13,7 @@
   import { signInInput, sudoInput } from "../lib/login";
   import {
     answersAsList,
-    busyHeading,
+    busyWords,
     confirmHeading,
     finishScreen,
     formatBytes,
@@ -537,7 +537,7 @@
     </section>
   {:else if ev.event === "progress"}
     {@const warning = run?.committed
-      ? progressWarning(run.step_kind ?? null, shownBusy ? busyHeading(shownBusy) : ev.title, shownBusy?.usually_s ?? null)
+      ? progressWarning(run.step_kind ?? null, shownBusy ? busyWords(shownBusy) : ev.title, shownBusy?.usually_s ?? null)
       : null}
     <section class="card body">
       {#if shownBusy}
