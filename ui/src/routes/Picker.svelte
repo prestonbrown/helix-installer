@@ -10,6 +10,7 @@
     cardTitle,
     emptyLines,
     manualModels,
+    manualNext,
     noAnswerLines,
     readyLine,
     removeLine,
@@ -113,13 +114,24 @@
   }
 
   async function startManual() {
-    if (!model) return;
-    busy = "manual";
     error = null;
     addressError = null;
+    const next = manualNext(model, address);
+    if (next.kind === "need_address") {
+      addressError = next.message;
+      return;
+    }
+    busy = "manual";
     try {
       const c = await api.addManualHost(address.trim());
-      onstart(await api.startRun(c.key, model));
+      if (next.kind === "start") {
+        onstart(await api.startRun(c.key, next.model));
+        return;
+      }
+      // First in the list, where the user lands.
+      found = [c, ...found.filter((f) => f.key !== c.key)];
+      loadKept([c]);
+      mode = "list";
     } catch (e) {
       const err = e as ApiError;
       if (err.kind === "not_an_address") addressError = err.message;
@@ -351,7 +363,7 @@
 {:else}
   <header class="head">
     <h1>Find your printer</h1>
-    <p class="muted">Pick your printer's model, then type its address.</p>
+    <p class="muted">Type your printer's address. Pick its model too if you know it.</p>
   </header>
 
   {#if error}{@render failure(error)}{/if}
@@ -403,7 +415,7 @@
   <div class="actions sticky">
     <button
       class="primary"
-      disabled={!model || !address.trim() || busy !== null}
+      disabled={busy !== null}
       onclick={startManual}
     >
       Continue

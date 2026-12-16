@@ -135,6 +135,16 @@ export function worksInstead(doc: string | null): string | null {
   return (m && WORKS_INSTEAD[m[1]]) || null;
 }
 
+/** What "Continue" on the model-and-address path does: start with the picked model, or, with
+ * no model picked, ask the address what it is and show it in the list like a printer that was
+ * found. Without an address it says what is missing, under the address field. */
+export type ManualNext = { kind: "start"; model: string } | { kind: "probe" } | { kind: "need_address"; message: string };
+
+export function manualNext(model: string | null, address: string): ManualNext {
+  if (!address.trim()) return { kind: "need_address", message: "Type your printer's address first." };
+  return model ? { kind: "start", model } : { kind: "probe" };
+}
+
 /** The line under the address field: where this model shows its address, or where printers
  * usually do. */
 export function addressHelp(model: PrinterView | undefined): string {

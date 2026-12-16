@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, nameLines, noAnswerLines, readyLine, removeLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -204,6 +204,22 @@ describe("what works instead for a refused printer", () => {
       .filter((d: string) => d.includes("/easy-installer-unsupported/"));
     expect(docs.length).toBeGreaterThan(0);
     for (const d of docs) expect(worksInstead(d), d).not.toBeNull();
+  });
+});
+
+describe("manualNext", () => {
+  it("starts with the picked model", () => {
+    expect(manualNext("k1", " 192.168.1.50 ")).toEqual({ kind: "start", model: "k1" });
+  });
+  it("asks the address what it is when no model is picked", () => {
+    expect(manualNext(null, "192.168.1.50")).toEqual({ kind: "probe" });
+  });
+  it("says the address is missing instead of doing nothing", () => {
+    for (const model of ["k1", null]) {
+      const next = manualNext(model, "  ");
+      expect(next.kind).toBe("need_address");
+      expect(next.kind === "need_address" && next.message).toMatch(/address/);
+    }
   });
 });
 

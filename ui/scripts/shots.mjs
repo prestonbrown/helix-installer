@@ -255,6 +255,28 @@ const shots = [
       await p.getByRole("radio", { name: /FlashForge Adventurer 5M/ }).click();
     },
   ],
+  [
+    "picker-manual-no-address",
+    "picker",
+    async (p) => {
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await tall(p);
+      await p.getByRole("button", { name: "Continue" }).click();
+      await p.getByRole("alert").waitFor();
+    },
+  ],
+  [
+    "picker-manual-probed",
+    "picker",
+    async (p) => {
+      await p.waitForSelector(".candidate");
+      await p.getByRole("button", { name: "My printer isn't listed" }).click();
+      await p.getByPlaceholder("192.168.1.50").fill("192.168.1.99");
+      await p.getByRole("button", { name: "Continue" }).click();
+      await p.getByText("At 192.168.1.99").waitFor();
+    },
+  ],
   ["no-printer-list", "no_list", async (p) => p.getByText("Can't load the printer list").waitFor()],
 ];
 
