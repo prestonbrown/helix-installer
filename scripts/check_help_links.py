@@ -58,6 +58,12 @@ def help_links(files=None):
         for n, line in enumerate(lines, 1):
             for m in LINK.finditer(line):
                 url = m.group(0).rstrip(TRAILING)
+                # A template literal fills its ${...} in at run time: a templated fragment
+                # leaves the page to check, a templated path leaves nothing checkable.
+                if "${" in urlsplit(url).path:
+                    continue
+                if "${" in url:
+                    url = urldefrag(url).url
                 if any(urlsplit(url).path.startswith(p) for p in NOT_HELP):
                     continue
                 if urlsplit(url).path == "":

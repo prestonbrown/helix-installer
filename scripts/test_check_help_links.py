@@ -38,6 +38,13 @@ class Extraction(unittest.TestCase):
         )
         self.assertEqual(got, {})
 
+    def test_templated_fragment_checks_the_page_and_templated_path_checks_nothing(self):
+        got = links_in(
+            "`https://helixscreen.org/guide/easy-installer-unsupported/#${anchor}` "
+            "`https://helixscreen.org/guide/${slug}/`"
+        )
+        self.assertEqual(set(got), {"https://helixscreen.org/guide/easy-installer-unsupported/"})
+
     def test_bare_host_is_the_site_root(self):
         self.assertEqual(set(links_in("see https://helixscreen.org")), {"https://helixscreen.org/"})
 
