@@ -6,6 +6,8 @@
 // manifest images (served from `manifest/` in this mode) load as the app loads them.
 import { setHandler } from "./mock-core";
 import type {
+  Busy,
+  BusyStage,
   AdvanceView,
   CandidateView,
   KeptBackup,
@@ -695,6 +697,7 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       committed: true,
     }),
   },
+  ...busyProto(),
   progress: {
     event: {
       event: "progress",
@@ -985,4 +988,51 @@ export function install(): void {
         throw { kind: "unexpected", message: `mock has no ${cmd}`, doc: null };
     }
   });
+}
+
+/** PROTOTYPE screens for the busy view: a Creality K1C update at three points, with timings
+ * from the lab runs (the K1 install itself 81-83 s over three runs; the AD5M restart wait
+ * 68-69 s over four). */
+function busyProto() {
+  const k1c = run({ printer_name: "Creality K1C", step: 6, step_kind: "helix_install", committed: false });
+  const stages = (current: number, kinds: BusyStage["kind"][]): BusyStage[] =>
+    kinds.map((kind, i) => ({ kind, state: i < current ? "done" : i === current ? "current" : "to_come" }));
+  const update: BusyStage["kind"][] = ["connect", "check", "download", "send", "install", "restart"];
+  const at = (ago: number) => Math.floor(Date.now() / 1000) - ago;
+  const ev = (busy: Busy) => ({ event: "progress" as const, step: 6, total: 8, title: busy.doing, detail: null, fraction: null, busy });
+  return {
+    busy_download: {
+      event: ev({
+        stages: stages(2, update),
+        doing: "Downloading HelixScreen 1.1.3",
+        activity: null,
+        amount: { done: 18_400_000, total: 31_200_000, unit: "bytes" },
+        since_unix: at(23),
+        usually_s: null,
+      }),
+      run: k1c,
+    },
+    busy_install: {
+      event: ev({
+        stages: stages(4, update),
+        doing: "Installing HelixScreen 1.1.3",
+        activity: "Copying files to the printer",
+        amount: { done: 3, total: 6, unit: "steps" },
+        since_unix: at(41),
+        usually_s: 82,
+      }),
+      run: { ...k1c, step: 7, committed: true },
+    },
+    busy_wait: {
+      event: ev({
+        stages: stages(6, ["connect", "check", "back_up", "download", "send", "install", "restart"]),
+        doing: "Waiting for the printer to restart",
+        activity: "Forge-X starts HelixScreen when the printer boots",
+        amount: null,
+        since_unix: at(47),
+        usually_s: 68,
+      }),
+      run: run({ printer_name: "FlashForge Adventurer 5M", host_name: "ad5m", step: 8, step_kind: "wait_for", committed: true, expected_s: 68 }),
+    },
+  };
 }

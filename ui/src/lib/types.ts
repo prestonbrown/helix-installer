@@ -165,6 +165,8 @@ export type RunEvent =
       title: string;
       detail: string | null;
       fraction: number | null;
+      /** PROTOTYPE: the busy view the core classifies; absent from engines that predate it. */
+      busy?: Busy;
     }
   | { event: "done" }
   | { event: "refused"; doc: string; reason: string; cancelled: boolean }
@@ -248,3 +250,30 @@ export type Input =
       value: { target: BackupTarget; folder: string | null; scope: BackupScope; skip: boolean };
     }
   | { input: "cancel" };
+
+/** One stage of a run as the user sees it: several engine steps (sign in, probes, checks) can
+ * make up one stage. `kind` names it; the UI words it. */
+export interface BusyStage {
+  kind: "connect" | "check" | "back_up" | "download" | "send" | "install" | "restart";
+  state: "done" | "current" | "to_come";
+}
+
+/** A measured amount: the bar is drawn only when the engine has one. */
+export interface BusyAmount {
+  done: number;
+  total: number;
+  unit: "bytes" | "files" | "steps";
+}
+
+export interface Busy {
+  stages: BusyStage[];
+  /** What is happening now, as one line the user can read. */
+  doing: string;
+  /** The latest line the printer printed, for waits with no amount. */
+  activity: string | null;
+  amount: BusyAmount | null;
+  /** When the current stage began, on the engine's clock. */
+  since_unix: number;
+  /** How long this stage usually takes, from timed runs on real printers; null when unknown. */
+  usually_s: number | null;
+}

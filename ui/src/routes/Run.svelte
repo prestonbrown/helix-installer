@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
+  import BusyView from "../lib/BusyView.svelte";
   import Copyable from "../lib/Copyable.svelte";
   import Picture from "../lib/Picture.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
@@ -196,13 +197,13 @@
       <div>
         <div class="printer">{named.title}</div>
         {#if named.subtitle}<div class="muted">{named.subtitle}</div>{/if}
-        {#if run.total_steps > 0 && ev?.event !== "done"}
+        {#if run.total_steps > 0 && ev?.event !== "done" && !(ev?.event === "progress" && ev.busy)}
           <div class="muted">
             Step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(run.step_kind, run.committed, run.task)}
           </div>
         {/if}
       </div>
-      {#if run.total_steps > 0}
+      {#if run.total_steps > 0 && !(ev?.event === "progress" && ev.busy)}
         <div
           class="steps"
           role="progressbar"
@@ -529,6 +530,14 @@
           {@render stopLink()}
         </div>
       </form>
+    </section>
+  {:else if ev.event === "progress" && ev.busy}
+    {@const warning = run?.committed ? progressWarning(run.step_kind ?? null, ev.busy.doing, ev.busy.usually_s) : null}
+    <section class="card body">
+      <BusyView busy={ev.busy} />
+      {#if warning}
+        <div class="notice warn" role="status">{warning}</div>
+      {/if}
     </section>
   {:else if ev.event === "progress"}
     {@const warning = run?.committed ? progressWarning(run.step_kind ?? null, ev.title, run.expected_s ?? null) : null}
