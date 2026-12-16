@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for sync_printer_db.py: the installer's copy of HelixScreen's printer database."""
+import datetime
 import json
 import sys
 import tempfile
@@ -36,6 +37,14 @@ def source_db():
             },
         ],
     }
+
+
+def at(text):
+    return datetime.datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+
+
+def shipped(db, now="2026-12-16 18:00:00"):
+    return sp.render(sp.stamp(sp.strip(db), None, at(now)))
 
 
 class Tree:
@@ -76,7 +85,7 @@ class CheckTest(unittest.TestCase):
         self.t = Tree(self.tmp.name, source_db())
         for n in ("voron-v2.png", "k2.png", "k2-cfs.png"):
             self.t.picture(n)
-        self.t.db.write_text(sp.render(sp.strip(source_db())))
+        self.t.db.write_text(shipped(source_db()))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -99,14 +108,18 @@ class CheckTest(unittest.TestCase):
     def test_a_picture_name_with_a_path_fails(self):
         db = source_db()
         db["printers"][0]["image"] = "../voron-v2.png"
-        self.t.db.write_text(sp.render(sp.strip(db)))
+        self.t.db.write_text(shipped(db))
         self.assertTrue(any("plain .png" in f for f in sp.check(None, self.t.db, self.t.img)))
 
     def test_another_major_version_fails(self):
         db = source_db()
         db["version"] = "3.0"
-        self.t.db.write_text(sp.render(sp.strip(db)))
+        self.t.db.write_text(shipped(db))
         self.assertTrue(any("3.0" in f for f in sp.check(None, self.t.db, self.t.img)))
+
+    def test_a_copy_without_a_sync_stamp_fails(self):
+        self.t.db.write_text(sp.render(sp.strip(source_db())))
+        self.assertTrue(any("stamp" in f for f in sp.check(None, self.t.db, self.t.img)))
 
     def test_a_copy_behind_its_source_fails(self):
         db = source_db()
@@ -122,8 +135,10 @@ class SyncTest(unittest.TestCase):
             t = Tree(tmp, source_db())
             for n in ("voron-v2.png", "k2.png", "k2-cfs.png"):
                 t.picture(n)
-            sp.sync(t.src, t.db, t.img)
-            self.assertEqual(json.loads(t.db.read_text()), sp.strip(source_db()))
+            sp.sync(t.src, t.db, t.img, now=at("2026-12-16 18:00:00"))
+            self.assertEqual(
+                json.loads(t.db.read_text()), {**sp.strip(source_db()), "version": "2.0.20261216180000"}
+            )
             self.assertEqual((t.img / "k2.png").read_bytes(), b"png")
 
     def test_refreshing_renders_every_picture_again(self):
@@ -142,6 +157,27 @@ class SyncTest(unittest.TestCase):
             finally:
                 sp.make_image = real
             self.assertEqual(sorted(rendered), ["k2-cfs.png", "k2.png", "voron-v2.png"])
+
+    def test_the_stamp_moves_only_when_the_content_does_and_always_forward(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Tree(tmp, source_db())
+            for n in ("voron-v2.png", "k2.png", "k2-cfs.png"):
+                t.picture(n)
+            version = lambda: json.loads(t.db.read_text())["version"]  # noqa: E731
+            sp.sync(t.src, t.db, t.img, now=at("2026-12-16 18:00:00"))
+            sp.sync(t.src, t.db, t.img, now=at("2026-12-20 09:00:00"))
+            self.assertEqual(version(), "2.0.20261216180000")
+            changed = source_db()
+            changed["printers"][0]["name"] = "Voron 2.4r2"
+            (t.src / sp.SOURCE_DB).write_text(json.dumps(changed))
+            sp.sync(t.src, t.db, t.img, now=at("2026-12-20 09:00:00"))
+            self.assertEqual(version(), "2.0.20261220090000")
+            # A clock behind the last stamp still moves it forward.
+            changed["printers"][0]["name"] = "Voron 2.4r3"
+            (t.src / sp.SOURCE_DB).write_text(json.dumps(changed))
+            sp.sync(t.src, t.db, t.img, now=at("2026-01-01 00:00:00"))
+            self.assertEqual(version(), "2.0.20261220090001")
+            self.assertEqual(sp.check(t.src, t.db, t.img), [])
 
     def test_sync_refuses_a_picture_the_source_lacks(self):
         with tempfile.TemporaryDirectory() as tmp:

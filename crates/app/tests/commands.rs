@@ -395,7 +395,8 @@ fn core_finding(
 /// Writes a signed printer database beside the manifest in `dir`, naming any host called
 /// `pi-box` a "Toaster 3000".
 fn write_printer_db(dir: &Path, tamper: bool) {
-    let bytes = serde_json::to_vec(&json!({"version": "2.0", "printers": [{
+    // Synced after the built-in copy, so it is the newer one offline too.
+    let bytes = serde_json::to_vec(&json!({"version": "2.0.99991231235959", "printers": [{
         "id": "toaster", "name": "Toaster 3000", "image": "generic-corexy.png",
         "heuristics": [{"type": "hostname_match", "field": "hostname", "pattern": "pi-box",
                         "confidence": 90}],
