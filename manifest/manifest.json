@@ -154,6 +154,8 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-qidi/"
       },
+      "restore_backup": "qidi_restore_backup",
+      "backup": "qidi_backup",
       "verified": {
         "by": "helixscreen",
         "date": "2026-10-20",
@@ -463,6 +465,39 @@
         "doc": "https://helixscreen.org/guide/install-ad5m/"
       },
       "address_hint": "On the printer's screen, open Settings, then About.",
+      "remove": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_remove"
+        }
+      ],
+      "restore_backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_restore_backup"
+        }
+      ],
+      "backup": [
+        {
+          "when": {
+            "os_distribution": {
+              "prefix": "Forge-X"
+            }
+          },
+          "recipe": "ad5m_backup"
+        }
+      ],
+      "restores_to": {
+        "ad5m_remove": "the screen Forge-X is set to show"
+      },
       "verified": {
         "by": "helixscreen",
         "date": "2026-10-20",
@@ -1411,6 +1446,122 @@
         "commits": true
       }
     ],
+    "ad5m_remove": [
+      {
+        "type": "info",
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/opt/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "firmware": "Forge-X",
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "ad5m",
+        "uninstall": true,
+        "commits": true,
+        "dir": "/data"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "probe",
+        "ssh": "v=/opt/config/mod_data/variables.cfg ; d=$(sed -n \"s/^[[:space:]]*display[[:space:]]*=[[:space:]]*'\\{0,1\\}\\([A-Z]*\\).*/\\1/p\" \"$v\" 2>/dev/null | tail -n 1) ; case \"$d\" in STOCK) echo \"FlashForge's own screen\" ;; FEATHER) echo \"Forge-X's Feather screen\" ;; GUPPY) echo \"GuppyScreen\" ;; HEADLESS) echo \"Forge-X's headless mode, with no screen\" ;; *) echo \"the printer's own screen\" ;; esac",
+        "fact": "restores_to"
+      },
+      {
+        "type": "ssh_run",
+        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
+        "timeout_s": 60
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_restart",
+        "timeout_s": 900,
+        "message": "The printer is restarting so its screen starts. Do not power off the printer.",
+        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5m/",
+        "expected_s": 240
+      }
+    ],
+    "qidi_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        },
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/systemd/system/helixscreen.service"
+          ]
+        }
+      }
+    ],
     "cc1_remove": [
       {
         "type": "info",
@@ -1509,6 +1660,104 @@
         "commits": true
       }
     ],
+    "ad5m_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "db_dir": "/opt/config/mod_data/database",
+        "commits": true,
+        "firmware": "Forge-X",
+        "helix": {
+          "installed": [
+            "/etc/init.d/S80helixscreen",
+            "/etc/init.d/S90helixscreen",
+            "/etc/init.d/S99helixscreen",
+            "/etc/init.d/helixscreen",
+            "/opt/config/mod_data/helixscreen_payload_root"
+          ],
+          "payload": [
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "settings": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ],
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "display = 'HEADLESS'",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "display =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/config/stock.cfg]",
+                  "[include ./mod/config/feather.cfg]",
+                  "[include ./mod/config/guppy.cfg]",
+                  "[include ./mod/config/headless.cfg]",
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
+        },
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
+          ]
+        }
+      }
+    ],
     "cc1_restore_backup": [
       {
         "type": "ssh_login",
@@ -1578,6 +1827,91 @@
         "leave_out": {
           "paths": [
             "mod"
+          ]
+        }
+      }
+    ],
+    "qidi_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      }
+    ],
+    "ad5m_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          },
+          {
+            "user": "root",
+            "password": "klipper"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "db_dir": "/opt/config/mod_data/database",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
+          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
+        },
+        "firmware": "Forge-X",
+        "leave_out": {
+          "paths": [
+            "mod",
+            "mod_data/helixscreen",
+            "mod_data/helixscreen_prev_display",
+            "mod_data/helixscreen_payload_root"
+          ],
+          "keep": [
+            "mod_data/helixscreen/config/settings.json",
+            "mod_data/helixscreen/config/helixscreen.env",
+            "mod_data/helixscreen/config/tool_spools.json",
+            "mod_data/helixscreen/config/pending_remap.json",
+            "mod_data/helixscreen/config/crash_history.json",
+            "mod_data/helixscreen/config/user_filaments.json",
+            "mod_data/helixscreen/config/custom_images",
+            "mod_data/helixscreen/config/themes",
+            "mod_data/helixscreen/config/printer_database.d",
+            "mod_data/helixscreen/config/sounds",
+            "mod_data/helixscreen/config/icons"
           ]
         }
       }
