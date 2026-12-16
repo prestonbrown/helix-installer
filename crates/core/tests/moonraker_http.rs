@@ -320,3 +320,43 @@ async fn text_file_reads_a_listed_file_as_it_is_and_refuses_an_unlisted_one() {
         .await
         .is_err());
 }
+
+/// A reply of `size` bytes of JSON padding, sent with its length (`sized`) or chunked without one.
+fn huge(size: usize, sized: bool) -> axum::response::Response {
+    let body = format!("{{\"result\": {{\"pad\": \"{}\"}}}}", "x".repeat(size));
+    if sized {
+        return axum::response::IntoResponse::into_response(body);
+    }
+    let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> = body
+        .into_bytes()
+        .chunks(1 << 20)
+        .map(|c| Ok(axum::body::Bytes::copy_from_slice(c)))
+        .collect();
+    axum::response::Response::new(axum::body::Body::from_stream(futures_util::stream::iter(
+        chunks,
+    )))
+}
+
+#[tokio::test]
+async fn a_reply_past_the_size_cap_is_refused_with_or_without_a_length() {
+    use helix_installer_core::transport::moonraker_http::MAX_BODY;
+    let app = Router::new()
+        .route("/sized", get(|| async { huge(MAX_BODY, true) }))
+        .route("/chunked", get(|| async { huge(MAX_BODY, false) }))
+        .route("/small", get(|| async { huge(1000, false) }));
+    let host = serve(app).await;
+    let mr = HttpMoonraker::new();
+    for path in ["/sized", "/chunked"] {
+        match mr.get_json(&host, path).await {
+            Err(TransportError::Protocol(m)) => assert!(m.contains("larger"), "{path}: {m}"),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        mr.get_json(&host, "/small").await.unwrap()["pad"]
+            .as_str()
+            .unwrap()
+            .len(),
+        1000
+    );
+}

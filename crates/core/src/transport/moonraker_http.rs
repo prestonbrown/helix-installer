@@ -11,6 +11,9 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const GCODE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The largest reply read from a printer. Real answers are well under a megabyte (a config
+/// query is 70-180 KB); the cap keeps a misbehaving host from filling memory.
+pub const MAX_BODY: usize = 16 << 20;
 
 pub struct HttpMoonraker {
     client: Client,
@@ -22,6 +25,20 @@ impl Default for HttpMoonraker {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The reply body, refused once it passes `MAX_BODY`.
+async fn capped_body(mut resp: reqwest::Response) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_err)? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err(TransportError::Protocol(format!(
+                "reply is larger than {MAX_BODY} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Maps a reqwest failure to the transport's vocabulary. A failed connection keeps what made
@@ -97,7 +114,9 @@ impl HttpMoonraker {
         if !status.is_success() {
             return Err(TransportError::Http(status.as_u16()));
         }
-        let mut body: Value = resp.json().await.map_err(map_err)?;
+        let bytes = capped_body(resp).await?;
+        let mut body: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| TransportError::Protocol(format!("reply is not JSON: {e}")))?;
         Ok(body.get_mut("result").map(Value::take).unwrap_or(body))
     }
 
@@ -180,7 +199,8 @@ impl Moonraker for HttpMoonraker {
         if !status.is_success() {
             return Err(TransportError::Http(status.as_u16()));
         }
-        resp.text().await.map_err(map_err)
+        let bytes = capped_body(resp).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
     async fn gcode(&self, host: &Host, script: &str) -> Result<()> {
         self.call(
