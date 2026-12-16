@@ -7,11 +7,12 @@
 use crate::busy::{self, Busy, Live};
 use crate::facts::Facts;
 use crate::identify::{self, Identified, StartState, GENERIC_REFUSE_DOC};
-use crate::manifest::{verify_and_parse, Channel, Choice, Login, Manifest, Secret, Step};
+use crate::manifest::{verify_and_parse, Channel, Choice, Login, Manifest, Probe, Secret, Step};
 use crate::run_state::{self, recipe_sha256, LogEntry, RunState, RunStatus, IDENTITY_KEYS};
 use crate::steps::{self, Session, StepCtx, StepHandler, StepOutcome};
 use crate::transport::{Drive, Env};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -461,6 +462,7 @@ impl Runner {
                 }
             }
 
+            let listed_installed = self.state.facts.get(INSTALLED_FACT) == Some(&Value::Bool(true));
             let outcome = self.run_step(&manifest, step, input.take()).await;
             self.calls += 1;
             if std::mem::take(&mut self.session.nothing_sent) && self.first_attempt == Some(index) {
@@ -515,6 +517,11 @@ impl Runner {
                         return self.fail(reason, None);
                     }
                     if matches!(step, Step::Probe { .. }) && !self.state.committed {
+                        if listed_installed {
+                            if let Some(ev) = self.lost_listed_install(&manifest, step, index) {
+                                return ev;
+                            }
+                        }
                         if let Some(ev) = self.switch_recipe(&manifest, &steps[..=index]) {
                             return ev;
                         }
@@ -642,6 +649,53 @@ impl Runner {
             fraction: None,
             busy: None,
         }))
+    }
+
+    /// A probe before the commit that answers "not installed" for a printer whose earlier
+    /// answers said HelixScreen is installed checked a narrower place than they did, so neither
+    /// answer is trusted: the run stops with the printer's guide, neither claiming HelixScreen
+    /// is missing nor switching to an install recipe. Only a run on one of the printer's own
+    /// install or update recipes is held to this; a restore or removal acts either way.
+    fn lost_listed_install(
+        &mut self,
+        manifest: &Manifest,
+        step: &Step,
+        index: usize,
+    ) -> Option<Event> {
+        if self.state.facts.get(INSTALLED_FACT) != Some(&Value::Bool(false)) {
+            return None;
+        }
+        let printer = manifest
+            .printers
+            .iter()
+            .find(|p| p.id == self.state.printer_id)?;
+        if !printer
+            .recipes
+            .iter()
+            .any(|c| c.recipe == self.state.recipe_id)
+        {
+            return None;
+        }
+        let probe = match step.probe() {
+            Some(Probe::Ssh { ssh, .. }) => format!("`{ssh}`"),
+            Some(other) => format!("{other:?}"),
+            None => String::new(),
+        };
+        self.log(
+            index,
+            format!(
+                "{INSTALLED_FACT}: true from {}; false from probe {probe}",
+                installed_sources(&self.state.facts)
+            ),
+        );
+        let name = manifest.run_printer_name(&self.state.printer_id, &self.state.models);
+        let reason = format!(
+            "This printer reported HelixScreen as installed when it was found, but the update \
+             couldn't find it where it looks on {}. The guide shows how to update it by hand.",
+            identify::a_or_an(&name)
+        );
+        let doc = self.printer_doc();
+        Some(self.refuse(doc, reason))
     }
 
     /// Stops a committed run whose printer has not been identified again since the commit or
@@ -938,6 +992,30 @@ impl Runner {
             step,
             text,
         });
+    }
+}
+
+const INSTALLED_FACT: &str = "helix_installed";
+
+/// Which of the printer's answers said HelixScreen is installed, for the run log.
+fn installed_sources(f: &Facts) -> String {
+    let mut from = Vec::new();
+    if f.get("services")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|s| s == "helixscreen"))
+    {
+        from.push("Moonraker's service list");
+    }
+    if f.get(steps::probe::UPDATE_ENTRY_FACT) == Some(&Value::Bool(true)) {
+        from.push("Moonraker's update manager");
+    }
+    if f.contains_key("helix_version") {
+        from.push("its reported version");
+    }
+    if from.is_empty() {
+        "the printer's earlier answers".into()
+    } else {
+        from.join(", ")
     }
 }
 

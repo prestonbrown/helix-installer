@@ -340,7 +340,14 @@ fn lint_printer(
         }
         return;
     }
+    // A restore puts back what an install replaced. A printer whose recipes only update the
+    // HelixScreen its firmware ships never replaced anything, so it owes none.
+    let only_updates = !p.recipes.is_empty()
+        && p.recipes
+            .iter()
+            .all(|c| matches!(c.when.get("state"), Some(Cond::Exact(s)) if s == "helix"));
     match &p.restore {
+        None if only_updates => {}
         None => err(&p.id, "printer has no restore recipe".into()),
         Some(r) => {
             for name in r.recipes() {
@@ -568,6 +575,13 @@ fn jointly_satisfiable(a: &Cond, b: &Cond) -> bool {
             p.starts_with(q.as_str()) || q.starts_with(p.as_str())
         }
         (Cond::Not { not }, Cond::Exact(x)) | (Cond::Exact(x), Cond::Not { not }) => x != not,
+        (Cond::NotPrefix { not_prefix }, Cond::Exact(x))
+        | (Cond::Exact(x), Cond::NotPrefix { not_prefix }) => !x.starts_with(not_prefix.as_str()),
+        (Cond::NotPrefix { not_prefix }, Cond::Prefix { prefix })
+        | (Cond::Prefix { prefix }, Cond::NotPrefix { not_prefix }) => {
+            !prefix.starts_with(not_prefix.as_str())
+        }
+        (Cond::NotPrefix { .. }, _) | (_, Cond::NotPrefix { .. }) => true,
         (Cond::Not { .. } | Cond::Lacks { .. }, _) | (_, Cond::Not { .. } | Cond::Lacks { .. }) => {
             true
         }

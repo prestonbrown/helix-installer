@@ -98,6 +98,9 @@ pub(crate) fn cond_matches(cond: &Cond, fact: Option<&Value>) -> bool {
         Cond::Prefix { prefix } => fact
             .as_str()
             .is_some_and(|s| s.starts_with(prefix.as_str())),
+        Cond::NotPrefix { not_prefix } => fact
+            .as_str()
+            .is_some_and(|s| !s.starts_with(not_prefix.as_str())),
         Cond::Lacks { .. } => unreachable!("handled above"),
         Cond::Not { not } => match fact {
             Value::Array(items) => !items.iter().any(|i| i.as_str() == Some(not)),
@@ -152,7 +155,7 @@ const SOFTWARE_FACT: &str = "klipper_objects";
 /// A rule's `not` on the objects names no software, so it never makes a partial match: every
 /// printer without that object would otherwise look like the one the rule describes.
 fn partly_matches(rule: &IdentifyRule, f: &Facts) -> bool {
-    matches!(rule.get(SOFTWARE_FACT), Some(c) if !matches!(c, Cond::Not { .. } | Cond::Lacks { .. }))
+    matches!(rule.get(SOFTWARE_FACT), Some(c) if !matches!(c, Cond::Not { .. } | Cond::NotPrefix { .. } | Cond::Lacks { .. }))
         && f.contains_key(SOFTWARE_FACT)
         && uncontradicted(rule, f)
 }
@@ -188,7 +191,7 @@ fn refuse(printer: &Printer) -> Identified {
 }
 
 /// `name` after "a" or "an", whichever its first letter is said with.
-fn a_or_an(name: &str) -> String {
+pub(crate) fn a_or_an(name: &str) -> String {
     let vowel = name
         .chars()
         .next()

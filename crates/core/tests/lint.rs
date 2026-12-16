@@ -401,6 +401,14 @@ fn prefix_and_not_conditions_overlap_only_when_one_fact_can_satisfy_both() {
         overlap(pair(n("Debian"), p("Debian"))),
         "Debian 13 satisfies both"
     );
+    let np = |s: &str| json!({"not_prefix": s});
+    assert!(!overlap(pair(np("Buildroot"), p("Buildroot"))));
+    assert!(!overlap(pair(np("Buildroot"), p("Buildroot 2026"))));
+    assert!(overlap(pair(np("Buildroot 2026"), p("Buildroot"))));
+    assert!(overlap(pair(np("Buildroot"), p("OpenWrt"))));
+    assert!(!overlap(pair(np("Buildroot"), json!("Buildroot 2026.02"))));
+    assert!(overlap(pair(np("Buildroot"), json!("OpenWrt 21.02"))));
+    assert!(overlap(pair(np("Buildroot"), np("OpenWrt"))));
 }
 
 #[test]
@@ -1214,6 +1222,12 @@ fn negative_identify_conditions_need_the_new_app() {
     only(lacks.clone(), "needs installer 0.2.0");
     lacks["min_app_version"] = json!("0.2.0");
     assert_eq!(run(lacks, false), []);
+    let mut not_prefix = base();
+    not_prefix["printers"][0]["identify"] =
+        json!([{"model": "p1", "os": {"not_prefix": "Buildroot"}}]);
+    only(not_prefix.clone(), "needs installer 0.2.0");
+    not_prefix["min_app_version"] = json!("0.2.0");
+    assert_eq!(run(not_prefix, false), []);
 
     let mut without = base();
     without["printers"][0]["recipes"] = json!([{
@@ -1396,4 +1410,22 @@ fn a_printer_with_two_firmwares_names_one_in_every_backup_and_restore() {
     assert!(!run(v, false)
         .iter()
         .any(|e| e.message.contains("names its firmware")));
+}
+
+/// A restore puts back what an install replaced. A printer whose every recipe updates the
+/// HelixScreen already on it (its firmware ships one) installs nothing over the printer's own
+/// screen, so it needs none; one that installs still does.
+#[test]
+fn only_a_printer_that_installs_needs_a_restore_recipe() {
+    let mut v = base();
+    v["printers"][0].as_object_mut().unwrap().remove("restore");
+    v["recipes"].as_object_mut().unwrap().remove("restore");
+    only(v.clone(), "printer has no restore recipe");
+    v["printers"][0]["recipes"] = json!([{"when": {"state": "helix"}, "recipe": "install"}]);
+    assert_eq!(run(v.clone(), false), []);
+    v["printers"][0]["recipes"] = json!([
+        {"when": {"state": "helix"}, "recipe": "install"},
+        {"when": {"state": "stock"}, "recipe": "install"}
+    ]);
+    only(v, "printer has no restore recipe");
 }

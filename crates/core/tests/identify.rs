@@ -696,3 +696,19 @@ fn a_lacks_rule_does_not_turn_every_other_printer_into_a_partial_match_of_a_refu
         }
     ));
 }
+
+#[test]
+fn not_prefix_needs_a_text_fact_that_starts_otherwise() {
+    let m = one_printer(serde_json::json!({"os_distribution": {"not_prefix": "Buildroot"}}));
+    let mr =
+        |os: serde_json::Value| serde_json::json!({"has_moonraker": true, "os_distribution": os});
+    assert!(matches_p(&m, mr("OpenWrt 21.02-SNAPSHOT".into())));
+    assert!(matches_p(&m, mr("buildroot 2026.02".into())));
+    assert!(!matches_p(&m, mr("Buildroot 2026.02".into())));
+    assert!(!matches_p(&m, mr("Buildroot".into())));
+    assert!(!matches_p(&m, mr(serde_json::json!(["OpenWrt"]))));
+    assert!(
+        !matches_p(&m, serde_json::json!({"has_moonraker": true})),
+        "a missing fact never matches"
+    );
+}

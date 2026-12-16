@@ -169,14 +169,15 @@ impl RestoreSel {
 /// All conditions must hold against the gathered facts.
 pub type IdentifyRule = BTreeMap<String, Cond>;
 
-/// The app version that first reads a `lacks` condition and a `contains` with `without`.
+/// The app version that first reads a `lacks` or `not_prefix` condition and a `contains` with
+/// `without`.
 pub const NEGATIVE_COND_APP_VERSION: &str = "0.2.0";
 
 impl Cond {
     /// The oldest app that parses this condition.
     pub fn min_app_version(&self) -> &'static str {
         match self {
-            Cond::Lacks { .. } => NEGATIVE_COND_APP_VERSION,
+            Cond::Lacks { .. } | Cond::NotPrefix { .. } => NEGATIVE_COND_APP_VERSION,
             Cond::Contains { without, .. } if !without.is_empty() => NEGATIVE_COND_APP_VERSION,
             _ => "0.1.0",
         }
@@ -207,6 +208,11 @@ pub enum Cond {
     /// Matches a text fact that starts with this text (case-sensitive).
     Prefix {
         prefix: String,
+    },
+    /// Matches a text fact that does not start with this text (case-sensitive). A missing
+    /// fact still never matches.
+    NotPrefix {
+        not_prefix: String,
     },
     /// Matches a text fact that differs from this text, or a list fact without this element.
     /// A missing fact still never matches.
@@ -242,6 +248,12 @@ struct PrefixRepr {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NotPrefixRepr {
+    not_prefix: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NotRepr {
     not: String,
 }
@@ -259,6 +271,7 @@ enum CondRepr {
     Contains(ContainsRepr),
     ContainsAll(ContainsAllRepr),
     Prefix(PrefixRepr),
+    NotPrefix(NotPrefixRepr),
     Not(NotRepr),
     Lacks(LacksRepr),
 }
@@ -278,6 +291,9 @@ impl Cond {
                 contains_all: c.contains_all,
             }),
             CondRepr::Prefix(p) => Ok(Cond::Prefix { prefix: p.prefix }),
+            CondRepr::NotPrefix(p) => Ok(Cond::NotPrefix {
+                not_prefix: p.not_prefix,
+            }),
             CondRepr::Not(n) => Ok(Cond::Not { not: n.not }),
             CondRepr::Lacks(l) => Ok(Cond::Lacks { lacks: l.lacks }),
         }
@@ -300,6 +316,10 @@ impl Serialize for Cond {
             .serialize(s),
             Cond::Prefix { prefix } => PrefixRepr {
                 prefix: prefix.clone(),
+            }
+            .serialize(s),
+            Cond::NotPrefix { not_prefix } => NotPrefixRepr {
+                not_prefix: not_prefix.clone(),
             }
             .serialize(s),
             Cond::Not { not } => NotRepr { not: not.clone() }.serialize(s),
