@@ -165,6 +165,10 @@ secrets as the printer list above; the environment needs the `v*` tag policy fro
 version comes from `crates/app/tauri.conf.json`, and the job refuses a tag that does not name it
 (`v0.2.0` for `"version": "0.2.0"`). Bump the version before tagging.
 
+The updater bundles and `.sig` files go only to the bucket. The GitHub release carries just the
+installers people download (`.dmg`, `-setup.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`): the
+`trim-release` job deletes anything else from the draft.
+
 Two things to know before approving that deployment:
 
 - **Approving it ships the update.** Every installed copy sees `latest.json` within minutes,

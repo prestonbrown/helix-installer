@@ -196,6 +196,9 @@ jobs:
           releaseBody: Unsigned builds are listed in each build job's Signing summary. Review, then publish.
           releaseDraft: true
           uploadUpdaterJson: false
+          # The .sig files still go to the workflow artifacts publish-updater reads; only the
+          # release page goes without them. trim-release drops the macOS updater tarball.
+          uploadUpdaterSignatures: false
           uploadWorkflowArtifacts: true
           args: --config ci-config.json ${{ matrix.args }}
 
@@ -216,6 +219,32 @@ jobs:
             esac
             if [ "$SIGN_UPDATER" = true ]; then echo "- updater signatures (.sig): produced"; else echo "- updater signatures (.sig): NOT produced (TAURI_SIGNING_PRIVATE_KEY not set); the in-app updater has nothing to install"; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The release page carries only the installers people download. tauri-action has no switch for
+  # the macOS updater tarball (.app.tar.gz), so it is deleted from the draft here; the updater
+  # gets it from the workflow artifacts. Runs after a partial build too, so a draft never keeps
+  # updater files.
+  trim-release:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Delete updater-only assets from the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[]' \
+            | python3 scripts/release_assets.py "$TAG" > delete.txt
+          while read -r id name; do
+            echo "Deleting $name"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}"
+          done < delete.txt
+          [ -s delete.txt ] || echo "Nothing to delete"
 
   # The update manifest the app reads. Runs only when the updater key exists, and only after a
   # reviewer approves the manifest-publish environment (the same one that guards the printer list;

@@ -49,6 +49,9 @@ jobs:
       - name: Test the updater manifest script
         if: runner.os == 'Linux'
         run: python3 scripts/test_updater_manifest.py
+      - name: Test the release asset filter
+        if: runner.os == 'Linux'
+        run: python3 scripts/test_release_assets.py
       - name: Test the published manifest builder
         if: runner.os == 'Linux'
         run: python3 scripts/test_publish_manifest.py
