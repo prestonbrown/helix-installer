@@ -76,6 +76,7 @@ fn manifest_json() -> Value {
             {
                 "id": "pi",
                 "name": "Raspberry Pi",
+                "photo": "printers/generic-corexy.png",
                 "identify": [{ "klipper_hostname": "pi-box" }],
                 "recipes": [{ "when": { "state": "modded:moonraker" }, "recipe": "shell" }],
                 "restore": "shell",
@@ -361,6 +362,117 @@ async fn discover_names_each_printer_and_what_can_be_done_with_it() {
     assert_eq!(found[2].status, CandidateStatus::Unsupported);
     assert_eq!(found[2].name, "toaster");
     assert!(found[2].doc.is_some());
+}
+
+/// A Klipper host the manifest knows only as a Raspberry Pi, whose objects are a Voron 2.4's.
+fn voron_on_a_pi() -> Candidate {
+    let raw: Value =
+        serde_json::from_slice(&std::fs::read(fixture("detect/voron24_afc.json")).unwrap())
+            .unwrap();
+    Candidate::new(
+        Host::new("192.168.1.60"),
+        facts(json!({
+            "has_moonraker": true,
+            "klipper_hostname": "pi-box",
+            "klipper_objects": raw["objects_list"]["objects"],
+            "klipper_kinematics": "corexy",
+        })),
+    )
+}
+
+fn core_finding(
+    f: &Fakes,
+    data: &Path,
+    manifest: Option<String>,
+    found: Vec<Candidate>,
+) -> AppCore {
+    AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(found)),
+        ..config(f, data, manifest)
+    })
+}
+
+/// Writes a signed printer database beside the manifest in `dir`, naming any host called
+/// `pi-box` a "Toaster 3000".
+fn write_printer_db(dir: &Path, tamper: bool) {
+    let bytes = serde_json::to_vec(&json!({"version": "2.0", "printers": [{
+        "id": "toaster", "name": "Toaster 3000", "image": "generic-corexy.png",
+        "heuristics": [{"type": "hostname_match", "field": "hostname", "pattern": "pi-box",
+                        "confidence": 90}],
+    }]}))
+    .unwrap();
+    let sig = sign(&bytes);
+    let mut on_disk = bytes;
+    if tamper {
+        on_disk.push(b' ');
+    }
+    std::fs::write(dir.join("printer_database.json"), on_disk).unwrap();
+    std::fs::write(dir.join("printer_database.json.minisig"), sig).unwrap();
+}
+
+#[tokio::test]
+async fn a_found_printer_is_named_by_the_built_in_database_and_shows_its_picture_first() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let c = core_finding(
+        &f,
+        data.path(),
+        Some(write_manifest(src.path(), false)),
+        vec![
+            voron_on_a_pi(),
+            Candidate::new(
+                Host::new("192.168.1.61"),
+                facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box" })),
+            ),
+        ],
+    );
+    let found = c.discover().await.unwrap();
+    assert_eq!(found[0].printer_id.as_deref(), Some("pi"));
+    assert_eq!(found[0].model.as_deref(), Some("Voron 2.4"));
+    assert_eq!(
+        found[0].photos,
+        ["printers/voron-v2.png", "printers/generic-corexy.png"]
+    );
+    assert_eq!(found[0].photo.as_deref(), Some("printers/voron-v2.png"));
+    // Nothing in the database matches a bare host name, so it keeps the manifest's picture.
+    assert_eq!(found[1].printer_id.as_deref(), Some("pi"));
+    assert_eq!(found[1].model, None);
+    assert_eq!(found[1].photos, ["printers/generic-corexy.png"]);
+}
+
+#[tokio::test]
+async fn the_published_database_wins_and_is_kept_for_offline_use() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    write_printer_db(src.path(), false);
+    let c = core_finding(&f, data.path(), Some(manifest), vec![voron_on_a_pi()]);
+    let found = c.discover().await.unwrap();
+    assert_eq!(found[0].model.as_deref(), Some("Toaster 3000"));
+    // Its picture is the manifest's for this printer too, so it is tried once.
+    assert_eq!(found[0].photos, ["printers/generic-corexy.png"]);
+
+    let offline = core_finding(&f, data.path(), None, vec![voron_on_a_pi()]);
+    assert_eq!(
+        offline.discover().await.unwrap()[0].model.as_deref(),
+        Some("Toaster 3000")
+    );
+}
+
+#[tokio::test]
+async fn a_published_database_that_fails_its_signature_is_not_used() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    write_printer_db(src.path(), true);
+    let c = core_finding(&f, data.path(), Some(manifest), vec![voron_on_a_pi()]);
+    assert_eq!(
+        c.discover().await.unwrap()[0].model.as_deref(),
+        Some("Voron 2.4")
+    );
 }
 
 #[tokio::test]

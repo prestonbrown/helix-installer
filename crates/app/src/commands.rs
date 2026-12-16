@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use helix_installer_core::app_log::AppLog;
 use helix_installer_core::backup::SystemDisk;
 use helix_installer_core::bundle::support_bundle_with_app_log;
+use helix_installer_core::detect;
 use helix_installer_core::discovery::{self, target, Candidate};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
@@ -29,6 +30,7 @@ use helix_installer_core::manifest::{
     models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache, RestoreSel,
     SignedManifest, Step, Verified,
 };
+use helix_installer_core::printer_db::{self, DbCache, PrinterDb};
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Runner};
@@ -186,7 +188,13 @@ pub struct CandidateView {
     pub address: String,
     pub connection: Connection,
     pub name: String,
+    /// The first of `photos`, for callers that show one.
     pub photo: Option<String>,
+    /// Pictures to try in turn: the detected model's, then the matched printer's.
+    pub photos: Vec<String>,
+    /// The model HelixScreen's printer database names it, when detection is sure
+    /// (`detect::model`). Only a name: what the installer offers still comes from the recipes.
+    pub model: Option<String>,
     pub printer_id: Option<String>,
     pub status: CandidateStatus,
     /// False when nothing at the address answered the installer's questions.
@@ -386,6 +394,7 @@ struct RunLogged {
 pub struct AppCore {
     cfg: AppConfig,
     manifest: Mutex<Option<Arc<SignedManifest>>>,
+    printer_db: Mutex<Option<Arc<PrinterDb>>>,
     candidates: std::sync::Mutex<Vec<Candidate>>,
     /// The release each channel offered at the last discovery; `None` before the first.
     offered: std::sync::Mutex<Option<Vec<(Channel, ReleaseVersion)>>>,
@@ -454,12 +463,13 @@ fn reported_name(facts: &Facts) -> Option<String> {
 /// One picker card for the log: where, what it was taken for, and what it runs.
 fn describe(v: &CandidateView) -> String {
     format!(
-        "{} {:?} {} (host name {}, printer {}, HelixScreen {})",
+        "{} {:?} {} (host name {}, printer {}, model {}, HelixScreen {})",
         v.address,
         v.status,
         v.name,
         v.host_name.as_deref().unwrap_or("-"),
         v.printer_id.as_deref().unwrap_or("-"),
+        v.model.as_deref().unwrap_or("-"),
         v.helix_version.as_deref().unwrap_or("-"),
     )
 }
@@ -579,6 +589,7 @@ impl AppCore {
         AppCore {
             cfg,
             manifest: Mutex::new(None),
+            printer_db: Mutex::new(None),
             candidates: std::sync::Mutex::new(Vec::new()),
             offered: std::sync::Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
@@ -766,6 +777,51 @@ impl AppCore {
         }
     }
 
+    /// HelixScreen's printer database: the one published beside the printer list, else the last
+    /// one cached, else the copy built in. Loaded on first use and kept.
+    async fn printer_db(&self) -> Arc<PrinterDb> {
+        let mut held = self.printer_db.lock().await;
+        if let Some(db) = held.as_ref() {
+            return db.clone();
+        }
+        let cache = DbCache::new(self.cfg.data_dir.join("printer-list"), &self.cfg.pubkey);
+        let now = self.cfg.env.clock.now();
+        let mut fresh = None;
+        if let Some(location) = &self.cfg.manifest_location {
+            let location = printer_db::location_beside(location);
+            match self.fetch_signed(&location).await {
+                Ok((bytes, sig)) => {
+                    match printer_db::verify_and_parse(&bytes, &sig, &self.cfg.pubkey) {
+                        Ok(db) => {
+                            let _ = cache.store(&bytes, &sig, now);
+                            fresh = Some(db);
+                        }
+                        Err(e) => self.log(&format!("printer database {location}: {e}"), &[]),
+                    }
+                }
+                Err(e) => self.log(&format!("no printer database: {e}"), &[]),
+            }
+        }
+        let (db, from) = match fresh {
+            Some(db) => (db, "published"),
+            None => match cache.load(now) {
+                Some(db) => (db, "cached"),
+                None => (printer_db::bundled().clone(), "built-in"),
+            },
+        };
+        self.log(
+            &format!(
+                "printer database {} ({from}): {} printers",
+                db.version,
+                db.printers.len()
+            ),
+            &[],
+        );
+        let db = Arc::new(db);
+        *held = Some(db.clone());
+        db
+    }
+
     pub async fn printers(&self) -> Result<Vec<PrinterView>, CommandError> {
         let m = self.manifest().await?;
         Ok(m.manifest.printers.iter().map(printer_view).collect())
@@ -832,6 +888,7 @@ impl AppCore {
     fn view(
         &self,
         m: &Manifest,
+        db: &PrinterDb,
         c: &Candidate,
         offered: &[(Channel, ReleaseVersion)],
     ) -> CandidateView {
@@ -847,6 +904,8 @@ impl AppCore {
             },
             name: reported_name(&c.facts).unwrap_or_else(|| c.host.addr.clone()),
             photo: None,
+            photos: Vec::new(),
+            model: None,
             printer_id: None,
             status: CandidateStatus::NoAnswer,
             answered,
@@ -924,6 +983,21 @@ impl AppCore {
                 view.reason = Some(reason);
             }
         }
+        let detected = detect::model(db, &c.facts);
+        view.photos = detected
+            .as_ref()
+            .and_then(|d| d.image.as_ref())
+            .map(|i| format!("printers/{i}"))
+            .into_iter()
+            .chain(view.photo.take())
+            .fold(Vec::new(), |mut out, p| {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+                out
+            });
+        view.photo = view.photos.first().cloned();
+        view.model = detected.map(|d| d.name);
         view
     }
 
@@ -1032,9 +1106,10 @@ impl AppCore {
             self.cfg.discovery.discover(&self.cfg.env),
             self.read_offered()
         );
+        let db = self.printer_db().await;
         let views: Vec<CandidateView> = found
             .iter()
-            .map(|c| self.view(&m.manifest, c, &offered))
+            .map(|c| self.view(&m.manifest, &db, c, &offered))
             .collect();
         self.log(&format!("discovery found {} printers", views.len()), &[]);
         for v in &views {
@@ -1054,7 +1129,8 @@ impl AppCore {
             discovery::probe_typed_host(self.cfg.env.moonraker.as_ref(), host).await;
         let candidate = Candidate::new(host, facts.unwrap_or_default());
         let offered = self.offered().await;
-        let view = self.view(&m.manifest, &candidate, &offered);
+        let db = self.printer_db().await;
+        let view = self.view(&m.manifest, &db, &candidate, &offered);
         self.log(&format!("address typed in: {}", describe(&view)), &[]);
         let mut held = self.candidates.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|c| c.key != candidate.key);
@@ -1083,9 +1159,10 @@ impl AppCore {
             discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME),
             self.offered()
         );
+        let db = self.printer_db().await;
         let views: Vec<CandidateView> = found
             .iter()
-            .map(|c| self.view(&m.manifest, c, &offered))
+            .map(|c| self.view(&m.manifest, &db, c, &offered))
             .collect();
         self.log(
             &format!("network {} found {} printers", iface.ip, views.len()),
