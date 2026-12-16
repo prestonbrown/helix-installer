@@ -126,6 +126,23 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(json.loads(t.db.read_text()), sp.strip(source_db()))
             self.assertEqual((t.img / "k2.png").read_bytes(), b"png")
 
+    def test_refreshing_renders_every_picture_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Tree(tmp, source_db())
+            for n in ("voron-v2.png", "k2.png", "k2-cfs.png"):
+                t.picture(n)
+                t.picture(n, t.src / sp.SOURCE_IMG)
+            rendered = []
+            real = sp.make_image
+            sp.make_image = lambda src, dest: rendered.append(dest.name)
+            try:
+                sp.sync(t.src, t.db, t.img)
+                self.assertEqual(rendered, [])
+                sp.sync(t.src, t.db, t.img, refresh_images=True)
+            finally:
+                sp.make_image = real
+            self.assertEqual(sorted(rendered), ["k2-cfs.png", "k2.png", "voron-v2.png"])
+
     def test_sync_refuses_a_picture_the_source_lacks(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Tree(tmp, source_db())

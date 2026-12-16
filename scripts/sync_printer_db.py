@@ -13,6 +13,7 @@ Every picture the copy names is made at 240 px under manifest/img/printers/ from
 assets/images/printers/, unless it is already there (ImageMagick's `convert`).
 
   sync_printer_db.py --from <helixscreen checkout>          write the copy and any missing pictures
+  sync_printer_db.py --from <...> --refresh-images          also render every existing picture again
   sync_printer_db.py --check                                exit 1 when the copy is not in the stripped
                                                             form, or names a picture that is missing
   sync_printer_db.py --check --from <helixscreen checkout>  also exit 1 when it differs from the source
@@ -93,14 +94,14 @@ def make_image(src, dest):
     )
 
 
-def sync(source_root, db_path=DB, img_dir=IMG):
+def sync(source_root, db_path=DB, img_dir=IMG, refresh_images=False):
     src = json.loads((source_root / SOURCE_DB).read_text())
     db = strip(src)
     for name in images(db):
         if not IMAGE_NAME.match(name):
             raise SyncError(f"picture name {name!r} is not a plain .png file name")
         dest = img_dir / name
-        if dest.is_file() and dest.stat().st_size > 0:
+        if dest.is_file() and dest.stat().st_size > 0 and not refresh_images:
             continue
         original = source_root / SOURCE_IMG / name
         if not original.is_file():
@@ -130,6 +131,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--from", dest="source", type=Path, help="a HelixScreen checkout")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument(
+        "--refresh-images",
+        action="store_true",
+        help="render every picture again, for pictures HelixScreen has changed",
+    )
     args = ap.parse_args(argv)
     try:
         if args.check:
@@ -139,7 +145,7 @@ def main(argv=None):
             return 1 if found else 0
         if args.source is None:
             ap.error("--from is required to sync")
-        sync(args.source)
+        sync(args.source, refresh_images=args.refresh_images)
     except (SyncError, OSError, json.JSONDecodeError, subprocess.CalledProcessError) as e:
         print(e, file=sys.stderr)
         return 1
