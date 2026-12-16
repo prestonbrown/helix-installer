@@ -360,3 +360,46 @@ async fn a_reply_past_the_size_cap_is_refused_with_or_without_a_length() {
         1000
     );
 }
+
+#[tokio::test]
+async fn the_questions_every_found_host_is_asked_take_a_smaller_reply() {
+    use helix_installer_core::transport::moonraker_http::SMALL_BODY;
+    // Past the small cap, still under the general one.
+    let size = SMALL_BODY + 1000;
+    let app = Router::new()
+        .route(
+            "/printer/info",
+            get(move || async move { huge(size, false) }),
+        )
+        .route(
+            "/machine/system_info",
+            get(move || async move { huge(size, false) }),
+        )
+        .route(
+            "/machine/update/status",
+            get(move || async move { huge(size, false) }),
+        )
+        .route(
+            "/printer/objects/list",
+            get(move || async move { huge(size, false) }),
+        )
+        .route(
+            "/printer/objects/query",
+            get(move || async move { huge(size, false) }),
+        );
+    let host = serve(app).await;
+    let mr = HttpMoonraker::new();
+    let refused = |r: Result<serde_json::Value, TransportError>, what: &str| match r {
+        Err(TransportError::Protocol(m)) => assert!(m.contains("larger"), "{what}: {m}"),
+        other => panic!("{what}: {other:?}"),
+    };
+    refused(mr.printer_info(&host).await, "printer_info");
+    refused(mr.system_info(&host).await, "system_info");
+    refused(mr.update_status(&host).await, "update_status");
+    refused(mr.objects_list(&host).await, "objects_list");
+    let config = mr
+        .get_json(&host, helix_installer_core::discovery::CONFIG_QUERY)
+        .await
+        .unwrap();
+    assert_eq!(config["pad"].as_str().unwrap().len(), size);
+}

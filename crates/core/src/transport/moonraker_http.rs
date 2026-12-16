@@ -11,9 +11,13 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const GCODE_TIMEOUT: Duration = Duration::from_secs(60);
-/// The largest reply read from a printer. Real answers are well under a megabyte (a config
-/// query is 70-180 KB); the cap keeps a misbehaving host from filling memory.
-pub const MAX_BODY: usize = 16 << 20;
+/// The largest reply read from a printer for a config query, a file or any other `get_json`
+/// answer. Real ones are well under a megabyte (a config query is 70-180 KB); the cap keeps a
+/// misbehaving host from filling memory, since parsed JSON takes many times its text.
+pub const MAX_BODY: usize = 2 << 20;
+/// The largest reply to the fixed questions every found host is asked (printer and system
+/// info, update status, object list, process stats): real ones are a few KB to tens of KB.
+pub const SMALL_BODY: usize = 512 << 10;
 
 pub struct HttpMoonraker {
     client: Client,
@@ -27,13 +31,13 @@ impl Default for HttpMoonraker {
     }
 }
 
-/// The reply body, refused once it passes `MAX_BODY`.
-async fn capped_body(mut resp: reqwest::Response) -> Result<Vec<u8>> {
+/// The reply body, refused once it passes `cap` bytes.
+async fn capped_body(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(map_err)? {
-        if body.len() + chunk.len() > MAX_BODY {
+        if body.len() + chunk.len() > cap {
             return Err(TransportError::Protocol(format!(
-                "reply is larger than {MAX_BODY} bytes"
+                "reply is larger than {cap} bytes"
             )));
         }
         body.extend_from_slice(&chunk);
@@ -100,6 +104,7 @@ impl HttpMoonraker {
         path: &str,
         query: &[(&str, &str)],
         timeout: Duration,
+        cap: usize,
     ) -> Result<Value> {
         let url = format!("http://{}:{}{path}", host.addr, host.moonraker_port);
         let resp = self
@@ -114,14 +119,14 @@ impl HttpMoonraker {
         if !status.is_success() {
             return Err(TransportError::Http(status.as_u16()));
         }
-        let bytes = capped_body(resp).await?;
+        let bytes = capped_body(resp, cap).await?;
         let mut body: Value = serde_json::from_slice(&bytes)
             .map_err(|e| TransportError::Protocol(format!("reply is not JSON: {e}")))?;
         Ok(body.get_mut("result").map(Value::take).unwrap_or(body))
     }
 
-    async fn get(&self, host: &Host, path: &str) -> Result<Value> {
-        self.call(Method::GET, host, path, &[], self.request_timeout)
+    async fn get(&self, host: &Host, path: &str, cap: usize) -> Result<Value> {
+        self.call(Method::GET, host, path, &[], self.request_timeout, cap)
             .await
     }
 
@@ -135,6 +140,7 @@ impl HttpMoonraker {
                 "/server/files/directory",
                 &[("path", dir)],
                 self.request_timeout,
+                MAX_BODY,
             )
             .await?;
         if directory_lists(&listing, name) {
@@ -164,23 +170,24 @@ fn directory_lists(listing: &Value, name: &str) -> bool {
 #[async_trait]
 impl Moonraker for HttpMoonraker {
     async fn printer_info(&self, host: &Host) -> Result<Value> {
-        self.get(host, "/printer/info").await
+        self.get(host, "/printer/info", SMALL_BODY).await
     }
     async fn system_info(&self, host: &Host) -> Result<Value> {
-        self.get(host, "/machine/system_info").await
+        self.get(host, "/machine/system_info", SMALL_BODY).await
     }
     async fn update_status(&self, host: &Host) -> Result<Value> {
-        self.get(host, "/machine/update/status").await
+        self.get(host, "/machine/update/status", SMALL_BODY).await
     }
     async fn objects_list(&self, host: &Host) -> Result<Value> {
-        self.get(host, "/printer/objects/list").await
+        self.get(host, "/printer/objects/list", SMALL_BODY).await
     }
     async fn proc_stats(&self, host: &Host) -> Result<Value> {
-        self.get(host, "/machine/proc_stats").await
+        self.get(host, "/machine/proc_stats", SMALL_BODY).await
     }
     async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
         self.listed(host, dir, name).await?;
-        self.get(host, &format!("/server/files/{dir}/{name}")).await
+        self.get(host, &format!("/server/files/{dir}/{name}"), MAX_BODY)
+            .await
     }
     async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String> {
         self.listed(host, dir, name).await?;
@@ -199,7 +206,7 @@ impl Moonraker for HttpMoonraker {
         if !status.is_success() {
             return Err(TransportError::Http(status.as_u16()));
         }
-        let bytes = capped_body(resp).await?;
+        let bytes = capped_body(resp, MAX_BODY).await?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
     async fn gcode(&self, host: &Host, script: &str) -> Result<()> {
@@ -209,6 +216,7 @@ impl Moonraker for HttpMoonraker {
             "/printer/gcode/script",
             &[("script", script)],
             self.gcode_timeout,
+            SMALL_BODY,
         )
         .await
         .map(drop)
@@ -220,6 +228,7 @@ impl Moonraker for HttpMoonraker {
             "/machine/update/upgrade",
             &[("name", name)],
             self.request_timeout,
+            SMALL_BODY,
         )
         .await
         .map(drop)
@@ -231,11 +240,12 @@ impl Moonraker for HttpMoonraker {
             "/server/files/directory",
             &[("path", path), ("force", "true")],
             self.gcode_timeout,
+            SMALL_BODY,
         )
         .await
         .map(drop)
     }
     async fn get_json(&self, host: &Host, path: &str) -> Result<Value> {
-        self.get(host, path).await
+        self.get(host, path, MAX_BODY).await
     }
 }
