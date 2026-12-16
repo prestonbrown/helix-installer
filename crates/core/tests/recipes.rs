@@ -4458,25 +4458,35 @@ fn every_printer_with_a_removal_can_be_backed_up_alone_as_its_removal_backs_it_u
 }
 
 /// The lab's K2 Plus runs a community systemd image (Buildroot), not Creality's OpenWrt
-/// firmware: the stock K2 recipes would stop Moonraker through an init script it lacks and
-/// write units over its own. It is refused with the K2 guide, in staging and in the published
-/// list alike, whether or not HelixScreen is on it; a stock K2 still gets its recipes.
+/// firmware. The image ships HelixScreen and its own units, so an installed copy is updated by
+/// its own recipe and one that is missing is refused with the K2 guide; the stock K2 recipes,
+/// which stop Moonraker through an init script the image lacks, never reach it, even when K2
+/// is picked by hand. A stock K2 still gets its recipes.
 #[test]
-fn a_k2_on_the_community_systemd_image_is_refused_with_the_k2_guide() {
-    for m in [staging(), published()] {
+fn a_k2_on_the_community_systemd_image_gets_its_own_update_or_the_k2_guide() {
+    for m in [staging()] {
         let mut community = fleet("k2_plus_community");
+        assert!(
+            matches!(
+                identify(&m, &community),
+                Identified::Recipe { ref printer_id, ref recipe_id, state: StartState::Helix(_) }
+                    if printer_id == "k2_systemd_image" && recipe_id == "k2_image_update"
+            ),
+            "{:?}",
+            identify(&m, &community)
+        );
         for installed in [true, false] {
             if !installed {
                 community.remove("helix_installed");
-            }
-            match identify(&m, &community) {
-                Identified::Refuse {
-                    printer_id, doc, ..
-                } => {
-                    assert_eq!(printer_id.as_deref(), Some("k2_systemd_image"));
-                    assert_eq!(doc, "https://helixscreen.org/guide/install-k2/");
+                match identify(&m, &community) {
+                    Identified::Refuse {
+                        printer_id, doc, ..
+                    } => {
+                        assert_eq!(printer_id.as_deref(), Some("k2_systemd_image"));
+                        assert_eq!(doc, "https://helixscreen.org/guide/install-k2/");
+                    }
+                    other => panic!("expected a refusal, got {other:?}"),
                 }
-                other => panic!("expected a refusal, got {other:?}"),
             }
             assert!(
                 matches!(identify_as(&m, "k2", &community), Identified::Refuse { .. }),
@@ -4488,6 +4498,67 @@ fn a_k2_on_the_community_systemd_image_is_refused_with_the_k2_guide() {
             Identified::Recipe { ref printer_id, .. } if printer_id == "k2"
         ));
     }
+}
+
+const K2_IMAGE_PROBE: &str = "test -e /etc/.k2_custom && test -e /mnt/UDISK/helixscreen/release_info.json && echo yes || echo no";
+
+/// The community K2 image over root SSH, its HelixScreen where the image keeps it or not.
+fn k2_image_rig(helix_there: bool) -> Rig {
+    let rig = Rig::new();
+    rig.ssh.accept(ADDR, "root", "creality_2024");
+    rig.ssh.on_command(
+        K2_IMAGE_PROBE,
+        out(if helix_there { "yes\n" } else { "no\n" }, 0),
+    );
+    rig.ssh
+        .on_command(INSTALLED_VERSION_PROBE, out("v1.0.3\n", 0));
+    rig.installer_succeeds("k2");
+    rig
+}
+
+#[tokio::test]
+async fn the_community_k2_image_updates_in_place_without_the_stock_root_step() {
+    let rig = k2_image_rig(true);
+    let m = staging();
+    let facts = fleet("k2_plus_community");
+    let picked = identify(&m, &facts);
+    let mut r = rig.runner(&m, &picked, facts);
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert!(
+        !trace
+            .prompts
+            .iter()
+            .any(|p| matches!(p, Prompt::UserAction { .. })),
+        "{:?}",
+        trace.prompts
+    );
+    let (cmd, _) = &rig.installs()[0];
+    assert!(cmd.starts_with("sh '/mnt/UDISK/install.sh'"), "{cmd}");
+    assert!(cmd.ends_with("--progress --update"), "{cmd}");
+}
+
+#[tokio::test]
+async fn a_listed_community_k2_install_the_probe_cannot_find_is_not_called_missing() {
+    let rig = k2_image_rig(false);
+    let m = staging();
+    let facts = fleet("k2_plus_community");
+    let picked = identify(&m, &facts);
+    let mut r = rig.runner(&m, &picked, facts);
+    let trace = drive(&mut r, next_only).await;
+    match &trace.end {
+        Event::Refused { reason, doc, .. } => {
+            assert!(
+                reason.contains("reported HelixScreen as installed"),
+                "{reason}"
+            );
+            assert_eq!(doc, "https://helixscreen.org/guide/install-k2/");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(rig.installer_runs().is_empty());
+    assert!(rig.ssh.uploads().is_empty());
+    assert!(!r.state().committed);
 }
 
 /// One printer, two firmwares, each with its own settings in the same config folder: every
