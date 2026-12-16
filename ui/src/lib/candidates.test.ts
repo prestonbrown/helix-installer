@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, runHeading, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, runHeading, stepsLine, cardStepsLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView, RunInfo } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -290,5 +290,22 @@ describe("runHeading", () => {
 
   it("names it by the printer the run is for when the card named no model", () => {
     expect(runHeading(run({ host_name: "mainsailos" }))).toEqual({ title: "mainsailos", subtitle: "Klipper host" });
+  });
+});
+
+describe("stepsLine", () => {
+  it("names the printer whose steps run when the detected model is another", () => {
+    expect(stepsLine("Creality K1C", "Creality K1 Max")).toBe("Uses the steps for Creality K1 Max");
+  });
+
+  it("says nothing without a model or when the model is that printer", () => {
+    expect(stepsLine(null, "Creality K1 Max")).toBeNull();
+    expect(stepsLine("Creality K1 Max", "creality k1 max")).toBeNull();
+  });
+
+  it("is on a card only when the card can start those steps", () => {
+    const c = { model: "Creality K1C", name: "Creality K1 Max" };
+    expect(cardStepsLine(candidate({ ...c, status: "ready" }))).toBe("Uses the steps for Creality K1 Max");
+    expect(cardStepsLine(candidate({ ...c, status: "unsupported" }))).toBeNull();
   });
 });

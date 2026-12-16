@@ -74,6 +74,18 @@ export function nameLines(displayName: string, hostName: string | null): { title
   return own === null ? { title: displayName, subtitle: null } : { title: own, subtitle: displayName };
 }
 
+/** Which printer's steps the installer runs, when the model the printer database names is
+ * another: a detected Creality K1C set up with the K1 Max steps says so. */
+export function stepsLine(model: string | null, printerName: string): string | null {
+  if (!model || model.trim().toLowerCase() === printerName.trim().toLowerCase()) return null;
+  return `Uses the steps for ${printerName}`;
+}
+
+/** A ready card's `stepsLine`: the steps it would start with. */
+export function cardStepsLine(c: CandidateView): string | null {
+  return c.status === "ready" ? stepsLine(c.model, c.name) : null;
+}
+
 /** The run's header names the printer as its card did: the model the printer database named
  * when there is one, else the printer the run is for. */
 export function runHeading(run: RunInfo): { title: string; subtitle: string | null } {

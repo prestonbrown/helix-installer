@@ -6,6 +6,7 @@
   import { ApiError } from "../lib/api";
   import {
     addressHelp,
+    cardStepsLine,
     cardSubtitle,
     cardTitle,
     emptyLines,
@@ -272,6 +273,7 @@
           <div class="about">
             <h2>{cardTitle(c)}</h2>
             {#if cardSubtitle(c)}<p class="kind">{cardSubtitle(c)}</p>{/if}
+            {#if cardStepsLine(c)}<p class="muted small">{cardStepsLine(c)}</p>{/if}
             <p class="muted address">{whereLine(c)}</p>
             {#if c.status === "ready"}
               <p class="status ok">{readyLine(c)}</p>

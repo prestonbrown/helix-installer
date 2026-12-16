@@ -27,7 +27,7 @@
     usuallyText,
   } from "../lib/text";
   import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
-  import { runHeading } from "../lib/candidates";
+  import { runHeading, stepsLine } from "../lib/candidates";
   import { canStop } from "../lib/runs";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
@@ -197,6 +197,7 @@
       <div class="who">
         <div class="printer">{named.title}</div>
         {#if named.subtitle}<div class="muted">{named.subtitle}</div>{/if}
+        {#if stepsLine(run.model, run.printer_name)}<div class="muted steps-for">{stepsLine(run.model, run.printer_name)}</div>{/if}
         {#if run.total_steps > 0 && ev?.event !== "done"}
           <div class="muted">
             Step {Math.min(run.step + 1, run.total_steps)} of {run.total_steps}: {stepLabel(run.step_kind, run.committed, run.task)}
@@ -630,6 +631,9 @@
   .who {
     flex: 1;
     min-width: 0;
+  }
+  .steps-for {
+    font-size: 0.85rem;
   }
   .printer {
     font-weight: 700;

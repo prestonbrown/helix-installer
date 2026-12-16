@@ -197,7 +197,6 @@ export function isUrl(s: string | null | undefined): s is string {
   return !!s && /^https?:\/\//.test(s);
 }
 
-/** A manifest image path made absolute against where the printer list came from. */
 /** Where to look for each picture, in order: the copy built into the app, then the published
  * one beside the printer list. Duplicates and pictures that resolve nowhere are left out. */
 export function photoUrls(photos: (string | null | undefined)[], base: string | null): string[] {
@@ -210,6 +209,7 @@ export function photoUrls(photos: (string | null | undefined)[], base: string | 
   return out;
 }
 
+/** A manifest image path made absolute against where the printer list came from. */
 export function imageUrl(src: string | null | undefined, base: string | null): string | null {
   if (!src) return null;
   if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
