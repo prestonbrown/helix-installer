@@ -454,7 +454,7 @@ impl SshRussh {
             .await
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::TimedOut => TransportError::Timeout,
-                _ => TransportError::Unreachable,
+                _ => TransportError::Unreachable(None),
             })?;
         let _ = stream.set_nodelay(true);
         let verdict = Arc::new(Mutex::new(None));

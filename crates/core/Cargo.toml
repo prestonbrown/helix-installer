@@ -13,7 +13,7 @@ async-trait = "0.1"
 thiserror = "2"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "rt-multi-thread", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "system-proxy", "json"] }
 mdns-sd = "0.21.5"
 if-addrs = "0.15.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }

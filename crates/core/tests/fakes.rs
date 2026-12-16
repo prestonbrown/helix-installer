@@ -43,7 +43,7 @@ async fn moonraker_replays_canned_json_and_records_calls() {
     assert_eq!(m.upgrades(), vec!["helixscreen".to_string()]);
     assert_eq!(
         m.printer_info(&Host::new("10.0.0.9")).await.unwrap_err(),
-        TransportError::Unreachable
+        TransportError::Unreachable(None)
     );
 }
 
@@ -63,7 +63,7 @@ async fn ssh_accepts_only_registered_logins() {
         ssh.connect(&Host::new("10.0.0.9"), &login("root", "creality"))
             .await
             .err(),
-        Some(TransportError::Unreachable)
+        Some(TransportError::Unreachable(None))
     );
 }
 
@@ -150,13 +150,13 @@ async fn ssh_drop_after_kills_session_but_reconnect_resumes_job() {
     assert_eq!(c.text, "a");
     assert_eq!(
         s.read_job(&job, c.next_offset).await.unwrap_err(),
-        TransportError::Unreachable
+        TransportError::Unreachable(None)
     ); // call 3
     assert_eq!(
         s.exec("id", None, Duration::from_secs(1))
             .await
             .unwrap_err(),
-        TransportError::Unreachable
+        TransportError::Unreachable(None)
     );
     let mut s2 = ssh.connect(&host(), &login("root", "pw")).await.unwrap();
     let c = s2.read_job(&job, c.next_offset).await.unwrap();

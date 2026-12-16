@@ -25,7 +25,7 @@ impl Net for TcpNet {
         let deadline = Instant::now() + timeout;
         let stream = match within(timeout, TcpStream::connect((host.addr.as_str(), port))).await {
             Ok(Ok(s)) => s,
-            Ok(Err(_)) | Err(_) => return Err(TransportError::Unreachable),
+            Ok(Err(_)) | Err(_) => return Err(TransportError::Unreachable(None)),
         };
         let mut line = String::new();
         let mut reader = BufReader::new(stream.take(MAX_BANNER));

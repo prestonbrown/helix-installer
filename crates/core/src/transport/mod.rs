@@ -23,8 +23,9 @@ use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
-    #[error("host unreachable")]
-    Unreachable,
+    /// No connection could be made; the payload is why, when the transport said.
+    #[error("host unreachable{}", .0.as_deref().map(|why| format!(" ({why})")).unwrap_or_default())]
+    Unreachable(Option<String>),
     #[error("timed out")]
     Timeout,
     #[error("authentication failed")]

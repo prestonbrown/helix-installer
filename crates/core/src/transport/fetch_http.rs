@@ -25,13 +25,22 @@ impl Default for HttpFetch {
 }
 
 impl HttpFetch {
+    /// Trusts the bundled roots and the OS certificate store, so a certificate an HTTPS-inspecting
+    /// antivirus or a company signs works as in the browser, and goes through the system proxy
+    /// (Windows and macOS settings, else `HTTPS_PROXY`/`ALL_PROXY`). The release and printer
+    /// lists are still checked against their own signing keys either way.
     pub fn new() -> Self {
         // GitHub's API refuses requests that carry no User-Agent.
-        let client = Client::builder()
-            .user_agent(concat!("helix-installer/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(READ_TIMEOUT)
+        let builder = || {
+            Client::builder()
+                .user_agent(concat!("helix-installer/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(CONNECT_TIMEOUT)
+                .read_timeout(READ_TIMEOUT)
+        };
+        // An OS store with no usable certificate fails the build; the bundled roots still serve.
+        let client = builder()
             .build()
+            .or_else(|_| builder().tls_built_in_native_certs(false).build())
             .unwrap_or_default();
         HttpFetch { client }
     }

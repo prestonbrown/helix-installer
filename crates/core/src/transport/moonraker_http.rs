@@ -24,14 +24,34 @@ impl Default for HttpMoonraker {
     }
 }
 
-/// Maps a reqwest failure to the transport's vocabulary.
+/// Maps a reqwest failure to the transport's vocabulary. A failed connection keeps what made
+/// it fail (refused, DNS, TLS certificate, proxy): reqwest reports all of them as connect errors.
 pub(crate) fn map_err(e: reqwest::Error) -> TransportError {
     if e.is_timeout() {
         TransportError::Timeout
     } else if e.is_connect() {
-        TransportError::Unreachable
+        TransportError::Unreachable(Some(causes(&e)))
     } else {
         TransportError::Protocol(e.to_string())
+    }
+}
+
+/// The errors under `e`, outermost first, each said once: reqwest's own message only names the
+/// URL, and the reason sits in its sources.
+fn causes(e: &dyn std::error::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut next = e.source();
+    while let Some(cause) = next {
+        let text = cause.to_string();
+        if !parts.iter().any(|p| p.contains(&text)) {
+            parts.push(text);
+        }
+        next = cause.source();
+    }
+    if parts.is_empty() {
+        e.to_string()
+    } else {
+        parts.join(": ")
     }
 }
 
@@ -43,8 +63,10 @@ impl HttpMoonraker {
     pub fn with_timeouts(connect: Duration, request: Duration, gcode: Duration) -> Self {
         // Building a client with these options only fails when the TLS backend cannot
         // initialise; the default client then is the best remaining option.
+        // Moonraker is on the local network: a system proxy for the internet must not carry it.
         let client = Client::builder()
             .connect_timeout(connect)
+            .no_proxy()
             .build()
             .unwrap_or_default();
         HttpMoonraker {

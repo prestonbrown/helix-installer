@@ -159,10 +159,42 @@ async fn a_refused_connection_is_unreachable() {
         moonraker_port: port,
         ssh_port: 22,
     };
-    assert_eq!(
-        HttpMoonraker::new().printer_info(&host).await,
-        Err(TransportError::Unreachable)
-    );
+    match HttpMoonraker::new().printer_info(&host).await {
+        Err(TransportError::Unreachable(Some(why))) => assert!(!why.is_empty()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A server that answers TLS with plain HTTP, as a broken proxy or an inspecting filter might.
+async fn plain_http_server() -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else {
+                return;
+            };
+            use tokio::io::AsyncWriteExt;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                .await;
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_failed_tls_handshake_says_why_and_counts_as_unreachable() {
+    let port = plain_http_server().await;
+    let err = HttpFetch::new()
+        .get_text(&format!("https://127.0.0.1:{port}/manifest.json"))
+        .await
+        .unwrap_err();
+    let TransportError::Unreachable(Some(why)) = &err else {
+        panic!("{err:?}")
+    };
+    assert!(why.to_lowercase().contains("corrupt message"), "{why}");
+    assert!(err.to_string().contains(why.as_str()), "{err}");
 }
 
 #[tokio::test]

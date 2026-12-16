@@ -150,12 +150,12 @@ impl Moonraker for FakeMoonraker {
     async fn printer_info(&self, host: &Host) -> Result<Value> {
         let mut st = lock(&self.state);
         if st.shut(host) {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         *st.printer_info_calls.entry(host.addr.clone()).or_default() += 1;
         if let Some(n) = st.down_for.get_mut(&host.addr).filter(|n| **n > 0) {
             *n -= 1;
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         if let Some(q) = st.printer_info_script.get_mut(&host.addr) {
             let answer = if q.len() > 1 {
@@ -163,63 +163,63 @@ impl Moonraker for FakeMoonraker {
             } else {
                 q.front().cloned().flatten()
             };
-            return answer.ok_or(TransportError::Unreachable);
+            return answer.ok_or(TransportError::Unreachable(None));
         }
         st.printer_info
             .get(&host.addr)
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn system_info(&self, host: &Host) -> Result<Value> {
         let st = lock(&self.state);
         if st.shut(host) {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         st.system_info
             .get(&host.addr)
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn update_status(&self, host: &Host) -> Result<Value> {
         let st = lock(&self.state);
         if st.shut(host) {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         st.update_status
             .get(&host.addr)
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn objects_list(&self, host: &Host) -> Result<Value> {
         let st = lock(&self.state);
         if st.shut(host) {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         st.objects_list
             .get(&host.addr)
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn proc_stats(&self, host: &Host) -> Result<Value> {
         lock(&self.state)
             .proc_stats
             .get(&host.addr)
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn json_file(&self, host: &Host, dir: &str, name: &str) -> Result<Value> {
         lock(&self.state)
             .json_files
             .get(&(host.addr.clone(), format!("{dir}/{name}")))
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn text_file(&self, host: &Host, dir: &str, name: &str) -> Result<String> {
         lock(&self.state)
             .text_files
             .get(&(host.addr.clone(), format!("{dir}/{name}")))
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
     async fn gcode(&self, host: &Host, script: &str) -> Result<()> {
         let mut st = lock(&self.state);
@@ -238,7 +238,7 @@ impl Moonraker for FakeMoonraker {
     async fn delete_dir(&self, host: &Host, path: &str) -> Result<()> {
         let mut st = lock(&self.state);
         if st.shut(host) {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         st.deleted_dirs.push((host.addr.clone(), path.into()));
         if let Some((parent, name)) = path.rsplit_once('/') {
@@ -268,12 +268,12 @@ impl Moonraker for FakeMoonraker {
             } else {
                 q.front().cloned().flatten()
             };
-            return answer.ok_or(TransportError::Unreachable);
+            return answer.ok_or(TransportError::Unreachable(None));
         }
         if !st.printer_info.contains_key(&host.addr)
             && !st.json.keys().any(|(a, _)| *a == host.addr)
         {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         if let Some(v) = st.json.get(&(host.addr.clone(), path.to_string())) {
             return Ok(v.clone());
@@ -438,12 +438,12 @@ impl Ssh for FakeSsh {
         st.connects += 1;
         if st.down_for > 0 {
             st.down_for -= 1;
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         if !st.accepted.iter().any(|(a, _, _)| *a == host.addr)
             && !st.keys.iter().any(|(a, _, _)| *a == host.addr)
         {
-            return Err(TransportError::Unreachable);
+            return Err(TransportError::Unreachable(None));
         }
         let by_password = st
             .accepted
@@ -479,7 +479,7 @@ impl FakeSshSession {
     fn tick(&mut self) -> Result<()> {
         self.calls += 1;
         match self.drop_at {
-            Some(n) if self.calls >= n => Err(TransportError::Unreachable),
+            Some(n) if self.calls >= n => Err(TransportError::Unreachable(None)),
             _ => Ok(()),
         }
     }
@@ -836,7 +836,7 @@ impl Net for FakeNet {
         lock(&self.answers)
             .get(&(host.addr.clone(), port))
             .cloned()
-            .ok_or(TransportError::Unreachable)
+            .ok_or(TransportError::Unreachable(None))
     }
 }
 

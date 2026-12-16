@@ -49,7 +49,7 @@ async fn a_closed_port_is_unreachable() {
     let got = TcpNet
         .tcp_banner(&local(), port, Duration::from_secs(1))
         .await;
-    assert_eq!(got, Err(TransportError::Unreachable));
+    assert_eq!(got, Err(TransportError::Unreachable(None)));
 }
 
 #[tokio::test]
@@ -66,6 +66,6 @@ async fn fake_net_answers_only_what_is_scripted() {
     assert_eq!(n.tcp_banner(&h, 80, t).await, Ok(None));
     assert_eq!(
         n.tcp_banner(&h, 81, t).await,
-        Err(TransportError::Unreachable)
+        Err(TransportError::Unreachable(None))
     );
 }

@@ -813,7 +813,7 @@ async fn a_refused_port_is_unreachable() {
         .await
         .err()
         .unwrap();
-    assert_eq!(err, TransportError::Unreachable);
+    assert_eq!(err, TransportError::Unreachable(None));
 }
 
 #[tokio::test]

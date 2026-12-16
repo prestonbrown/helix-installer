@@ -44,7 +44,7 @@ pub async fn run(
         };
         held = matches!(tried, Ok(true));
         let back = match &tried {
-            Err(TransportError::Unreachable | TransportError::Timeout) => false,
+            Err(TransportError::Unreachable(_) | TransportError::Timeout) => false,
             Ok(true) => moonraker_back(ctx).await,
             _ => true,
         };
