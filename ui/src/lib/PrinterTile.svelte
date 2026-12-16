@@ -33,6 +33,8 @@
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     display: grid;
+    /* One track the tile's own size: an auto track would grow to a tall photo's height. */
+    grid-template: 100% / 100%;
     place-items: center;
     overflow: hidden;
   }
