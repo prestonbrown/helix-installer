@@ -107,6 +107,9 @@ jobs:
             exit 1
           fi
           echo "MANIFEST_PUBKEY=$key" >> "$GITHUB_ENV"
+      # A list that raises min_app_version waits until latest.json offers that installer.
+      - name: An installer that reads this list is published
+        run: python3 scripts/check_app_ready.py manifest/manifest.json "$R2_PUBLIC_URL"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
