@@ -203,7 +203,7 @@ async fn start(
     };
     let (rel, offered) = release::newest(ctx.env, ctx.release_pubkey, &channels).await?;
     if let Some(installed) = &installed {
-        if offered <= *installed {
+        if !release::offers_update(installed, &offered) {
             return Err(StepOutcome::Complete {
                 note: release::up_to_date_note(installed, &channels, &offered),
                 kind: DoneKind::UpToDate,

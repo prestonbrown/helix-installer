@@ -421,7 +421,7 @@ async fn resolve(
 ) -> Result<Resolved, StepOutcome> {
     let (release, offered) = release::newest(ctx.env, ctx.release_pubkey, target.channels).await?;
     if let Some(installed) = target.installed {
-        if offered <= *installed {
+        if !release::offers_update(installed, &offered) {
             return Err(StepOutcome::Complete {
                 note: release::up_to_date_note(installed, target.channels, &offered),
                 kind: DoneKind::UpToDate,

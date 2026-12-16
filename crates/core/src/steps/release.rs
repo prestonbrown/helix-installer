@@ -174,6 +174,25 @@ pub(crate) fn require_supported(offered: &ReleaseVersion) -> Result<(), StepOutc
     })
 }
 
+/// Whether an update of `installed` installs `offered`: only a newer release. A run and the
+/// printer list both decide with this.
+pub fn offers_update(installed: &ReleaseVersion, offered: &ReleaseVersion) -> bool {
+    offered > installed
+}
+
+/// The newest of `releases`, the first winning a tie.
+fn newest_of<T>(
+    releases: impl IntoIterator<Item = (T, ReleaseVersion)>,
+) -> Option<(T, ReleaseVersion)> {
+    let mut newest: Option<(T, ReleaseVersion)> = None;
+    for (release, version) in releases {
+        if newest.as_ref().is_none_or(|(_, best)| version > *best) {
+            newest = Some((release, version));
+        }
+    }
+    newest
+}
+
 /// The newest release of `channels`, the first winning a tie. With `release_key`, each list is
 /// read only once its signature verifies against that key.
 pub(crate) async fn newest(
@@ -181,7 +200,7 @@ pub(crate) async fn newest(
     release_key: Option<&str>,
     channels: &[Channel],
 ) -> Result<(ReleaseManifest, ReleaseVersion), StepOutcome> {
-    let mut newest: Option<(ReleaseManifest, ReleaseVersion)> = None;
+    let mut read = Vec::with_capacity(channels.len());
     for &channel in channels {
         let list_url = releases_manifest_url(channel);
         let release: ReleaseManifest = match release_key {
@@ -192,11 +211,43 @@ pub(crate) async fn newest(
             None => fetch_json(env, &list_url, "the release list").await?,
         };
         let version = release.release_version()?;
-        if newest.as_ref().is_none_or(|(_, best)| version > *best) {
-            newest = Some((release, version));
+        read.push((release, version));
+    }
+    newest_of(read).ok_or_else(|| StepOutcome::failed("no release channel to read"))
+}
+
+/// The release each of `channels` offers now, each list read and verified as a run reads it. A
+/// channel whose list cannot be read or verified is left out.
+pub async fn channel_releases(
+    env: &Env,
+    release_key: Option<&str>,
+    channels: &[Channel],
+) -> Vec<(Channel, ReleaseVersion)> {
+    let mut read = Vec::with_capacity(channels.len());
+    for &channel in channels {
+        if let Ok((_, version)) = newest(env, release_key, &[channel]).await {
+            read.push((channel, version));
         }
     }
-    newest.ok_or_else(|| StepOutcome::failed("no release channel to read"))
+    read
+}
+
+/// The release an update of `installed` would take, from lists `channel_releases` already
+/// read: the newest of the channels the update reads. `None` when one of those lists is missing.
+pub fn update_offer(
+    pinned: Option<Channel>,
+    installed: &ReleaseVersion,
+    read: &[(Channel, ReleaseVersion)],
+) -> Option<ReleaseVersion> {
+    let versions = update_channels(pinned, installed)
+        .into_iter()
+        .map(|c| {
+            read.iter()
+                .find(|(r, _)| *r == c)
+                .map(|(_, v)| ((), v.clone()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    newest_of(versions).map(|(_, v)| v)
 }
 
 /// The release list at `list_url`, parsed only after its signature at `<list_url>.minisig`

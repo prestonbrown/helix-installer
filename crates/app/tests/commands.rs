@@ -8,9 +8,10 @@ use helix_installer_app_lib::commands::{
 use helix_installer_core::app_log::AppLog;
 use helix_installer_core::discovery::Candidate;
 use helix_installer_core::facts::Facts;
-use helix_installer_core::manifest::Login;
+use helix_installer_core::manifest::{Channel, Login};
 use helix_installer_core::run_state::{DoneKind, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Prompt};
+use helix_installer_core::steps::helix_install::releases_manifest_url;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial, FakeSsh,
 };
@@ -153,6 +154,7 @@ struct Fakes {
     moonraker: Arc<FakeMoonraker>,
     net: Arc<FakeNet>,
     ssh: FakeSsh,
+    fetch: Arc<FakeFetch>,
 }
 
 impl Fakes {
@@ -167,6 +169,7 @@ impl Fakes {
             moonraker: Arc::new(moonraker),
             net: Arc::new(FakeNet::new()),
             ssh: FakeSsh::new(),
+            fetch: Arc::new(FakeFetch::new()),
         }
     }
     fn env(&self) -> Env {
@@ -174,7 +177,7 @@ impl Fakes {
             moonraker: self.moonraker.clone(),
             ssh: Arc::new(self.ssh.clone()),
             drives: Arc::new(FakeDrives::new()),
-            fetch: Arc::new(FakeFetch::new()),
+            fetch: self.fetch.clone(),
             clock: Arc::new(FakeClock::new()),
             net: self.net.clone(),
             serial: Arc::new(FakeSerial::new()),
@@ -194,6 +197,7 @@ fn config(f: &Fakes, data: &Path, manifest: Option<String>) -> AppConfig {
         pubkey: pubkey(),
         manifest_location: manifest,
         channel_override: None,
+        release_pubkey: helix_installer_core::keys::release_key().map(str::to_string),
         app_version: "0.1.0".into(),
         log: None,
     }
@@ -710,6 +714,7 @@ async fn a_k_touch_on_usb_is_listed_as_connected_by_usb() {
         pubkey: pubkey(),
         manifest_location: Some(path.to_string_lossy().into_owned()),
         channel_override: None,
+        release_pubkey: helix_installer_core::keys::release_key().map(str::to_string),
         app_version: "0.1.0".into(),
         log: None,
     });
@@ -1056,6 +1061,129 @@ fn write_manifest_with_tasks(dir: &Path) -> String {
     std::fs::write(dir.join("manifest.json"), &bytes).unwrap();
     std::fs::write(dir.join("manifest.json.minisig"), sign(&bytes)).unwrap();
     dir.join("manifest.json").to_string_lossy().into_owned()
+}
+
+/// Publishes `version` as `channel`'s release list, signed with the test release key under
+/// `signed_for`'s channel comment.
+fn publish_release(f: &Fakes, channel: Channel, version: &str, signed_for: Channel) {
+    let bytes = serde_json::to_vec(&json!({ "version": version, "tag": format!("v{version}"),
+                                            "assets": {} }))
+    .unwrap();
+    let sk_text = std::fs::read_to_string(fixture("release_test_key.sec")).unwrap();
+    let sk = minisign::SecretKeyBox::from_string(&sk_text)
+        .unwrap()
+        .into_unencrypted_secret_key()
+        .unwrap();
+    let comment = format!("file:manifest.json channel:{}", signed_for.as_str());
+    let sig = minisign::sign(None, &sk, Cursor::new(&bytes), Some(&comment), None)
+        .unwrap()
+        .into_string();
+    let url = releases_manifest_url(channel);
+    f.fetch.add(&format!("{url}.minisig"), sig.into_bytes());
+    f.fetch.add(&url, bytes);
+}
+
+/// The `pi` printer running HelixScreen `installed`, whose update recipe reads the unpinned
+/// channels, with the release lists checked against the test release key.
+fn update_core(f: &Fakes, data: &Path, src: &Path, installed: &str) -> AppCore {
+    let path = write_manifest_with_tasks(src);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["printers"][2]["recipes"][1]["recipe"] = json!("update");
+    v["recipes"]["update"] = json!([
+        { "type": "helix_install", "platform": "pi", "update": true, "commits": true }
+    ]);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                          "helix_installed": true, "helix_version": installed })),
+        )])),
+        app_version: "0.2.0".into(),
+        release_pubkey: Some(std::fs::read_to_string(fixture("release_test_key.pub")).unwrap()),
+        ..config(f, data, Some(path))
+    })
+}
+
+/// Release lists to publish: (channel, version, channel the signature is made for).
+type Published = Vec<(Channel, &'static str, Channel)>;
+
+async fn offer_after_discovery(c: &AppCore) -> Value {
+    let views = c.discover().await.unwrap();
+    serde_json::to_value(&views[0]).unwrap()["helix_offer"].clone()
+}
+
+#[tokio::test]
+async fn the_list_says_whether_an_installed_helixscreen_has_a_newer_release() {
+    use Channel::{Beta, Stable};
+    // (installed, published (channel, version, signed for), expected offer)
+    let cases: Vec<(&str, Published, Value)> = vec![
+        (
+            "1.1.0",
+            vec![(Stable, "1.1.0", Stable)],
+            json!({ "newest": "1.1.0", "newer": false }),
+        ),
+        (
+            "1.1.0",
+            vec![(Stable, "1.1.2", Stable)],
+            json!({ "newest": "1.1.2", "newer": true }),
+        ),
+        // A printer ahead of the newest release has nothing to update to.
+        (
+            "1.1.3",
+            vec![(Stable, "1.1.2", Stable)],
+            json!({ "newest": "1.1.2", "newer": false }),
+        ),
+        // A stable install reads only the stable list, whatever the beta offers.
+        (
+            "1.1.0",
+            vec![(Stable, "1.1.0", Stable), (Beta, "1.2.0-beta.3", Beta)],
+            json!({ "newest": "1.1.0", "newer": false }),
+        ),
+        // A prerelease reads the beta and the stable lists, and the newest wins.
+        (
+            "1.2.0-beta.1",
+            vec![(Stable, "1.1.2", Stable), (Beta, "1.2.0-beta.3", Beta)],
+            json!({ "newest": "1.2.0-beta.3", "newer": true }),
+        ),
+        // Unreachable lists, one of the lists it reads missing, or a list signed for another
+        // channel: the card says only what is installed.
+        ("1.1.0", vec![], Value::Null),
+        (
+            "1.2.0-beta.1",
+            vec![(Beta, "1.2.0-beta.3", Beta)],
+            Value::Null,
+        ),
+        ("1.1.0", vec![(Stable, "1.1.2", Beta)], Value::Null),
+    ];
+    for (installed, published, expected) in cases {
+        let f = Fakes::new();
+        for &(channel, version, signed_for) in &published {
+            publish_release(&f, channel, version, signed_for);
+        }
+        let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let c = update_core(&f, data.path(), src.path(), installed);
+        assert_eq!(
+            offer_after_discovery(&c).await,
+            expected,
+            "{installed} with {published:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_list_published_later_is_read_at_the_next_discovery() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let c = update_core(&f, data.path(), src.path(), "1.1.0");
+    assert_eq!(offer_after_discovery(&c).await, Value::Null);
+    publish_release(&f, Channel::Stable, "1.1.2", Channel::Stable);
+    assert_eq!(
+        offer_after_discovery(&c).await,
+        json!({ "newest": "1.1.2", "newer": true })
+    );
 }
 
 fn tasks_core(f: &Fakes, data: &Path, src: &Path, pi_facts: Value) -> AppCore {

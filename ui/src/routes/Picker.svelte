@@ -299,9 +299,10 @@
           </div>
           <div class="go">
             {#if c.status === "ready" || c.status === "choose"}
-              {#if c.status === "ready"}
+              {@const label = c.status === "ready" ? startLabel(c) : null}
+              {#if label}
                 <button class="primary" disabled={busy !== null} onclick={() => start(c.key)}>
-                  {startLabel(c)}
+                  {label}
                 </button>
               {/if}
               {#if c.remove}

@@ -68,6 +68,7 @@ fn app_core(data_dir: PathBuf, log: Option<Arc<AppLog>>) -> AppCore {
         pubkey: pubkey(std::env::var(PUBKEY_ENV).ok(), cfg!(debug_assertions)),
         manifest_location: Some(manifest_location(std::env::var(MANIFEST_ENV).ok())),
         channel_override: channel_override(std::env::var(CHANNEL_ENV).ok()),
+        release_pubkey: helix_installer_core::keys::release_key().map(str::to_string),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         log,
     })

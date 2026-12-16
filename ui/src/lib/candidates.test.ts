@@ -14,6 +14,7 @@ const candidate = (over: Partial<CandidateView>): CandidateView => ({
   status: "ready",
   answered: true,
   helix_version: null,
+  helix_offer: null,
   host_name: null,
   choices: [],
   doc: null,
@@ -40,6 +41,15 @@ describe("readyLine", () => {
     expect(readyLine(candidate({ helix_version: "1.0.3" }))).toBe("HelixScreen 1.0.3 is installed");
     expect(readyLine(candidate({ helix_version: "" }))).toBe("HelixScreen is installed");
   });
+  it("says whether a newer release is out, when the release lists were read", () => {
+    const behind = readyLine(candidate({ helix_version: "1.0.3", helix_offer: { newest: "1.1.2", newer: true } }));
+    expect(behind).toContain("1.0.3");
+    expect(behind).toContain("1.1.2");
+    const current = readyLine(candidate({ helix_version: "1.1.2", helix_offer: { newest: "1.1.2", newer: false } }));
+    expect(current).toContain("1.1.2");
+    expect(current).toMatch(/up to date/);
+    expect(current).not.toBe(behind);
+  });
   it("is ready to install a network printer without HelixScreen", () => {
     expect(readyLine(candidate({}))).toBe("Ready to install");
   });
@@ -53,6 +63,11 @@ describe("startLabel", () => {
   it("installs or updates a network printer by what it reported", () => {
     expect(startLabel(candidate({}))).toBe("Install HelixScreen");
     expect(startLabel(candidate({ helix_version: "1.0.3" }))).toBe("Update HelixScreen");
+  });
+  it("offers an update only when a newer release is out, or when that could not be checked", () => {
+    expect(startLabel(candidate({ helix_version: "1.1.2", helix_offer: { newest: "1.1.2", newer: false } }))).toBeNull();
+    expect(startLabel(candidate({ helix_version: "1.0.3", helix_offer: { newest: "1.1.2", newer: true } }))).toBe("Update HelixScreen");
+    expect(startLabel(candidate({ helix_version: "1.0.3", helix_offer: null }))).toBe("Update HelixScreen");
   });
   it("offers both for a USB screen, whose version is read once the install starts", () => {
     expect(startLabel(ktouch)).toBe("Install or update HelixScreen");

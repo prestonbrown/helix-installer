@@ -11,14 +11,20 @@ export function whereLine(c: CandidateView): string {
 /** The status of a candidate ready to start. A screen on USB is only read once its install
  * starts, since opening its port restarts it, so what it runs is not known yet. */
 export function readyLine(c: CandidateView): string {
+  if (c.helix_version && c.helix_offer?.newer) {
+    return `HelixScreen ${c.helix_version} is installed, and ${c.helix_offer.newest} is available`;
+  }
+  if (c.helix_version && c.helix_offer) return `HelixScreen ${c.helix_version} is installed and up to date`;
   if (c.helix_version) return `HelixScreen ${c.helix_version} is installed`;
   if (c.helix_version === "") return "HelixScreen is installed";
   if (c.connection === "usb") return "The installer checks what it runs before changing anything";
   return "Ready to install";
 }
 
-/** The button that starts a ready candidate. */
-export function startLabel(c: CandidateView): string {
+/** The button that starts a ready candidate; `null` for a printer already on the newest
+ * release, which has nothing to update. */
+export function startLabel(c: CandidateView): string | null {
+  if (c.helix_offer && !c.helix_offer.newer) return null;
   if (c.connection === "usb" && c.helix_version === null) return "Install or update HelixScreen";
   return c.helix_version !== null ? "Update HelixScreen" : "Install HelixScreen";
 }

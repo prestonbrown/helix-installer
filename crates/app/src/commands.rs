@@ -34,8 +34,10 @@ use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus}
 use helix_installer_core::runner::{Event, Input, Runner};
 use helix_installer_core::steps::backup::{self as backup_step, BackupHost, KeptBackup};
 use helix_installer_core::steps::keep_gcodes;
+use helix_installer_core::steps::release;
 use helix_installer_core::steps::{RESTORES_TO_FACT, UPDATED_TO_FACT};
 use helix_installer_core::transport::Env;
+use helix_installer_core::version::ReleaseVersion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -122,6 +124,9 @@ pub struct AppConfig {
     pub manifest_location: Option<String>,
     /// Replaces the release channel of every `helix_install` step; `None` keeps the recipes'.
     pub channel_override: Option<Channel>,
+    /// The key release lists must be signed with (`keys::release_key`); `None` reads them
+    /// unsigned.
+    pub release_pubkey: Option<String>,
     pub app_version: String,
     /// The app's own log; `None` writes nothing.
     pub log: Option<Arc<AppLog>>,
@@ -185,6 +190,9 @@ pub struct CandidateView {
     pub answered: bool,
     /// Set when HelixScreen is already installed: its version, empty when unknown.
     pub helix_version: Option<String>,
+    /// What an update of the installed HelixScreen would take, when its release lists could be
+    /// read.
+    pub helix_offer: Option<OfferView>,
     /// The name the printer's own system goes by (Moonraker's `hostname`), as it reports it.
     pub host_name: Option<String>,
     pub choices: Vec<PrinterView>,
@@ -196,6 +204,14 @@ pub struct CandidateView {
     pub restore_backup: bool,
     /// "Back up this printer" is offered.
     pub backup: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OfferView {
+    /// The newest release an update reads.
+    pub newest: String,
+    /// An update would install it: it is newer than the installed version.
+    pub newer: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -368,6 +384,8 @@ pub struct AppCore {
     cfg: AppConfig,
     manifest: Mutex<Option<Arc<SignedManifest>>>,
     candidates: std::sync::Mutex<Vec<Candidate>>,
+    /// The release each channel offered at the last discovery; `None` before the first.
+    offered: std::sync::Mutex<Option<Vec<(Channel, ReleaseVersion)>>>,
     runs: Mutex<HashMap<String, SharedRunner>>,
     /// What each run has written to the app log so far.
     logged: std::sync::Mutex<HashMap<String, RunLogged>>,
@@ -559,6 +577,7 @@ impl AppCore {
             cfg,
             manifest: Mutex::new(None),
             candidates: std::sync::Mutex::new(Vec::new()),
+            offered: std::sync::Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
             logged: std::sync::Mutex::new(HashMap::new()),
         }
@@ -734,7 +753,70 @@ impl AppCore {
         Ok(m.manifest.printers.iter().map(printer_view).collect())
     }
 
-    fn view(&self, m: &Manifest, c: &Candidate) -> CandidateView {
+    /// Reads every channel's release list, as a run would, and keeps what it offers for the
+    /// views that follow.
+    async fn read_offered(&self) -> Vec<(Channel, ReleaseVersion)> {
+        let read = release::channel_releases(
+            &self.cfg.env,
+            self.cfg.release_pubkey.as_deref(),
+            &[Channel::Stable, Channel::Beta],
+        )
+        .await;
+        *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = Some(read.clone());
+        read
+    }
+
+    /// The releases the last discovery read, read now if none has.
+    async fn offered(&self) -> Vec<(Channel, ReleaseVersion)> {
+        let held = self
+            .offered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match held {
+            Some(read) => read,
+            None => self.read_offered().await,
+        }
+    }
+
+    /// What updating `recipe_id` from `installed` would take, as its update step would decide.
+    /// `None` when the recipe has no update step, the version is unreadable, or a list it reads
+    /// was not read.
+    fn offer(
+        &self,
+        m: &Manifest,
+        recipe_id: &str,
+        installed: &str,
+        offered: &[(Channel, ReleaseVersion)],
+    ) -> Option<OfferView> {
+        let step_channel = m.recipes.get(recipe_id)?.iter().find_map(|s| match s {
+            Step::HelixInstall {
+                update: true,
+                channel,
+                ..
+            }
+            | Step::SerialFlash {
+                update: true,
+                channel,
+                ..
+            } => Some(*channel),
+            _ => None,
+        })?;
+        let installed = ReleaseVersion::parse(installed)?;
+        let pinned = self.cfg.channel_override.or(step_channel);
+        let newest = release::update_offer(pinned, &installed, offered)?;
+        Some(OfferView {
+            newer: release::offers_update(&installed, &newest),
+            newest: newest.to_string(),
+        })
+    }
+
+    fn view(
+        &self,
+        m: &Manifest,
+        c: &Candidate,
+        offered: &[(Channel, ReleaseVersion)],
+    ) -> CandidateView {
         let answered = !c.facts.is_empty();
         let printer = |id: &str| m.printers.iter().find(|p| p.id == id);
         let mut view = CandidateView {
@@ -751,6 +833,7 @@ impl AppCore {
             status: CandidateStatus::NoAnswer,
             answered,
             helix_version: None,
+            helix_offer: None,
             host_name: host_name(&c.facts),
             choices: Vec::new(),
             doc: None,
@@ -760,7 +843,11 @@ impl AppCore {
             backup: false,
         };
         match identify(m, &c.facts) {
-            Identified::Recipe { printer_id, .. } => {
+            Identified::Recipe {
+                printer_id,
+                recipe_id,
+                ..
+            } => {
                 if let Some(p) = printer(&printer_id) {
                     view.name = p.name.clone();
                     view.photo = p.photo.clone();
@@ -769,6 +856,7 @@ impl AppCore {
                 view.restore_backup = shared_task(m, &ids, &c.facts, Task::RestoreBackup).is_some();
                 view.backup = shared_task(m, &ids, &c.facts, Task::Backup).is_some();
                 if let StartState::Helix(v) = start_state(&c.facts) {
+                    view.helix_offer = self.offer(m, &recipe_id, &v, offered);
                     view.helix_version = Some(v);
                     view.remove =
                         shared_task(m, &ids, &c.facts, Task::Remove).map(|(id, r)| RemoveView {
@@ -922,8 +1010,14 @@ impl AppCore {
 
     pub async fn discover(&self) -> Result<Vec<CandidateView>, CommandError> {
         let m = self.manifest().await?;
-        let found = self.cfg.discovery.discover(&self.cfg.env).await;
-        let views: Vec<CandidateView> = found.iter().map(|c| self.view(&m.manifest, c)).collect();
+        let (found, offered) = tokio::join!(
+            self.cfg.discovery.discover(&self.cfg.env),
+            self.read_offered()
+        );
+        let views: Vec<CandidateView> = found
+            .iter()
+            .map(|c| self.view(&m.manifest, c, &offered))
+            .collect();
         self.log(&format!("discovery found {} printers", views.len()), &[]);
         for v in &views {
             self.log(&format!("  {}", describe(v)), &[]);
@@ -941,7 +1035,8 @@ impl AppCore {
         let (host, facts) =
             discovery::probe_typed_host(self.cfg.env.moonraker.as_ref(), host).await;
         let candidate = Candidate::new(host, facts.unwrap_or_default());
-        let view = self.view(&m.manifest, &candidate);
+        let offered = self.offered().await;
+        let view = self.view(&m.manifest, &candidate, &offered);
         self.log(&format!("address typed in: {}", describe(&view)), &[]);
         let mut held = self.candidates.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|c| c.key != candidate.key);
@@ -966,8 +1061,14 @@ impl AppCore {
                 return Err(CommandError::new(ErrorKind::NetworkRefused, e.to_string()))
             }
         };
-        let found = discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME).await;
-        let views: Vec<CandidateView> = found.iter().map(|c| self.view(&m.manifest, c)).collect();
+        let (found, offered) = tokio::join!(
+            discovery::sweep_network(&self.cfg.env, iface, DISCOVERY_TIME),
+            self.offered()
+        );
+        let views: Vec<CandidateView> = found
+            .iter()
+            .map(|c| self.view(&m.manifest, c, &offered))
+            .collect();
         self.log(
             &format!("network {} found {} printers", iface.ip, views.len()),
             &[],
@@ -1124,6 +1225,7 @@ impl AppCore {
     }
 
     fn with_channel(&self, runner: Runner) -> Runner {
+        let runner = runner.with_release_pubkey(self.cfg.release_pubkey.clone());
         match self.cfg.channel_override {
             Some(channel) => runner.with_channel_override(channel),
             None => runner,

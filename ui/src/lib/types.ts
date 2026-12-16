@@ -33,6 +33,9 @@ export interface CandidateView {
   status: CandidateStatus;
   answered: boolean;
   helix_version: string | null;
+  /** What an update of the installed HelixScreen would take; `null` when its release lists
+   * could not be read. */
+  helix_offer: { newest: string; newer: boolean } | null;
   /** The name the printer's own system goes by, as it reports it. */
   host_name: string | null;
   choices: PrinterView[];
