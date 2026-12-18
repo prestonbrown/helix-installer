@@ -99,6 +99,13 @@ async fn a_q2_that_scores_level_with_the_plus_4_shows_no_model() {
 }
 
 #[tokio::test]
+async fn a_stock_q2_is_named_a_q2_by_the_bundled_database() {
+    // The Plus 4 entry excludes probe_air, which only QIDI's Q2 generation ships.
+    let f = discovered("qidi_q2").await;
+    assert_eq!(model(bundled(), &f), shown("Qidi Q2", "qidi-q2.png"));
+}
+
+#[tokio::test]
 async fn the_config_query_adds_kinematics_bed_and_mcu() {
     let f = discovered("voron24_afc").await;
     assert_eq!(f["klipper_kinematics"], json!("corexy"));

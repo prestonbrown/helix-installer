@@ -1,5 +1,5 @@
 {
- "version": "2.0.20261216185411",
+ "version": "2.0.20261218112901",
  "printers": [
   {
    "id": "flashforge_adventurer_5m",
@@ -2197,6 +2197,12 @@
     {
      "type": "hostname_match",
      "field": "hostname",
+     "pattern": "ender-3-v3-ke",
+     "confidence": 95
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
      "pattern": "ender3-v3-ke",
      "confidence": 95
     },
@@ -2204,12 +2210,6 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "ender_3_v3_ke",
-     "confidence": 95
-    },
-    {
-     "type": "hostname_match",
-     "field": "hostname",
-     "pattern": "ender-3-v3-ke",
      "confidence": 95
     },
     {
@@ -3136,6 +3136,12 @@
      "confidence": 90
     },
     {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "probe_air",
+     "confidence": 0
+    },
+    {
      "type": "mcu_match",
      "field": "mcu",
      "pattern": "STM32F402",
@@ -3520,6 +3526,12 @@
      "confidence": 90
     },
     {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "smart_effector",
+     "confidence": 0
+    },
+    {
      "type": "macro_match",
      "field": "macros",
      "pattern": "M141",
@@ -3612,20 +3624,6 @@
      "corroborating": true
     },
     {
-     "type": "sensor_match",
-     "field": "sensors",
-     "pattern": "Chamber_Thermal_Protection",
-     "confidence": 50,
-     "corroborating": true
-    },
-    {
-     "type": "fan_match",
-     "field": "fans",
-     "pattern": "auxiliary_cooling_fan",
-     "confidence": 80,
-     "corroborating": true
-    },
-    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "multi_color_controller",
@@ -3637,6 +3635,20 @@
      "field": "printer_objects",
      "pattern": "probe_air",
      "confidence": 40,
+     "corroborating": true
+    },
+    {
+     "type": "sensor_match",
+     "field": "sensors",
+     "pattern": "Chamber_Thermal_Protection",
+     "confidence": 50,
+     "corroborating": true
+    },
+    {
+     "type": "fan_match",
+     "field": "fans",
+     "pattern": "auxiliary_cooling_fan",
+     "confidence": 80,
      "corroborating": true
     },
     {
@@ -4548,6 +4560,12 @@
    "image": "sovol-sv06-ace.png",
    "heuristics": [
     {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "qdprobe",
+     "confidence": 0
+    },
+    {
      "type": "kinematics_match",
      "field": "kinematics",
      "pattern": "cartesian",
@@ -4656,6 +4674,12 @@
    "manufacturer": "Sovol",
    "image": "sovol-sv06-plus-ace.png",
    "heuristics": [
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "qdprobe",
+     "confidence": 0
+    },
     {
      "type": "kinematics_match",
      "field": "kinematics",
@@ -6388,7 +6412,7 @@
   },
   {
    "id": "wondermaker_zr_ultra_s",
-   "name": "WonderMaker ZR Ultra S",
+   "name": "WonderMaker ZR Ultra-S",
    "manufacturer": "WonderMaker",
    "image": "wondermaker-zr-ultra-s.png",
    "heuristics": [
