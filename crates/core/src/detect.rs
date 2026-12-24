@@ -22,6 +22,12 @@ const SEPARATOR_MIN_CONFIDENCE: i64 = 85;
 const DETECT_MIN_MARGIN: i64 = 1;
 const BONUS_PER_EXTRA_MATCH: i64 = 3;
 const MAX_BONUS: i64 = 12;
+/// A `hostname_match` this strong names the model, not only its vendor or family
+/// (`kModelHostnameConfidence`).
+const MODEL_HOSTNAME_CONFIDENCE: i64 = 90;
+/// Hostname patterns this short or shorter must be whole words: "sr", "u1" and "sw" sit inside
+/// ordinary words (`kWholeWordMaxPatternLength`).
+const WHOLE_WORD_MAX_PATTERN_LENGTH: usize = 2;
 
 /// The most object names read from a printer, and the longest name kept. A real printer has a
 /// few hundred names of a few dozen characters.
@@ -30,7 +36,7 @@ const MAX_NAME_LEN: usize = 256;
 /// The longest DNS host name.
 const MAX_HOSTNAME_LEN: usize = 253;
 
-/// The bed a printer reports: axis travel from its stepper sections, and the bed size a
+/// The volume a printer reports: axis travel from its stepper sections, and the bed size a
 /// firmware's own config declares where it declares one (0 when it does not).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BuildVolume {
@@ -38,6 +44,8 @@ pub struct BuildVolume {
     pub x_max: f64,
     pub y_min: f64,
     pub y_max: f64,
+    /// The height travel, `stepper_z`'s `position_max` (0 when not reported).
+    pub z_max: f64,
     pub declared_bed_x: f64,
     pub declared_bed_y: f64,
 }
@@ -91,6 +99,7 @@ impl HardwareData {
                         x_max: at("x_max"),
                         y_min: at("y_min"),
                         y_max: at("y_max"),
+                        z_max: at("z_max"),
                         declared_bed_x: at("declared_bed_x"),
                         declared_bed_y: at("declared_bed_y"),
                     }
@@ -314,6 +323,77 @@ pub fn has_pattern<S: AsRef<str>>(names: &[S], pattern: &str) -> bool {
     })
 }
 
+/// Whether a word ends and another begins between `text[pos - 1]` and `text[pos]`; either side
+/// may be off the string. Word edges are punctuation, a letter next to a digit, and a lowercase
+/// letter before an uppercase one, so "K2Plus-50C1" and "FlsunSR" split where a person would.
+fn is_word_edge(text: &[u8], pos: usize) -> bool {
+    if pos == 0 || pos >= text.len() {
+        return true;
+    }
+    let (before, after) = (text[pos - 1], text[pos]);
+    !before.is_ascii_alphanumeric()
+        || !after.is_ascii_alphanumeric()
+        || before.is_ascii_digit() != after.is_ascii_digit()
+        || (before.is_ascii_lowercase() && after.is_ascii_uppercase())
+}
+
+/// Whether `text[pos - 1]` and `text[pos]` are two digits of one number.
+fn splits_number(text: &[u8], pos: usize) -> bool {
+    pos > 0 && pos < text.len() && text[pos - 1].is_ascii_digit() && text[pos].is_ascii_digit()
+}
+
+/// `has_pattern` for a hostname. A pattern longer than `WHOLE_WORD_MAX_PATTERN_LENGTH` never
+/// cuts a number in two ("plus-5" is not in "K2Plus-50C1"). A shorter one has to be a whole word
+/// of the hostname, though a number may continue after its last digit ("v0" names "v01", not
+/// "sv08"). An anchored pattern matches as `has_pattern` does.
+fn has_hostname_pattern(hostnames: &[String], pattern: &str) -> bool {
+    if pattern.starts_with('^') || pattern.ends_with('$') {
+        return has_pattern(hostnames, pattern);
+    }
+    let wanted = pattern.to_ascii_lowercase().into_bytes();
+    let Some(&last) = wanted.last() else {
+        return false;
+    };
+    let whole_word = wanted.len() <= WHOLE_WORD_MAX_PATTERN_LENGTH;
+    hostnames.iter().any(|hostname| {
+        let text = hostname.as_bytes();
+        text.to_ascii_lowercase()
+            .windows(wanted.len())
+            .enumerate()
+            .filter(|(_, w)| *w == wanted)
+            .any(|(at, _)| {
+                let end = at + wanted.len();
+                if whole_word {
+                    is_word_edge(text, at)
+                        && (is_word_edge(text, end)
+                            || (last.is_ascii_digit() && splits_number(text, end)))
+                } else {
+                    !splits_number(text, at) && !splits_number(text, end)
+                }
+            })
+    })
+}
+
+/// `has_pattern`, with the whole-word rule for the hostname field.
+fn field_has_pattern(field: &str, values: &[String], pattern: &str) -> bool {
+    if field == "hostname" {
+        has_hostname_pattern(values, pattern)
+    } else {
+        has_pattern(values, pattern)
+    }
+}
+
+/// The Klipper objects an `object_*` rule reads. A macro is a name somebody chose, not
+/// hardware, so it is left out unless the pattern asks for macros.
+fn objects_for_pattern(hw: &HardwareData, pattern: &str) -> Vec<String> {
+    let macros_asked = contains_no_case(pattern, "gcode_macro");
+    hw.printer_objects
+        .iter()
+        .filter(|o| macros_asked || !o.starts_with("gcode_macro "))
+        .cloned()
+        .collect()
+}
+
 fn field_data(hw: &HardwareData, field: &str) -> Vec<String> {
     match field {
         "sensors" => hw.sensors.clone(),
@@ -352,6 +432,51 @@ fn check_build_volume_range(v: &BuildVolume, h: &Value) -> bool {
     !(below(x, "min_x") || above(x, "max_x") || below(y, "min_y") || above(y, "max_y"))
 }
 
+/// The printable span of one travel range (`printable_axis_span`). A negative minimum that is
+/// small next to the maximum is endstop overtravel, so the span starts at 0; a centre-origin
+/// range keeps its full extent.
+fn printable_axis_span(min: f64, max: f64) -> f32 {
+    let (min, max) = (min as f32, max as f32);
+    if min < 0.0 && -min * 2.0 < max {
+        max
+    } else {
+        max - min
+    }
+}
+
+/// Where a printer's size stands against a `build_volume_required` or `build_volume_exclude`
+/// window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SizeFit {
+    Inside,
+    Outside,
+    Unknown,
+}
+
+/// Each axis the window names is judged alone: X and Y by the printable span, Z by the height
+/// travel. An axis the configfile did not report is unknown, never outside.
+fn fit_build_volume(v: &BuildVolume, h: &Value) -> SizeFit {
+    let axes = [
+        ("min_x", "max_x", printable_axis_span(v.x_min, v.x_max)),
+        ("min_y", "max_y", printable_axis_span(v.y_min, v.y_max)),
+        ("min_z", "max_z", v.z_max as f32),
+    ];
+    let mut fit = SizeFit::Inside;
+    for (min_key, max_key, size) in axes {
+        let bound = |k: &str| h.get(k).and_then(as_number).unwrap_or(0.0) as f32;
+        let (low, high) = (bound(min_key), bound(max_key));
+        if low <= 0.0 && high <= 0.0 {
+            continue;
+        }
+        if size <= 0.0 {
+            fit = SizeFit::Unknown;
+        } else if (low > 0.0 && size < low) || (high > 0.0 && size > high) {
+            return SizeFit::Outside;
+        }
+    }
+    fit
+}
+
 /// A heuristic's outcome for one printer entry.
 enum Outcome {
     Exclude,
@@ -378,18 +503,25 @@ fn execute_known(h: &Value, hw: &HardwareData) -> Outcome {
     let contains = |value: &str| !value.is_empty() && contains_no_case(value, pattern);
     match kind {
         "sensor_match" | "fan_match" | "hostname_match" | "led_match" => {
-            hit(has_pattern(&field_data(hw, field), pattern))
+            hit(field_has_pattern(field, &field_data(hw, field), pattern))
         }
         "led_required" | "sensor_required" | "fan_required" | "object_required" => {
             if !hw.objects_reported {
                 return Outcome::Score(0);
             }
-            exclude_if(!has_pattern(&field_data(hw, field), pattern))
+            let data = if kind == "object_required" {
+                objects_for_pattern(hw, pattern)
+            } else {
+                field_data(hw, field)
+            };
+            exclude_if(!has_pattern(&data, pattern))
         }
+        "object_exclude" => exclude_if(has_pattern(&objects_for_pattern(hw, pattern), pattern)),
+        // A hostname exclusion stays a plain substring: it names a sibling ("k1c" rules the K1
+        // out of "k1cprinter").
         "led_exclude"
         | "sensor_exclude"
         | "fan_exclude"
-        | "object_exclude"
         | "os_codename_exclude"
         | "hostname_exclude" => exclude_if(has_pattern(&field_data(hw, field), pattern)),
         "fan_combo" => {
@@ -406,7 +538,7 @@ fn execute_known(h: &Value, hw: &HardwareData) -> Outcome {
         }
         "kinematics_match" => hit(contains(&hw.kinematics)),
         "kinematics_exclude" => exclude_if(contains(&hw.kinematics)),
-        "object_exists" => hit(has_pattern(&hw.printer_objects, pattern)),
+        "object_exists" => hit(has_pattern(&objects_for_pattern(hw, pattern), pattern)),
         "stepper_count" => {
             if pattern == "stepper_a" {
                 return hit(has_pattern(&hw.steppers, "stepper_a"));
@@ -426,6 +558,12 @@ fn execute_known(h: &Value, hw: &HardwareData) -> Outcome {
             hit(z == want)
         }
         "build_volume_range" => hit(check_build_volume_range(&hw.build_volume, h)),
+        "build_volume_required" => {
+            exclude_if(fit_build_volume(&hw.build_volume, h) == SizeFit::Outside)
+        }
+        "build_volume_exclude" => {
+            exclude_if(fit_build_volume(&hw.build_volume, h) == SizeFit::Inside)
+        }
         "mcu_match" => hit(contains(&hw.mcu)),
         "tool_count" => {
             let Some(count) = pattern.strip_prefix("tool_count_") else {
@@ -481,6 +619,22 @@ struct Match1 {
     separator: bool,
 }
 
+/// Whether the hostname names the model `heuristics` describe.
+fn hostname_names_model(heuristics: &[Value], hw: &HardwareData) -> bool {
+    heuristics.iter().any(|h| {
+        str_field(h, "type") == "hostname_match"
+            && int_field(h, "confidence") >= MODEL_HOSTNAME_CONFIDENCE
+            && matches!(execute_known(h, hw), Outcome::Score(c) if c > 0)
+    })
+}
+
+fn is_size_exclusion(h: &Value) -> bool {
+    matches!(
+        str_field(h, "type"),
+        "build_volume_required" | "build_volume_exclude"
+    )
+}
+
 fn score_printer(p: &DbPrinter, hw: &HardwareData) -> Option<Score> {
     if p.heuristics.is_empty() {
         return None;
@@ -488,7 +642,12 @@ fn score_printer(p: &DbPrinter, hw: &HardwareData) -> Option<Score> {
     let mut matches: Vec<Match1> = Vec::new();
     let mut declares_kinematics = false;
     let mut kinematics_matched = false;
+    // An owner can change a travel limit, so size never overrides such a hostname.
+    let model_named = hostname_names_model(&p.heuristics, hw);
     for h in &p.heuristics {
+        if model_named && is_size_exclusion(h) {
+            continue;
+        }
         let is_kinematics = str_field(h, "type") == "kinematics_match";
         declares_kinematics |= is_kinematics;
         match execute_known(h, hw) {

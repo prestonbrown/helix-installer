@@ -155,10 +155,12 @@ fn a_declared_bed_reads_from_the_firmware_macro_even_as_text() {
     let f = config_facts(&json!({"status": {"configfile": {"settings": {
         "stepper_x": {"position_min": -5.0, "position_max": 360.0},
         "stepper_y": {"position_min": 0.0, "position_max": 350.0},
+        "stepper_z": {"position_max": 345.0},
         "gcode_macro product_param": {"variable_bed_size_x": "350", "variable_bed_size_y": 350},
     }}}}));
     assert_eq!(f["build_volume"]["declared_bed_x"], json!(350.0));
     assert_eq!(f["build_volume"]["declared_bed_y"], json!(350.0));
+    assert_eq!(HardwareData::from_facts(&f).build_volume.z_max, 345.0);
 }
 
 #[test]
@@ -311,6 +313,122 @@ fn a_required_object_counts_only_once_objects_were_reported() {
     assert_eq!(winner(&d, &unreported), Some("A".into()));
     unreported.set_objects(vec!["z_tilt".into()]);
     assert_eq!(winner(&d, &unreported), None);
+}
+
+/// One entry named by the `box` object, with `rule` beside it.
+fn boxed(rule: Value) -> PrinterDb {
+    db(json!([entry(
+        "A",
+        "a.png",
+        vec![h("object_exists", "printer_objects", "box", 80), rule]
+    )]))
+}
+
+/// A printer with the `box` object and these travel limits.
+fn sized(x: (f64, f64), z_max: f64) -> HardwareData {
+    let mut printer = hw(&["box"]);
+    (printer.build_volume.x_min, printer.build_volume.x_max) = x;
+    printer.build_volume.z_max = z_max;
+    printer
+}
+
+#[test]
+fn a_size_window_rules_an_entry_out_on_the_axes_the_printer_reports() {
+    let named = |rule: &PrinterDb, printer: HardwareData| winner(rule, &printer).is_some();
+    let narrow =
+        boxed(json!({"type": "build_volume_required", "min_x": 200, "max_x": 250, "min_z": 300}));
+    assert!(named(&narrow, sized((0.0, 240.0), 320.0)));
+    assert!(!named(&narrow, sized((0.0, 300.0), 320.0)));
+    assert!(!named(&narrow, sized((0.0, 240.0), 250.0)));
+    // Endstop overtravel is not bed: -14..245 spans 245. A centre origin keeps both halves.
+    assert!(named(&narrow, sized((-14.0, 245.0), 320.0)));
+    assert!(!named(&narrow, sized((-150.0, 150.0), 320.0)));
+    // An axis nothing reported is unknown, never outside.
+    assert!(named(&narrow, sized((0.0, 0.0), 0.0)));
+
+    let not_tall = boxed(json!({"type": "build_volume_exclude", "min_z": 300}));
+    assert!(named(&not_tall, sized((0.0, 240.0), 250.0)));
+    assert!(!named(&not_tall, sized((0.0, 240.0), 320.0)));
+    assert!(named(&not_tall, sized((0.0, 240.0), 0.0)));
+}
+
+#[test]
+fn a_hostname_that_names_the_model_outranks_its_size_rules() {
+    let oversize = |confidence: i64| {
+        let d = db(json!([entry(
+            "A",
+            "a.png",
+            vec![
+                h("hostname_match", "hostname", "acme", confidence),
+                json!({"type": "build_volume_required", "max_x": 250}),
+            ]
+        )]));
+        let mut printer = sized((0.0, 300.0), 0.0);
+        printer.hostname = "acme".into();
+        winner(&d, &printer).is_some()
+    };
+    assert!(oversize(90));
+    assert!(!oversize(89));
+}
+
+/// Whether a `hostname_match` of `pattern` names a printer called `hostname`.
+fn names(pattern: &str, hostname: &str) -> bool {
+    let d = db(json!([entry(
+        "A",
+        "a.png",
+        vec![h("hostname_match", "hostname", pattern, 80)]
+    )]));
+    let printer = HardwareData {
+        hostname: hostname.into(),
+        ..HardwareData::default()
+    };
+    winner(&d, &printer).is_some()
+}
+
+#[test]
+fn a_short_hostname_pattern_is_a_whole_word() {
+    for hostname in ["sr", "printer-SR", "FlsunSR", "sr2"] {
+        assert!(names("sr", hostname), "{hostname}");
+    }
+    assert!(!names("sr", "printsrv"));
+    assert!(names("v0", "v01"));
+    assert!(!names("v0", "sv08"));
+}
+
+#[test]
+fn a_hostname_pattern_never_cuts_a_number_in_two() {
+    assert!(!names("plus-5", "K2Plus-50C1"));
+    assert!(names("plus-5", "qidi-plus-5"));
+    assert!(names("k1", "k1cprinter"));
+    assert!(!names("2 pro", "k12 pro"));
+    // An exclusion stays a plain substring, so "plus-5" still rules this one out.
+    let excluded = db(json!([entry(
+        "A",
+        "a.png",
+        vec![
+            h("hostname_match", "hostname", "k2", 80),
+            h("hostname_exclude", "hostname", "plus-5", 0),
+        ]
+    )]));
+    let printer = HardwareData {
+        hostname: "K2Plus-50C1".into(),
+        ..HardwareData::default()
+    };
+    assert_eq!(winner(&excluded, &printer), None);
+}
+
+#[test]
+fn an_object_rule_reads_macro_names_only_when_it_asks_for_them() {
+    let printer = hw(&["box", "gcode_macro PROBE_AIR"]);
+    let named = |kind: &str, pattern: &str| {
+        let rule = h(kind, "printer_objects", pattern, 10);
+        detect(&boxed(rule), &printer).map(|d| d.confidence)
+    };
+    assert_eq!(named("object_exists", "probe_air"), Some(80));
+    assert_eq!(named("object_exists", "gcode_macro probe_air"), Some(83));
+    assert_eq!(named("object_required", "probe_air"), None);
+    assert_eq!(named("object_exclude", "probe_air"), Some(80));
+    assert_eq!(named("object_exclude", "gcode_macro probe_air"), None);
 }
 
 #[test]

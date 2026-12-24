@@ -1,5 +1,5 @@
 {
- "version": "2.0.20261218112901",
+ "version": "2.0.20261224015910",
  "printers": [
   {
    "id": "flashforge_adventurer_5m",
@@ -412,12 +412,6 @@
      "field": "printer_objects",
      "pattern": "gcode_button extruder_grab1",
      "confidence": 0
-    },
-    {
-     "type": "object_exclude",
-     "field": "printer_objects",
-     "pattern": "zmod_afclite",
-     "confidence": 0
     }
    ]
   },
@@ -625,6 +619,16 @@
      "field": "hostname",
      "pattern": "v2-4",
      "confidence": 90
+    },
+    {
+     "type": "build_volume_exclude",
+     "min_x": 354,
+     "max_x": 371,
+     "min_y": 355,
+     "max_y": 366,
+     "min_z": 345,
+     "max_z": 349,
+     "confidence": 0
     }
    ]
   },
@@ -670,6 +674,12 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "v0",
+     "confidence": 85
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "voronv0",
      "confidence": 85
     }
    ]
@@ -843,6 +853,12 @@
      "field": "hostname",
      "pattern": "sw",
      "confidence": 60
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "voronsw",
+     "confidence": 60
     }
    ]
   },
@@ -875,7 +891,8 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "temperature_fan chamber_fan",
-     "confidence": 80
+     "confidence": 80,
+     "corroborating": true
     },
     {
      "type": "build_volume_range",
@@ -896,6 +913,12 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "k1",
+     "confidence": 80
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk1",
      "confidence": 80
     },
     {
@@ -933,6 +956,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -965,7 +993,8 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "temperature_fan chamber_fan",
-     "confidence": 80
+     "confidence": 80,
+     "corroborating": true
     },
     {
      "type": "object_exists",
@@ -999,6 +1028,12 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "k1",
+     "confidence": 80
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk1",
      "confidence": 80
     },
     {
@@ -1036,6 +1071,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -1068,7 +1108,8 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "camera",
-     "confidence": 60
+     "confidence": 60,
+     "corroborating": true
     },
     {
      "type": "build_volume_range",
@@ -1102,6 +1143,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "min_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -1134,7 +1180,8 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "camera",
-     "confidence": 60
+     "confidence": 60,
+     "corroborating": true
     },
     {
      "type": "object_exists",
@@ -1181,6 +1228,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "min_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -1255,6 +1307,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk2",
+     "confidence": 85
+    },
+    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "load_ai",
@@ -1288,6 +1346,17 @@
      "max_y": 360,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 325,
+     "confidence": 0
+    },
+    {
+     "type": "object_required",
+     "field": "printer_objects",
+     "pattern": "motor_control",
+     "confidence": 0
     }
    ]
   },
@@ -1387,6 +1456,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk2",
+     "confidence": 85
+    },
+    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "load_ai",
@@ -1420,6 +1495,17 @@
      "max_y": 360,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 325,
+     "confidence": 0
+    },
+    {
+     "type": "object_required",
+     "field": "printer_objects",
+     "pattern": "motor_control",
+     "confidence": 0
     }
    ]
   },
@@ -1496,6 +1582,11 @@
      "max_y": 365,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 325,
+     "confidence": 0
     }
    ]
   },
@@ -1570,6 +1661,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk2",
+     "confidence": 85
+    },
+    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "load_ai",
@@ -1603,6 +1700,18 @@
      "max_y": 310,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 285,
+     "max_z": 325,
+     "confidence": 0
+    },
+    {
+     "type": "object_required",
+     "field": "printer_objects",
+     "pattern": "motor_control",
+     "confidence": 0
     }
    ]
   },
@@ -1702,6 +1811,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk2",
+     "confidence": 85
+    },
+    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "load_ai",
@@ -1735,6 +1850,18 @@
      "max_y": 310,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 285,
+     "max_z": 325,
+     "confidence": 0
+    },
+    {
+     "type": "object_required",
+     "field": "printer_objects",
+     "pattern": "motor_control",
+     "confidence": 0
     }
    ]
   },
@@ -1811,6 +1938,12 @@
      "max_y": 315,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "min_z": 285,
+     "max_z": 325,
+     "confidence": 0
     }
    ]
   },
@@ -1885,6 +2018,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "crealityk2",
+     "confidence": 85
+    },
+    {
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "load_ai",
@@ -1906,6 +2045,17 @@
      "max_y": 270,
      "confidence": 55,
      "separator": true
+    },
+    {
+     "type": "build_volume_required",
+     "max_z": 285,
+     "confidence": 0
+    },
+    {
+     "type": "object_required",
+     "field": "printer_objects",
+     "pattern": "motor_control",
+     "confidence": 0
     }
    ]
   },
@@ -1951,6 +2101,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -2009,6 +2164,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -2054,6 +2214,11 @@
      "field": "mcu",
      "pattern": "STM32H723",
      "confidence": 35
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 270,
+     "confidence": 0
     }
    ]
   },
@@ -2108,6 +2273,12 @@
      "pattern": "GD32F303",
      "confidence": 30,
      "corroborating": true
+    },
+    {
+     "type": "kinematics_exclude",
+     "field": "kinematics",
+     "pattern": "corexy",
+     "confidence": 0
     }
    ]
   },
@@ -2120,8 +2291,8 @@
     {
      "type": "kinematics_match",
      "field": "kinematics",
-     "pattern": "corexy",
-     "confidence": 40
+     "pattern": "corexz",
+     "confidence": 90
     },
     {
      "type": "object_exists",
@@ -2968,7 +3139,8 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "probe",
-     "confidence": 40
+     "confidence": 40,
+     "corroborating": true
     },
     {
      "type": "build_volume_range",
@@ -2983,7 +3155,8 @@
      "type": "mcu_match",
      "field": "mcu",
      "pattern": "STM32G0B1",
-     "confidence": 60
+     "confidence": 60,
+     "corroborating": true
     },
     {
      "type": "mcu_match",
@@ -3089,6 +3262,18 @@
      "pattern": "rp2040",
      "confidence": 45,
      "corroborating": true
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "^load_cell_probe$",
+     "confidence": 0
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "probe_air",
+     "confidence": 0
     }
    ]
   },
@@ -3179,6 +3364,12 @@
      "pattern": "rp2040",
      "confidence": 45,
      "corroborating": true
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "^load_cell_probe$",
+     "confidence": 0
     }
    ]
   },
@@ -3260,6 +3451,18 @@
      "pattern": "rp2040",
      "confidence": 45,
      "corroborating": true
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "^load_cell_probe$",
+     "confidence": 0
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "probe_air",
+     "confidence": 0
     }
    ]
   },
@@ -3301,6 +3504,12 @@
      "confidence": 85
     },
     {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "qidiq1",
+     "confidence": 85
+    },
+    {
      "type": "macro_match",
      "field": "macros",
      "pattern": "M141",
@@ -3326,6 +3535,18 @@
      "pattern": "rp2040",
      "confidence": 45,
      "corroborating": true
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "^load_cell_probe$",
+     "confidence": 0
+    },
+    {
+     "type": "object_exclude",
+     "field": "printer_objects",
+     "pattern": "probe_air",
+     "confidence": 0
     }
    ]
   },
@@ -3523,6 +3744,12 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "q2",
+     "confidence": 90
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "qidiq2",
      "confidence": 90
     },
     {
@@ -3770,6 +3997,12 @@
     {
      "type": "hostname_match",
      "field": "hostname",
+     "pattern": "flsunsr",
+     "confidence": 96
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
      "pattern": "sr",
      "confidence": 85
     },
@@ -3830,9 +4063,16 @@
    "image": "flsun-s1.png",
    "heuristics": [
     {
-     "type": "object_required",
-     "field": "printer_objects",
-     "pattern": "delta_calibrate"
+     "type": "kinematics_exclude",
+     "field": "kinematics",
+     "pattern": "cartesian",
+     "confidence": 0
+    },
+    {
+     "type": "kinematics_exclude",
+     "field": "kinematics",
+     "pattern": "corexy",
+     "confidence": 0
     },
     {
      "type": "kinematics_match",
@@ -3907,6 +4147,12 @@
      "type": "object_exists",
      "field": "printer_objects",
      "pattern": "^box_light$",
+     "confidence": 95
+    },
+    {
+     "type": "object_exists",
+     "field": "printer_objects",
+     "pattern": "^t1_box_light$",
      "confidence": 95
     },
     {
@@ -4400,6 +4646,11 @@
      "pattern": "STM32F103",
      "confidence": 25,
      "corroborating": true
+    },
+    {
+     "type": "build_volume_required",
+     "max_x": 430,
+     "confidence": 0
     }
    ]
   },
@@ -4466,6 +4717,11 @@
      "field": "hostname",
      "pattern": "sv08max",
      "confidence": 98
+    },
+    {
+     "type": "build_volume_required",
+     "min_x": 430,
+     "confidence": 0
     }
    ]
   },
@@ -5228,6 +5484,12 @@
      "field": "hostname",
      "pattern": "i3",
      "confidence": 65
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "anycubici3",
+     "confidence": 65
     }
    ]
   },
@@ -5982,6 +6244,12 @@
      "type": "hostname_match",
      "field": "hostname",
      "pattern": "u1",
+     "confidence": 90
+    },
+    {
+     "type": "hostname_match",
+     "field": "hostname",
+     "pattern": "snapmakeru1",
      "confidence": 90
     },
     {

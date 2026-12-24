@@ -126,6 +126,11 @@ A list that raises `min_app_version` above the live list's is refused until the 
 first, then merge the list. An app older than a live list's `min_app_version` shows "Update the
 installer" and never falls back to its cached list.
 
+The printer database is uploaded by the same job and has no `min_app_version` of its own: an app
+refuses a published database holding a heuristic type it does not know and uses its cached or
+built-in copy. So a new type is scored by a released app first, and only then does a database that
+uses it go to `main`.
+
 ## Checking the live list by hand
 
 With the keys this checkout compiles in, in an empty folder:
