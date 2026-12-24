@@ -229,8 +229,8 @@ pub fn config_facts(v: &Value) -> Facts {
     f
 }
 
-/// The bed from Klipper's settings, as HelixScreen's `parse_build_volume` reads it: axis travel
-/// from `stepper_x`/`stepper_y`, and the bed a firmware's own config declares (the Creality K2's
+/// The volume from Klipper's settings, as HelixScreen's `parse_build_volume` reads it: axis travel
+/// from `stepper_x`/`stepper_y`, the height from `stepper_z`, and the bed a firmware's own config declares (the Creality K2's
 /// `product_param` macro). `None` when neither axis has a positive maximum.
 fn build_volume(settings: &Value) -> Option<Value> {
     let read = |section: &str, field: &str| {
@@ -269,6 +269,7 @@ fn build_volume(settings: &Value) -> Option<Value> {
         "x_max": x_max,
         "y_min": read("stepper_y", "position_min"),
         "y_max": y_max,
+        "z_max": read("stepper_z", "position_max"),
         "declared_bed_x": bed_x,
         "declared_bed_y": bed_y,
     }))
