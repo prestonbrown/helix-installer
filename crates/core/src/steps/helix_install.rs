@@ -3,16 +3,18 @@
 //! `helix_install`: downloads the current HelixScreen release and its `install.sh` on the PC,
 //! verifies both, uploads them to the printer and runs `install.sh --progress` there, following
 //! its `HELIX-PROGRESS` lines to the result. The uninstall mode uploads and runs only
-//! `install.sh --uninstall`.
+//! `install.sh --uninstall`. `install.sh` is the release list's `installer` entry, or else the
+//! copy inside the platform's build.
 
 use super::download::{fetch_artifact, DownloadError};
 use super::job::{self, Followed};
 use super::printing;
 use super::progress::{parse_progress_line, ProgressEvent, StepStatus};
-use super::release::{self, safe_name, ReleaseManifest, ScriptSource};
+use super::release::{self, safe_name, ReleaseAsset, ReleaseManifest};
 use super::sudo::{self, SudoPlan};
 use super::{StepCtx, StepOutcome, UPDATED_TO_FACT};
 use crate::busy::{Amount, StageKind, Unit};
+use crate::cache::{cached_path, part_path, sha256_hex};
 use crate::identify::GENERIC_REFUSE_DOC;
 use crate::manifest::{Artifact, Channel, PlatformSel, Step};
 use crate::run_state::DoneKind;
@@ -20,10 +22,13 @@ use crate::runner::Input;
 use crate::transport::ssh_russh::sh_quote;
 use crate::transport::{RemoteJob, SshSession, TransportError};
 use crate::version::ReleaseVersion;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use super::release::{new_install_channel, releases_manifest_url, GITHUB_RELEASE_API};
+pub use super::release::{new_install_channel, releases_manifest_url};
+
+/// The guide to removing HelixScreen without this installer.
+pub const MANUAL_REMOVAL_GUIDE: &str = "https://helixscreen.org/installation/#uninstalling";
 
 /// How long install.sh may print nothing before the install counts as hung. Extracting the
 /// release onto a MIPS printer's slow flash takes minutes without a line of output.
@@ -462,8 +467,9 @@ async fn transport_stop(ctx: &mut StepCtx<'_>, e: TransportError) -> StepOutcome
 struct Resolved {
     offered: ReleaseVersion,
     tag: String,
-    tarball: Option<Artifact>,
-    script: Artifact,
+    /// The platform's build and the size the list gives it.
+    tarball: Option<(Artifact, Option<u64>)>,
+    script_sha256: String,
     script_local: PathBuf,
 }
 
@@ -486,53 +492,21 @@ async fn resolve(
     if mode != Mode::Uninstall {
         release::require_supported(&offered)?;
     }
-    // Uninstalling needs only the installer, so a release without this platform's build still
-    // serves.
+    // Uninstalling needs only the installer, so a release whose list names it serves without
+    // this platform's build.
     let tarball = match mode {
         Mode::Uninstall => None,
-        Mode::Install | Mode::Update => Some(release_tarball(&release, target.platform)?),
+        Mode::Install | Mode::Update => {
+            Some(release_tarball(&release, target.platform).map_err(StepOutcome::failed)?)
+        }
     };
     let Some(cache) = ctx.cache_dir.map(PathBuf::from) else {
         return Err(StepOutcome::failed("no download cache directory is set"));
     };
-    let (script, source) = release::installer_script(ctx, &release).await?;
-    let live = ctx.live;
-    live.phase(StageKind::Download, "Downloading the HelixScreen installer");
-    let script_local = fetch_artifact(ctx.env, &script, &cache, &|d, t| {
-        live.amount(downloaded(d, t))
-    })
-    .await
-    .map_err(|e| match (e, source) {
-        (DownloadError::HashMismatch { expected, got }, ScriptSource::SignedList { .. }) => {
-            StepOutcome::failed(format!(
-                "install.sh ({}) does not match the hash the signed release list gives it \
-                     (expected {expected}, got {got}), so it was not sent to the printer and \
-                     nothing was installed.",
-                script.url
-            ))
-        }
-        (DownloadError::Network(e), ScriptSource::SignedList { .. }) => {
-            StepOutcome::failed(format!(
-                "could not fetch install.sh from the URL the signed release list gives it \
-                     ({}): {e}. GitHub's copy is not tried, because only the signed list's \
-                     hash is trusted for it.",
-                script.url
-            ))
-        }
-        (e, _) => StepOutcome::failed(format!("install.sh: {e}")),
-    })?;
-    if let ScriptSource::SignedList { size: Some(want) } = source {
-        let got = std::fs::metadata(&script_local)
-            .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?
-            .len();
-        if got != want {
-            return Err(StepOutcome::failed(format!(
-                "install.sh ({}) is {got} bytes, but the signed release list gives it {want}, \
-                 so it was not sent to the printer and nothing was installed.",
-                script.url
-            )));
-        }
-    }
+    let (script_local, script_sha256) = match &release.installer {
+        Some(entry) => listed_script(ctx, entry, &cache).await?,
+        None => script_from_build(ctx, &release, target.platform, mode, &cache).await?,
+    };
     // install.sh only understands --progress in newer releases; an older one prints its usage
     // and exits, after the upload has already filled the printer's /tmp.
     let script_text = std::fs::read(&script_local)
@@ -544,9 +518,108 @@ async fn resolve(
         offered,
         tag: release.tag,
         tarball,
-        script,
+        script_sha256,
         script_local,
     })
+}
+
+/// The `install.sh` the release list's `installer` entry names, checked against the entry.
+/// Returns the file and its sha256.
+async fn listed_script(
+    ctx: &mut StepCtx<'_>,
+    entry: &ReleaseAsset,
+    cache: &Path,
+) -> Result<(PathBuf, String), StepOutcome> {
+    let script = entry.artifact("install.sh");
+    let live = ctx.live;
+    live.phase(StageKind::Download, "Downloading the HelixScreen installer");
+    let cap = entry.size.unwrap_or(release::MAX_SCRIPT_BYTES);
+    let local = fetch_artifact(ctx.env, &script, Some(cap), cache, &|d, t| {
+        live.amount(downloaded(d, t))
+    })
+    .await
+    .map_err(|e| {
+        StepOutcome::failed(match e {
+            DownloadError::HashMismatch { expected, got } => format!(
+                "install.sh ({}) does not match the hash the signed release list gives it \
+                 (expected {expected}, got {got}), so it was not sent to the printer and \
+                 nothing was installed.",
+                script.url
+            ),
+            DownloadError::Network(e) => format!(
+                "could not fetch install.sh from the URL the signed release list gives it \
+                 ({}): {e}. Nothing else was tried, because only the file that list describes \
+                 is trusted.",
+                script.url
+            ),
+            e => format!("install.sh: {e}"),
+        })
+    })?;
+    if let Some(want) = entry.size {
+        let got = std::fs::metadata(&local)
+            .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?
+            .len();
+        if got != want {
+            return Err(StepOutcome::failed(format!(
+                "install.sh ({}) is {got} bytes, but the signed release list gives it {want}, \
+                 so it was not sent to the printer and nothing was installed.",
+                script.url
+            )));
+        }
+    }
+    Ok((local, script.sha256))
+}
+
+/// The `install.sh` inside this platform's build, for a release list with no `installer` entry:
+/// the build is checked against the list's hash before it is opened. Returns the file taken out
+/// and its sha256. A removal the release cannot provide this for is refused with the manual way.
+async fn script_from_build(
+    ctx: &mut StepCtx<'_>,
+    release: &ReleaseManifest,
+    platform: &str,
+    mode: Mode,
+    cache: &Path,
+) -> Result<(PathBuf, String), StepOutcome> {
+    let unavailable = |why: String| match mode {
+        Mode::Uninstall => StepOutcome::Refused {
+            doc: MANUAL_REMOVAL_GUIDE.into(),
+            reason: format!(
+                "The installer cannot get HelixScreen's remover from a signed release: {why}. \
+                 Nothing was changed. You can remove HelixScreen by hand; the guide shows how."
+            ),
+        },
+        Mode::Install | Mode::Update => StepOutcome::failed(why),
+    };
+    let (build, size) = release_tarball(release, platform).map_err(unavailable)?;
+    let name = build.filename.clone().unwrap_or_default();
+    ctx.log(format!(
+        "the release list for {} names no install.sh, so it is taken from {name}",
+        release.tag
+    ));
+    let live = ctx.live;
+    live.phase(
+        StageKind::Download,
+        format!(
+            "Downloading HelixScreen {}",
+            release.tag.trim_start_matches('v')
+        ),
+    );
+    let local = fetch_artifact(ctx.env, &build, size, cache, &|d, t| {
+        live.amount(downloaded(d, t))
+    })
+    .await
+    .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
+    let script = tokio::task::spawn_blocking(move || release::install_sh_in_archive(&local))
+        .await
+        .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?
+        .map_err(|why| unavailable(format!("{name} cannot be used: {why}")))?;
+    let sha256 = sha256_hex(&script);
+    let path = cached_path(cache, &sha256);
+    let part = part_path(cache, &sha256);
+    std::fs::write(&part, &script)
+        .and_then(|()| std::fs::rename(&part, &path))
+        .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?;
+    Ok((path, sha256))
 }
 
 async fn prepare(
@@ -559,7 +632,7 @@ async fn prepare(
     let Resolved {
         tag,
         tarball,
-        script,
+        script_sha256,
         script_local,
         ..
     } = resolve(ctx, target, mode).await?;
@@ -571,13 +644,14 @@ async fn prepare(
     };
 
     let tarball_local = match &tarball {
-        Some(t) => {
+        Some((t, size)) => {
             let name = t.filename.clone().unwrap_or_default();
             live.phase(
                 StageKind::Download,
                 format!("Downloading HelixScreen {version}"),
             );
-            let local = fetch_artifact(ctx.env, t, &cache, &|d, n| live.amount(downloaded(d, n)))
+            let report = |d, n| live.amount(downloaded(d, n));
+            let local = fetch_artifact(ctx.env, t, *size, &cache, &report)
                 .await
                 .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
             Some((local, name))
@@ -609,14 +683,12 @@ async fn prepare(
     // longer read back as the verified ones.
     let earlier = uploaded_files(ctx);
     let mut sends: Vec<(PathBuf, String, String)> = Vec::new();
-    if let (Some((local, _)), Some(remote), Some(t)) = (&tarball_local, &tarball_remote, &tarball) {
+    if let (Some((local, _)), Some(remote), Some((t, _))) =
+        (&tarball_local, &tarball_remote, &tarball)
+    {
         sends.push((local.clone(), remote.clone(), t.sha256.clone()));
     }
-    sends.push((
-        script_local.clone(),
-        script_remote.clone(),
-        script.sha256.clone(),
-    ));
+    sends.push((script_local.clone(), script_remote.clone(), script_sha256));
     live.phase(StageKind::Send, "Checking what is already on your printer");
     let checked = async {
         let ssh = ctx.ssh().await?;
@@ -647,22 +719,25 @@ async fn prepare(
     }
 }
 
-/// The release's build for `platform`, named for upload.
-fn release_tarball(release: &ReleaseManifest, platform: &str) -> Result<Artifact, StepOutcome> {
+/// The release's build for `platform`, named for upload, with the size the list gives it.
+fn release_tarball(
+    release: &ReleaseManifest,
+    platform: &str,
+) -> Result<(Artifact, Option<u64>), String> {
     let Some(asset) = release.assets.get(platform) else {
-        return Err(StepOutcome::failed(format!(
+        return Err(format!(
             "HelixScreen {} has no build for platform {platform}",
             release.tag
-        )));
+        ));
     };
     let name = asset.file_name().to_string();
     if !safe_name(&name) {
-        return Err(StepOutcome::failed(format!(
+        return Err(format!(
             "the release list names an unusable file: {}",
             asset.url
-        )));
+        ));
     }
-    Ok(asset.artifact(&name))
+    Ok((asset.artifact(&name), asset.size))
 }
 
 /// Whether `install.sh` has a case arm for `--progress`.

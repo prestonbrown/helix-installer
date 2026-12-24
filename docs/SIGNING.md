@@ -116,10 +116,20 @@ which no recipe can name.
 
 A signed list's `installer` entry (`{url, sha256, size}`, written by HelixScreen's
 `generate-manifest.sh --installer`) is where `helix_install` takes `install.sh` and its hash
-from, so GitHub's release assets play no part in what the printer runs. A script that does not
-match that hash or size, or that cannot be fetched from that URL, stops the step before anything
-is sent; GitHub's copy is never tried in its place. A list with no `installer` entry leaves
-`install.sh` to GitHub's asset digest, and the run's log says so.
+from. A script that does not match that hash or size, or that cannot be fetched from that URL,
+stops the step before anything is sent.
+
+A list with no `installer` entry (the 1.1.5 list) still covers `install.sh`: every platform build
+it hashes holds one. `helix_install` downloads the printer's build, checks it against the list's
+`sha256`, and only then takes the top-level `install.sh` out of it: one plain file of at most
+8 MiB, never a link or one of two entries of that name. A removal downloads the build for this
+(28 MB to 83 MB for 1.1.5), of which only `install.sh` goes to the printer. A removal that has no
+build or no `install.sh` to take is refused, with the guide to removing HelixScreen by hand.
+
+A K-Touch zip the list does not name is not written.
+
+No hash comes from GitHub, so its release assets play no part in what the installer runs or
+writes. Downloads are cut off past the size the list gives, or 1 GiB where nothing states one.
 
 Out of scope: a host serving an older list whose signature still verifies (a hold-back). The
 signature proves a list genuine, not that it is the newest.

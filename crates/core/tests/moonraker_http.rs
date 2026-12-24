@@ -225,6 +225,31 @@ fn fetch_app() -> Router {
         .route("/big.bin", get(|| async { vec![7u8; 300_000] }))
         .route("/text", get(|| async { "hello" }))
         .route("/missing", get(|| async { StatusCode::NOT_FOUND }))
+        // A body whose length the server does not announce.
+        .route(
+            "/unsized",
+            get(|| async {
+                let chunks = [Ok::<_, std::io::Error>("he"), Ok("llo")];
+                axum::body::Body::from_stream(futures_util::stream::iter(chunks))
+            }),
+        )
+}
+
+#[tokio::test]
+async fn a_download_over_its_limit_fails_whether_or_not_its_length_is_announced() {
+    let host = serve(fetch_app()).await;
+    let dir = tempfile::tempdir().unwrap();
+    for path in ["text", "unsized"] {
+        let url = format!("http://127.0.0.1:{}/{path}", host.moonraker_port);
+        let dest = dir.path().join(path);
+        let f = HttpFetch::new();
+        assert_eq!(f.get(&url, &dest, 5, &|_, _| {}).await, Ok(()), "{path}");
+        assert_eq!(
+            f.get(&url, &dest, 4, &|_, _| {}).await,
+            Err(TransportError::Protocol("larger than 4 bytes".into())),
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -237,6 +262,7 @@ async fn fetch_streams_to_disk_and_reports_progress() {
         .get(
             &format!("http://127.0.0.1:{}/big.bin", host.moonraker_port),
             &dest,
+            u64::MAX,
             &|n, total| ticks.lock().unwrap().push((n, total)),
         )
         .await
@@ -256,6 +282,7 @@ async fn fetch_truncates_an_existing_destination() {
         .get(
             &format!("http://127.0.0.1:{}/text", host.moonraker_port),
             &dest,
+            u64::MAX,
             &|_, _| {},
         )
         .await
@@ -284,6 +311,7 @@ async fn fetch_maps_http_errors_and_reads_text() {
         f.get(
             &format!("{base}/missing"),
             &dir.path().join("x"),
+            u64::MAX,
             &|_, _| {}
         )
         .await,

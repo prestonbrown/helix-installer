@@ -771,9 +771,13 @@ impl Fetch for FakeFetch {
         &self,
         url: &str,
         dest: &Path,
+        max: u64,
         progress: &(dyn Fn(u64, Option<u64>) + Sync),
     ) -> Result<()> {
         let bytes = self.body(url)?;
+        if bytes.len() as u64 > max {
+            return Err(super::too_large(max));
+        }
         std::fs::write(dest, &bytes).map_err(|e| TransportError::Io(e.to_string()))?;
         let n = bytes.len() as u64;
         progress(n, Some(n));
@@ -785,7 +789,7 @@ impl Fetch for FakeFetch {
     async fn get_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>> {
         let body = self.body(url)?;
         if body.len() > max {
-            return Err(super::too_large(max));
+            return Err(super::too_large(max as u64));
         }
         Ok(body)
     }

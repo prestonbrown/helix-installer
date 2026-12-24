@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The HelixScreen release lists and GitHub's release assets: which release a step installs,
-//! and where its files come from with the hash each is checked against.
+//! The HelixScreen release lists: which release a step installs, and where its files come from
+//! with the hash each is checked against. Every such hash comes from a signed list, directly or
+//! through a file the list hashes.
 
 use super::StepOutcome;
 use crate::keys::ReleaseKeys;
@@ -11,6 +12,8 @@ use crate::transport::{Env, TransportError};
 use crate::version::ReleaseVersion;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
 
 const RELEASES_BASE: &str = "https://releases.helixscreen.org";
 
@@ -18,10 +21,6 @@ const RELEASES_BASE: &str = "https://releases.helixscreen.org";
 pub fn releases_manifest_url(channel: Channel) -> String {
     format!("{RELEASES_BASE}/{}/manifest.json", channel.as_str())
 }
-
-/// Assets the release list does not carry are published only on GitHub; `/<tag>` follows.
-pub const GITHUB_RELEASE_API: &str =
-    "https://api.github.com/repos/prestonbrown/helixscreen/releases/tags";
 
 #[derive(Deserialize)]
 pub(crate) struct ReleaseManifest {
@@ -31,7 +30,7 @@ pub(crate) struct ReleaseManifest {
     pub(crate) assets: BTreeMap<String, ReleaseAsset>,
     /// The release's `install.sh`, when the list names one.
     #[serde(default)]
-    installer: Option<ReleaseAsset>,
+    pub(crate) installer: Option<ReleaseAsset>,
 }
 
 impl ReleaseManifest {
@@ -68,19 +67,6 @@ impl ReleaseAsset {
             filename: Some(name.into()),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct GithubRelease {
-    assets: Vec<GithubAsset>,
-}
-
-#[derive(Deserialize)]
-struct GithubAsset {
-    name: String,
-    browser_download_url: String,
-    #[serde(default)]
-    digest: Option<String>,
 }
 
 /// A name from a network response that becomes a file name: one plain name.
@@ -317,109 +303,70 @@ async fn fetch_signed_release_list(
         .map_err(|e| StepOutcome::failed(format!("{what} is unreadable: {e}")))
 }
 
-/// Takes the `Env` rather than the `StepCtx`: a shared borrow of the context held across an
-/// await would make the runner's future not `Send`.
-pub(crate) async fn fetch_json<T: for<'de> Deserialize<'de>>(
-    env: &Env,
-    url: &str,
-    what: &str,
-) -> Result<T, StepOutcome> {
-    let text = env
-        .fetch
-        .get_text(url)
-        .await
-        .map_err(|e| StepOutcome::failed(format!("could not fetch {what}: {e}")))?;
-    serde_json::from_str(&text)
-        .map_err(|e| StepOutcome::failed(format!("{what} is unreadable: {e}")))
-}
-
-/// `github_asset`, answered from the session's earlier lookups when it has one.
-pub(crate) async fn github_asset_cached(
-    ctx: &mut super::StepCtx<'_>,
-    tag: &str,
-    name: &str,
-) -> Result<Artifact, StepOutcome> {
-    let key = (tag.to_string(), name.to_string());
-    if let Some(a) = ctx.session.github_assets.get(&key) {
-        return Ok(a.clone());
-    }
-    let env = ctx.env;
-    let asset = github_asset(env, tag, name).await?;
-    ctx.session.github_assets.insert(key, asset.clone());
-    Ok(asset)
-}
-
 /// The release list's entry for the file `name`, found by the file name its URL ends in so
-/// the lookup does not depend on the key the list files it under. A release published before
-/// the list carried this file has no entry; the caller falls back to GitHub.
-pub(crate) fn listed_asset(release: &ReleaseManifest, name: &str) -> Option<Artifact> {
+/// the lookup does not depend on the key the list files it under. The size is the list's, if it
+/// gives one.
+pub(crate) fn listed_asset(
+    release: &ReleaseManifest,
+    name: &str,
+) -> Option<(Artifact, Option<u64>)> {
     release
         .assets
         .values()
         .find(|a| a.file_name() == name)
-        .map(|a| a.artifact(name))
+        .map(|a| (a.artifact(name), a.size))
 }
 
-/// Where a release's `install.sh` hash comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScriptSource {
-    /// The `installer` entry of the signed release list, with the size in bytes it gives, if any.
-    SignedList { size: Option<u64> },
-    /// GitHub's digest of the release asset.
-    Github,
-}
+/// Largest `install.sh` taken out of a release archive; it is under 1 MiB.
+pub(crate) const MAX_SCRIPT_BYTES: u64 = 8 << 20;
 
-/// The release's `install.sh` and the source of its hash. The list's `installer` entry decides
-/// alone, so writing to GitHub's releases cannot change the script the printer runs; a list
-/// without the entry leaves the hash to GitHub's digest.
-pub(crate) async fn installer_script(
-    ctx: &mut super::StepCtx<'_>,
-    release: &ReleaseManifest,
-) -> Result<(Artifact, ScriptSource), StepOutcome> {
-    if let Some(entry) = &release.installer {
-        return Ok((
-            entry.artifact("install.sh"),
-            ScriptSource::SignedList { size: entry.size },
-        ));
+/// The `install.sh` at the top of the release archive (a zip) at `path`, which the caller has
+/// checked against the signed list's hash. Only the entry of exactly that name is read, so no
+/// name in the archive is ever used as a path, and it must be one plain file.
+pub(crate) fn install_sh_in_archive(path: &Path) -> Result<Vec<u8>, String> {
+    const NAME: &str = "install.sh";
+    let unreadable = |e: &dyn std::fmt::Display| format!("it is not a readable zip: {e}");
+    let file = std::fs::File::open(path).map_err(|e| unreadable(&e))?;
+    let zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|e| unreadable(&e))?;
+    let directory = zip.central_directory_start();
+    let mut reader = zip.into_inner();
+    // The zip reader keeps one entry per name, so repeats are counted in the directory itself.
+    if entries_named(&mut reader, directory, NAME.as_bytes()).map_err(|e| unreadable(&e))? > 1 {
+        return Err(format!("it holds more than one {NAME}"));
     }
-    ctx.log(format!(
-        "the release list for {} names no install.sh, so it is checked against GitHub's digest",
-        release.tag
-    ));
-    let script = github_asset_cached(ctx, &release.tag, "install.sh").await?;
-    Ok((script, ScriptSource::Github))
+    let mut zip = zip::ZipArchive::new(reader).map_err(|e| unreadable(&e))?;
+    let entry = zip
+        .by_name(NAME)
+        .map_err(|_| format!("it holds no {NAME}"))?;
+    if !entry.is_file() {
+        return Err(format!("its {NAME} is a link or a folder, not a file"));
+    }
+    let mut script = Vec::new();
+    entry
+        .take(MAX_SCRIPT_BYTES + 1)
+        .read_to_end(&mut script)
+        .map_err(|e| unreadable(&e))?;
+    if script.len() as u64 > MAX_SCRIPT_BYTES {
+        return Err(format!("its {NAME} is larger than any installer"));
+    }
+    Ok(script)
 }
 
-/// The asset `name` of the GitHub release `tag`, checked against the asset's `digest`.
-pub(crate) async fn github_asset(
-    env: &Env,
-    tag: &str,
-    name: &str,
-) -> Result<Artifact, StepOutcome> {
-    if !safe_name(tag) {
-        return Err(StepOutcome::failed(format!(
-            "the release list names an unusable tag: {tag}"
-        )));
+/// How many records of the zip central directory starting at `at` are named `name`.
+fn entries_named(r: &mut (impl Read + Seek), at: u64, name: &[u8]) -> std::io::Result<usize> {
+    r.seek(SeekFrom::Start(at))?;
+    let mut found = 0;
+    loop {
+        let mut head = [0u8; 46];
+        if r.read_exact(&mut head).is_err() || head[..4] != *b"PK\x01\x02" {
+            return Ok(found);
+        }
+        let len = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
+        let mut entry = vec![0; usize::from(len(28))];
+        r.read_exact(&mut entry)?;
+        if entry == name {
+            found += 1;
+        }
+        r.seek(SeekFrom::Current(i64::from(len(30)) + i64::from(len(32))))?;
     }
-    let url = format!("{GITHUB_RELEASE_API}/{tag}");
-    let release: GithubRelease = fetch_json(env, &url, "the GitHub release").await?;
-    let Some(asset) = release.assets.into_iter().find(|a| a.name == name) else {
-        return Err(StepOutcome::failed(format!(
-            "the GitHub release {tag} has no {name}"
-        )));
-    };
-    let Some(sha256) = asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-    else {
-        return Err(StepOutcome::failed(format!(
-            "{name} in the GitHub release {tag} has no sha256 digest"
-        )));
-    };
-    Ok(Artifact {
-        url: asset.browser_download_url,
-        sha256: sha256.to_string(),
-        filename: Some(name.into()),
-    })
 }

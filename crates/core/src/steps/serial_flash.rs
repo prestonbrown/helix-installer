@@ -2,8 +2,7 @@
 
 //! `serial_flash`: writes the HelixScreen release's build to an ESP32 panel on USB. It picks the
 //! release as `helix_install` does (same channels, an update never older), downloads the build's
-//! zip checked against the release list's hash for it (GitHub's digest for a release the list
-//! predates), then opens the panel's port once: it checks the chip, its flash and that it is the
+//! zip checked against the signed release list's hash for it, then opens the panel's port once: it checks the chip, its flash and that it is the
 //! board the run started on, writes only the parts the build's `flash_args` lists, checks each by the MD5 the chip reads back, and resets the panel to read the
 //! version it boots. It never erases the chip and never writes the merged factory image, so the
 //! panel's WiFi and settings survive.
@@ -218,9 +217,12 @@ async fn start(
             "the release names an unusable file: {name}"
         )));
     }
-    let artifact = match release::listed_asset(&rel, &name) {
-        Some(listed) => listed,
-        None => release::github_asset_cached(ctx, &rel.tag, &name).await?,
+    let Some((artifact, size)) = release::listed_asset(&rel, &name) else {
+        return Err(StepOutcome::failed(format!(
+            "HelixScreen's signed release list for {} does not include {name}, so the installer \
+             cannot check that file, and nothing was written",
+            rel.tag
+        )));
     };
     let Some(cache) = ctx.cache_dir.map(PathBuf::from) else {
         return Err(StepOutcome::failed("no download cache directory is set"));
@@ -236,7 +238,7 @@ async fn start(
     let report = |done: u64, total: Option<u64>| {
         live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
     };
-    let local = fetch_artifact(ctx.env, &artifact, &cache, &report)
+    let local = fetch_artifact(ctx.env, &artifact, size, &cache, &report)
         .await
         .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
     let bytes = tokio::fs::read(&local)

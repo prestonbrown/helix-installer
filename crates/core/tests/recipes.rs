@@ -17,7 +17,7 @@ use helix_installer_core::manifest::{
 };
 use helix_installer_core::run_state::RunState;
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
-use helix_installer_core::steps::helix_install::{GITHUB_RELEASE_API, INSTALLED_VERSION_PROBE};
+use helix_installer_core::steps::helix_install::INSTALLED_VERSION_PROBE;
 use helix_installer_core::steps::keep_gcodes::{
     restore_script, set_aside_pending, set_aside_script,
 };
@@ -128,7 +128,7 @@ impl Rig {
     }
 
     /// Makes `version` the newest release on `channel`, with a build for every platform and
-    /// its `install.sh` on GitHub.
+    /// its `install.sh` as the list's `installer` entry.
     fn publish(&self, channel: Channel, version: &str) {
         self.publish_with(
             channel,
@@ -152,19 +152,10 @@ impl Rig {
             );
             self.fetch.add(&url, TARBALL.to_vec());
         }
-        let release = json!({ "version": version, "tag": tag, "assets": assets });
+        let script_url = format!("https://releases.helixscreen.org/releases/{tag}/install.sh");
+        let release = json!({ "version": version, "tag": tag, "assets": assets,
+            "installer": { "url": script_url, "sha256": sha(script), "size": script.len() } });
         publish_release_list(&self.fetch, channel, release.to_string().into_bytes());
-        let script_url = format!(
-            "https://github.com/prestonbrown/helixscreen/releases/download/{tag}/install.sh"
-        );
-        let gh = json!({ "tag_name": tag, "assets": [{
-            "name": "install.sh", "browser_download_url": script_url,
-            "digest": format!("sha256:{}", sha(script)),
-        }]});
-        self.fetch.add(
-            &format!("{GITHUB_RELEASE_API}/{tag}"),
-            gh.to_string().into_bytes(),
-        );
         self.fetch.add(&script_url, script.to_vec());
     }
 
@@ -1198,15 +1189,6 @@ async fn a_stock_k1_installs_the_beta_while_stable_is_older_than_1_1() {
         "{:?}",
         rig.installs()
     );
-    // The check, the dry run and the install read one release: GitHub is asked about it once
-    // (its unauthenticated API allows 60 requests an hour).
-    let github = rig
-        .fetch
-        .requests()
-        .into_iter()
-        .filter(|u| u.starts_with(GITHUB_RELEASE_API))
-        .count();
-    assert_eq!(github, 1);
 }
 
 #[tokio::test]
