@@ -71,8 +71,39 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo run --release -p helix_installer_core --bin manifest-lint -- --check-keys
 
-  build:
+  # One draft for the whole run, made before the builds start: each build that looked for it and
+  # made its own when there was none would leave the installers spread over several drafts.
+  # A re-run finds the draft it made before.
+  draft:
     needs: [plan, help-links, list-keys]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      - id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          found=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
+          case "$found" in
+            "")
+              id=$(gh api "repos/${GITHUB_REPOSITORY}/releases" -f tag_name="$TAG" \
+                -f name="HelixScreen Installer $TAG" -f target_commitish="$GITHUB_SHA" -F draft=true \
+                -f body="Unsigned builds are listed in each build job's Signing summary. Review, then publish." \
+                --jq .id) ;;
+            *$'\n'*) echo "::error::More than one release is named $TAG. Delete the extra drafts first."; exit 1 ;;
+            *" true") id=${found% true} ;;
+            *) echo "::error::$TAG is already published. Its files are not replaced."; exit 1 ;;
+          esac
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [plan, draft]
     strategy:
       fail-fast: false
       matrix:
@@ -95,7 +126,7 @@ jobs:
             args: ""
             update: target/release/bundle/appimage/*.AppImage
     runs-on: ${{ matrix.os }}
-    # The draft release and its assets.
+    # Uploads to the draft release.
     permissions:
       contents: write
     steps:
@@ -219,10 +250,7 @@ jobs:
         with:
           projectPath: crates/app
           tauriScript: node ../../scripts/tauri-signed.cjs
-          tagName: ${{ needs.plan.outputs.tag }}
-          releaseName: HelixScreen Installer ${{ needs.plan.outputs.tag }}
-          releaseBody: Unsigned builds are listed in each build job's Signing summary. Review, then publish.
-          releaseDraft: true
+          releaseId: ${{ needs.draft.outputs.release_id }}
           uploadUpdaterJson: false
           # The action's workflow artifacts leave out the .sig files and the macOS updater tarball,
           # so the next step uploads what publish-updater reads. trim-release drops the tarball from
