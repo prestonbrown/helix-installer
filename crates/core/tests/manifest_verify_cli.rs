@@ -9,17 +9,22 @@ use std::process::Command;
 
 #[path = "support/printer_list.rs"]
 mod printer_list;
-use printer_list::{list_keys, sign_db, sign_list, write_signed};
+use printer_list::{list_keys, sign_app, sign_db, sign_list, write_signed};
 
-/// Runs `--verify-list` on `file` with the test keys, written beside it.
 fn verify(file: &Path) -> std::process::Output {
+    verify_as(&["--verify-list"], file, &[])
+}
+
+/// Runs `mode` on `file` and `what` with the test keys, written beside it.
+fn verify_as(mode: &[&str], file: &Path, what: &[&str]) -> std::process::Output {
     let dir = file.parent().unwrap();
     let keys = list_keys();
     std::fs::write(dir.join("minisign.pub"), &*keys.minisign).unwrap();
     std::fs::write(dir.join("pq.pub"), &*keys.pq).unwrap();
     Command::new(env!("CARGO_BIN_EXE_manifest-lint"))
-        .arg("--verify-list")
+        .args(mode)
         .arg(file)
+        .args(what)
         .arg("--pubkey")
         .arg(dir.join("minisign.pub"))
         .arg("--pq-pubkey")
@@ -46,6 +51,22 @@ fn verify_list_accepts_each_signed_file_under_its_own_name_only() {
     let other = dir.path().join("other.json");
     write_signed(&other, bytes, sign_list(bytes));
     assert!(!verify(&other).status.success());
+}
+
+#[test]
+fn verify_app_accepts_a_bundle_only_as_what_it_was_signed_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("HelixScreen_Installer_0.3.0.app.tar.gz");
+    let sig = sign_app(b"app", "0.3.0", "darwin-universal", "app");
+    write_signed(&app, b"app", sig);
+    let accepts = |what: &[&str]| verify_as(&["--verify-app"], &app, what).status.success();
+    assert!(accepts(&["0.3.0", "darwin-universal", "app"]));
+    assert!(!accepts(&["0.4.0", "darwin-universal", "app"]));
+    assert!(!accepts(&["0.3.0", "windows-x86_64", "nsis"]));
+    // Signed as no copy of the app would ask for it.
+    let sig = sign_app(b"app", "0.3.0", "darwin-aarch64", "app");
+    write_signed(&app, b"app", sig);
+    assert!(!accepts(&["0.3.0", "darwin-aarch64", "app"]));
 }
 
 #[test]

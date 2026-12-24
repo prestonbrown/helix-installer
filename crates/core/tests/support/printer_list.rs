@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The printer list and printer database signed the way the publish workflow signs them, with
+//! The printer list, printer database and installer updates signed the way the publish workflow signs them, with
 //! test keys (`fixtures/test_key.*` and a seeded post-quantum pair, never the real ones).
 
 #![allow(dead_code)]
 
+use base64::prelude::{Engine, BASE64_STANDARD};
 use helix_installer_core::keys::ListKeys;
 use helix_installer_core::manifest_sig::signatures_location;
 use pq_test_key::PqTestKey;
@@ -15,6 +16,7 @@ use std::sync::LazyLock;
 pub static PQ_KEY: LazyLock<PqTestKey> = LazyLock::new(|| PqTestKey::new(2));
 
 pub const CONTEXT: &[u8] = b"helixscreen-installer-list-v1";
+pub const APP_CONTEXT: &[u8] = b"helixscreen-installer-app-v1";
 
 /// When `sign_list` and `sign_db` say they signed.
 pub const SIGNED_AT: u64 = 1_700_000_000;
@@ -26,11 +28,19 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The text of the test minisign `.pub` file.
+pub fn minisign_pub() -> String {
+    std::fs::read_to_string(fixture("test_key.pub")).unwrap()
+}
+
+/// `text` as Tauri's updater takes keys and signatures.
+pub fn base64_text(text: &str) -> String {
+    BASE64_STANDARD.encode(text)
+}
+
 pub fn list_keys() -> ListKeys {
     ListKeys {
-        minisign: std::fs::read_to_string(fixture("test_key.pub"))
-            .unwrap()
-            .into(),
+        minisign: minisign_pub().into(),
         pq: PQ_KEY.public_text().into(),
     }
 }
@@ -69,6 +79,20 @@ pub fn sign_db_at(bytes: &[u8], at: u64) -> String {
 
 pub fn sign_db(bytes: &[u8]) -> String {
     sign_db_at(bytes, SIGNED_AT)
+}
+
+/// The signatures file of an app bundle over `comment`.
+pub fn sign_app_comment(bytes: &[u8], comment: &str) -> String {
+    minisig(bytes, comment) + &PQ_KEY.sign_under(APP_CONTEXT, bytes, comment)
+}
+
+/// The signatures file of an app bundle, as the release workflow signs it.
+pub fn sign_app(bytes: &[u8], version: &str, target: &str, kind: &str) -> String {
+    let what = format!("version:{version} target:{target} kind:{kind}");
+    sign_app_comment(
+        bytes,
+        &format!("file:installer/app {what} signed:{SIGNED_AT}"),
+    )
 }
 
 /// Writes `bytes` to `path` and `sig` where the app looks for its signatures.

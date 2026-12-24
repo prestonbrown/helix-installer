@@ -38,13 +38,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y minisign
-      # The publish job signs with this script and real keys; here it makes its own keys and
+      # The publish jobs sign with this script and real keys; here it makes its own keys and
       # checks the result with the app's own verifier, so a tool that stops producing signatures
       # the app accepts fails a pull request instead of a release.
       - name: Signing round trip with throwaway keys
         run: |
+          echo "not an app" > app-bundle
+          echo "0.0.1 linux-x86_64 appimage app-bundle" > app-bundles.txt
           scripts/sign-printer-list.sh --mode dryrun --verifier target/release/manifest-lint \
-            manifest/manifest.json manifest/printer_database.json
+            --app-bundles app-bundles.txt manifest/manifest.json manifest/printer_database.json
 
   # Whether this push to main changed what gets signed, so a push that did not neither asks for
   # approval nor re-uploads the same list.

@@ -17,6 +17,7 @@
 
 use async_trait::async_trait;
 use helix_installer_core::app_log::AppLog;
+use helix_installer_core::app_update::{verify_app_update, AppBundle, VerifiedApp};
 use helix_installer_core::backup::SystemDisk;
 use helix_installer_core::bundle::support_bundle_with_app_log;
 use helix_installer_core::busy::{Busy, Live};
@@ -80,6 +81,14 @@ pub enum ErrorKind {
     MoonrakerStopped,
     /// A backup kept on the printer was not deleted; `message` says why.
     NotDeleted,
+    /// The installer's own update could not be downloaded; the app is unchanged.
+    UpdateNotDownloaded,
+    /// The installer's own update did not pass its signature check; the app is unchanged.
+    UpdateRefused,
+    /// No update is published for the kind of package this copy was installed from.
+    UpdateByHand,
+    /// The update passed its check, and putting it in place failed.
+    UpdateFailed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,7 +137,8 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub env: Env,
     pub discovery: Arc<dyn Discovery>,
-    /// The keys the printer list and database must be signed with (`keys::PRINTER_LIST_KEYS`).
+    /// The keys the printer list, its database and an update of this app must be signed with
+    /// (`keys::PRINTER_LIST_KEYS`).
     pub list_keys: ListKeys,
     /// Where to fetch the signed printer list: an `http(s)://` URL or a file path, with its
     /// signatures at `signatures_location`. `None` uses only the cached copy.
@@ -824,15 +834,40 @@ impl AppCore {
     /// The file at `location` and its signatures, neither checked yet.
     async fn fetch_signed(&self, location: &str) -> Result<(Vec<u8>, String), String> {
         let bytes = self.read_location(location, MAX_LIST_BYTES).await?;
-        let sig_location = signatures_location(location, &bytes);
-        let sig = self
-            .read_location(&sig_location, MAX_LIST_SIG_BYTES)
+        let sig = self.fetch_signatures(location, &bytes).await?;
+        Ok((bytes, sig))
+    }
+
+    /// The signatures file of `bytes`, itself from `location`.
+    async fn fetch_signatures(&self, location: &str, bytes: &[u8]) -> Result<String, String> {
+        let sig_location = signatures_location(location, bytes);
+        self.read_location(&sig_location, MAX_LIST_SIG_BYTES)
             .await
             .and_then(|b| {
                 String::from_utf8(b).map_err(|_| format!("{sig_location}: not a text file"))
             })
-            .map_err(|e| format!("no signature file for {location}: {e}"))?;
-        Ok((bytes, sig))
+            .map_err(|e| format!("no signature file for {location}: {e}"))
+    }
+
+    /// `bytes`, downloaded from `url` as the update of this app to version `offered`, once the
+    /// signatures published beside it verify (`app_update::verify_app_update`).
+    pub async fn verify_app_update(
+        &self,
+        url: &str,
+        bytes: Vec<u8>,
+        offered: &str,
+        bundle: AppBundle,
+    ) -> Result<VerifiedApp, CommandError> {
+        let sig = self.fetch_signatures(url, &bytes).await;
+        let checked = sig.and_then(|sig| {
+            let (running, keys) = (&self.cfg.app_version, &self.cfg.list_keys);
+            verify_app_update(bytes, &sig, offered, bundle, running, keys)
+                .map_err(|e| format!("{url}: {e}"))
+        });
+        checked.map_err(|e| {
+            self.log(&format!("update to {offered} refused: {e}"), &[]);
+            CommandError::new(ErrorKind::UpdateRefused, e)
+        })
     }
 
     async fn read_location(&self, location: &str, max: usize) -> Result<Vec<u8>, String> {
@@ -1599,8 +1634,8 @@ pub mod ipc {
     type Core<'a> = State<'a, AppCore>;
 
     #[tauri::command]
-    pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-        crate::updater::install(app).await
+    pub async fn install_update(app: tauri::AppHandle, core: Core<'_>) -> Result<(), CommandError> {
+        crate::updater::install(app, &core).await
     }
 
     #[tauri::command]

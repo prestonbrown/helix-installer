@@ -22,13 +22,16 @@
   let versionClicks = 0;
   let newVersion = $state<string | null>(null);
   let updating = $state(false);
+  let updateError = $state<ApiError | null>(null);
   const tooOld = $derived(screen === "no_list" && listError?.kind === "too_new");
 
   async function installUpdate() {
     updating = true;
+    updateError = null;
     try {
       await api.installUpdate();
-    } catch {
+    } catch (e) {
+      updateError = e as ApiError;
       updating = false;
     }
   }
@@ -102,6 +105,16 @@
   });
 </script>
 
+{#snippet updateFailure()}
+  {#if updateError}
+    <div class="update-error" role="alert">
+      <p>{updateError.message}</p>
+      <button onclick={() => openGuide(INSTALLER_PAGE)}>Open the download page</button>
+      {#if updateError.detail}<p class="muted small">Technical detail: {updateError.detail}</p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 <div class="shell">
   <header class="top">
     <span class="logo"><img class="logo-mark" src={helixMark} alt="HelixScreen logo" />HelixScreen Installer</span>
@@ -113,6 +126,7 @@
         {updating ? "Updating…" : "Update and restart"}
       </button>
     </div>
+    {@render updateFailure()}
   {/if}
   </header>
 
@@ -133,6 +147,7 @@
             <button onclick={load}>Try again</button>
           {/if}
         </div>
+        {@render updateFailure()}
         {#if listError?.detail}<p class="muted small">Technical detail: {listError.detail}</p>{/if}
       </section>
     {:else if screen === "no_list"}
@@ -197,6 +212,12 @@
     align-items: center;
     justify-content: center;
     margin-top: 0.5rem;
+  }
+  .update-error {
+    max-width: 640px;
+    margin: 0.5rem auto 0;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
   main {
     width: 100%;

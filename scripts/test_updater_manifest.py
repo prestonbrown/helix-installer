@@ -61,6 +61,19 @@ class UpdaterManifest(unittest.TestCase):
         )
         written = json.loads((out / "latest.json").read_text())
         self.assertEqual(written, manifest)
+        # Both Mac architectures share one file, so it is signed once.
+        self.assertEqual(
+            updater_manifest.signing_list(manifest, out),
+            [
+                f"0.1.0 {what} {out}/HelixScreen_Installer_0.1.0{name}"
+                for what, name in [
+                    ("windows-x86_64 nsis", "_x64-setup.exe"),
+                    ("linux-x86_64 appimage", "_amd64.AppImage"),
+                    ("linux-aarch64 appimage", "_aarch64.AppImage"),
+                    ("darwin-universal app", ".app.tar.gz"),
+                ]
+            ],
+        )
 
     def test_each_linux_architecture_gets_its_own_appimage(self):
         manifest, out = self.build(
@@ -85,6 +98,10 @@ class UpdaterManifest(unittest.TestCase):
     def test_a_bundle_named_for_another_version_is_refused(self):
         with self.assertRaises(SystemExit):
             self.build(["windows/HelixScreen Installer_0.0.9_x64-setup.exe"])
+
+    def test_a_bundle_whose_name_cannot_go_in_the_signing_list_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.build(["linux/HelixScreen\nInstaller_0.1.0_amd64.AppImage"])
 
     def test_no_signed_bundle_is_an_error(self):
         d = Path(tempfile.mkdtemp())

@@ -40,7 +40,7 @@ Build this table and show it:
 | What | Needs | Effect when missing |
 |---|---|---|
 | Printer-list keys | `--check-keys` passes; env secrets `MANIFEST_SIGNING_KEY`, `MANIFEST_SIGNING_KEY_PASSWORD`, `MANIFEST_MLDSA_KEY`, `MANIFEST_SLHDSA_KEY`, `R2_*`; variable `MANIFEST_PUBLISH_ENABLED=true` | **Blocking.** The app trusts no printer list, so it can do nothing. Stop and walk Preston through `docs/SIGNING.md` steps 1-5. |
-| In-app updater | `UPDATER_PUBKEY` non-empty in keys.rs; repo secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Installed copies never update themselves; users download each release by hand. |
+| In-app updater | `UPDATER_PUBKEY` non-empty in keys.rs; repo secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the printer-list keys above, which sign every update too | Installed copies never update themselves; users download each release by hand. |
 | macOS | repo secrets `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (sign), plus `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` (notarize) | Gatekeeper blocks the .dmg until the user uses Privacy & Security > Open Anyway. |
 | Windows | repo secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` | SmartScreen warns until the user picks More info > Run anyway. |
 
@@ -51,7 +51,8 @@ the commands that need a secret are his to run, never paste a secret into this s
 but not all) is always a question: the workflow treats it as missing.
 
 Two rules that are not choices:
-- The updater key, once compiled in, is permanent: a new key strands every installed copy.
+- The updater key and the printer-list keys, once compiled in, are permanent: a new key strands
+  every installed copy (`docs/SIGNING.md` "A new key").
   Adding `UPDATER_PUBKEY` is a code change on its own commit, through CI, before the tag.
 - Approving the `manifest-publish` deployment of `publish-updater` ships the update to every
   installed copy within minutes, even while the GitHub release is a draft.
@@ -130,8 +131,11 @@ gh release edit vX.Y.Z --draft=false
 ```
 
 Then, if the updater is set up and step 5 did not already approve it, Preston approves the
-`publish-updater` deployment in GitHub (Actions > the release run > Review deployments). Check
-`https://releases.helixscreen.org/installer/app/latest.json` names X.Y.Z. A printer list that waited
+`publish-updater` deployment in GitHub (Actions > the release run > Review deployments). Its "Sign the
+bundles" step prints `all three signatures verify` for each bundle and for both lists. Check
+`https://releases.helixscreen.org/installer/app/latest.json` names X.Y.Z. Then, from a copy of the
+previous release (none exists for the first), press "Update and restart" once: it must come back as
+X.Y.Z. A printer list that waited
 for this version is approved after that, and checked the same way as above.
 
 Release notes name every row from step 2 that shipped without signing, and how users get past it

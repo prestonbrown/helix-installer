@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 
-/// The keys the printer list and the printer database must be signed with, all of them. They
-/// sign nothing else, and no release key signs these files.
+/// The keys the printer list, the printer database and the installer's own updates must be signed
+/// with, all of them. They sign nothing else, and no HelixScreen release key signs these files.
 #[derive(Debug, Clone)]
 pub struct ListKeys {
     /// The text of a minisign `.pub` file, or its bare base64 key line.
@@ -18,7 +18,7 @@ const PRINTER_LIST_PQ: &str = include_str!("keys/printer-list-pq.pub");
 
 /// The production printer list keys: `keys/printer-list.pub` and `keys/printer-list-pq.pub`, the
 /// only place they are set. Changing one means every installed app stops trusting the published
-/// list, so they are permanent (`docs/SIGNING.md`). A debug build can be given others in
+/// list and every update, so they are permanent (`docs/SIGNING.md`). A debug build can be given others in
 /// `HELIX_INSTALLER_PUBKEY` and `HELIX_INSTALLER_PQ_PUBKEY`.
 pub static PRINTER_LIST_KEYS: ListKeys = ListKeys {
     minisign: Cow::Borrowed(include_str!("keys/printer-list.pub")),
@@ -42,7 +42,7 @@ pub fn manifest_location(override_: Option<String>) -> String {
 
 /// The public half of the key release builds are signed with for the in-app updater (the text
 /// printed by `npx tauri signer generate`). Installed copies accept only updates signed with its
-/// private half, so it is permanent (`docs/SIGNING.md`); blank switches update checks off.
+/// private half, besides `PRINTER_LIST_KEYS` (`app_update`), so it is permanent (`docs/SIGNING.md`); blank switches update checks off.
 pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4QUUzMzg4NkRFMjgyNzgKUldSNGd1SnRpRE91MkkxRkJhbU9yV2xreDFNNVBOcEQ4Wk1qMkhLc1IyOExNOGlHRUlBd2gzNVEK";
 
 /// Where the app looks for a newer release: a Tauri updater manifest.

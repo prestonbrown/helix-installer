@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Signature checks: the installer's own printer list and database, and HelixScreen's release
-//! lists. Each needs an Ed25519 (minisign), an ML-DSA-87 and an SLH-DSA-SHAKE-128f signature
+//! lists (its own updates are `app_update`'s). Each needs an Ed25519 (minisign), an ML-DSA-87 and an SLH-DSA-SHAKE-128f signature
 //! over the same trusted comment, all checked in `verify_all`. Release lists and printer lists
 //! have separate keys, post-quantum context strings and trusted comments, so neither can pass
 //! as the other.
@@ -128,7 +128,7 @@ pub fn verify_channel_signatures(
 
 /// The largest printer list or printer database read: each is well under 1 MiB.
 pub const MAX_LIST_BYTES: usize = 4 << 20;
-/// The largest signatures file read: it is about 30 KB.
+/// The largest signatures file read, a list's or an app bundle's: it is about 30 KB.
 pub const MAX_LIST_SIG_BYTES: usize = 64 * 1024;
 
 /// A file the installer's printer list keys sign.
@@ -161,9 +161,9 @@ impl SignedList {
     }
 }
 
-/// Where the signatures of the list `bytes`, itself at `location` (a URL or a path), are: a
-/// file named by the list's own hash. Publishing the signatures before the list means whoever
-/// reads a list, old or new, finds the signatures that belong to it.
+/// Where the signatures of the list or app bundle `bytes`, itself at `location` (a URL or a
+/// path), are: a file named by its own hash. Publishing the signatures first means whoever reads
+/// a file, old or new, finds the signatures that belong to it.
 pub fn signatures_location(location: &str, bytes: &[u8]) -> String {
     format!("{location}.{}.sig", sha256_hex(bytes))
 }
@@ -182,27 +182,33 @@ pub enum ListSigError {
     Older,
 }
 
-/// Accepts `bytes` as `list` only when all three signatures in `sig` verify by `keys` and their
-/// trusted comment names `list`; returns when it was signed (Unix seconds). `sig` is a
-/// `.minisig` file's four lines followed by a `.pqsig` file's.
+/// The trusted comment of `sig` once all three signatures in it verify over `bytes` under
+/// `context` by `keys`. `sig` is a `.minisig` file's four lines followed by a `.pqsig` file's.
+pub(crate) fn verify_joined(
+    bytes: &[u8],
+    sig: &str,
+    context: &[u8],
+    keys: &ListKeys,
+) -> Result<String, SignatureError> {
+    let minisig_end = sig
+        .match_indices('\n')
+        .nth(3)
+        .map_or(sig.len(), |(i, _)| i + 1);
+    let (minisig, pqsig) = sig.split_at(minisig_end);
+    let sigs = ListSignatures { minisig, pqsig };
+    verify_all(bytes, sigs, context, &[&keys.minisign], &[&keys.pq])
+}
+
+/// Accepts `bytes` as `list` only when all three signatures in `sig` (as `verify_joined` reads
+/// it) verify by `keys` and their trusted comment names `list`; returns when it was signed (Unix
+/// seconds).
 pub fn verify_list_signatures(
     bytes: &[u8],
     sig: &str,
     list: SignedList,
     keys: &ListKeys,
 ) -> Result<u64, ListSigError> {
-    let minisig_end = sig
-        .match_indices('\n')
-        .nth(3)
-        .map_or(sig.len(), |(i, _)| i + 1);
-    let (minisig, pqsig) = sig.split_at(minisig_end);
-    let found = verify_all(
-        bytes,
-        ListSignatures { minisig, pqsig },
-        PRINTER_LIST_CONTEXT,
-        &[&keys.minisign],
-        &[&keys.pq],
-    )?;
+    let found = verify_joined(bytes, sig, PRINTER_LIST_CONTEXT, keys)?;
     list.signed_at(&found).ok_or(ListSigError::WrongFile {
         expected: list.file_name(),
         found,

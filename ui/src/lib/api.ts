@@ -28,6 +28,10 @@ export type ErrorKind =
   | "run_committed"
   | "moonraker_stopped"
   | "not_deleted"
+  | "update_not_downloaded"
+  | "update_refused"
+  | "update_by_hand"
+  | "update_failed"
   | "unexpected";
 
 const MESSAGES: Record<ErrorKind, string> = {
@@ -49,6 +53,14 @@ const MESSAGES: Record<ErrorKind, string> = {
   moonraker_stopped:
     "Moonraker is stopped on your printer. Continue to start it again before you put this aside.",
   not_deleted: "The backup was not deleted.",
+  update_not_downloaded:
+    "The new version couldn't be downloaded. This installer was not changed and still works. Check that this computer is connected to the internet, then try again.",
+  update_refused:
+    "The new version was not installed, because the installer couldn't confirm it is genuine. This installer was not changed and still works. You can download the new version yourself from helixscreen.org/installer.",
+  update_by_hand:
+    "This copy can't update itself. It was not changed and still works. Download the new version from helixscreen.org/installer.",
+  update_failed:
+    "The new version couldn't be put in place. Close the installer and open it again. If it doesn't open or is still the old version, download the new one from helixscreen.org/installer.",
   unexpected: "The installer couldn't do that. Try again, or close the installer and open it again.",
 };
 

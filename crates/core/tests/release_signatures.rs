@@ -2,9 +2,10 @@
 
 //! The three signatures of a HelixScreen release list, over files HelixScreen's own release
 //! tooling signed (`fixtures/release_signing/README.md`), so both sides are held to one format;
-//! and those of the installer's own printer list and database.
+//! and those of the installer's own printer list, database and updates.
 
 use base64::prelude::{Engine, BASE64_STANDARD};
+use helix_installer_core::app_update::{verify_app_update, AppBundle, AppSigError};
 use helix_installer_core::keys::{
     ListKeys, ReleaseKeys, PRINTER_LIST_KEYS, PRINTER_LIST_KEYS_SET, RELEASE_KEYS,
 };
@@ -25,7 +26,10 @@ use std::sync::Arc;
 mod printer_list;
 #[path = "support/release_list.rs"]
 mod release_list;
-use printer_list::{list_keys, minisig, sign_db, sign_list, sign_with_comment, PQ_KEY, SIGNED_AT};
+use printer_list::{
+    list_keys, minisig, sign_app, sign_app_comment, sign_db, sign_list, sign_with_comment, PQ_KEY,
+    SIGNED_AT,
+};
 
 fn text(name: &str) -> String {
     let dir = concat!(
@@ -451,6 +455,120 @@ fn printer_list_keys_are_complete_and_never_release_keys() {
             ..good.clone()
         };
         assert!(list_keys_problem(&half, &release).is_some());
+    }
+}
+
+const APP: &[u8] = b"an app bundle";
+const BUNDLE: AppBundle = AppBundle::LinuxX64AppImage;
+
+fn signed_app(version: &str) -> String {
+    sign_app(APP, version, "linux-x86_64", "appimage")
+}
+
+/// `sig` checked as the update of a 0.2.0 copy to `offered`: when it was signed.
+fn check_app(sig: &str, offered: &str) -> Result<u64, AppSigError> {
+    let read = verify_app_update(APP.to_vec(), sig, offered, BUNDLE, "0.2.0", &list_keys())?;
+    assert_eq!(read.bytes(), APP);
+    Ok(read.signed_at())
+}
+
+#[test]
+fn an_app_update_needs_all_three_signatures() {
+    let good = signed_app("0.3.0");
+    assert_eq!(check_app(&good, "0.3.0"), Ok(SIGNED_AT));
+    let pq = |e| Err(SignatureError::PostQuantum(e).into());
+    let no_ed25519 = Err(SignatureError::Ed25519.into());
+    assert_eq!(check_app(&flip_in_line(&good, 1), "0.3.0"), no_ed25519);
+    for (line, alg) in [(6, ML), (7, SLH)] {
+        let sig = flip_in_line(&good, line);
+        assert_eq!(check_app(&sig, "0.3.0"), pq(PqSigError::BadSignature(alg)));
+        let sig = with_line(&good, line, None);
+        assert_eq!(check_app(&sig, "0.3.0"), pq(PqSigError::Missing(alg)));
+    }
+    let changed = b"an app bundlf".to_vec();
+    assert_eq!(
+        verify_app_update(changed, &good, "0.3.0", BUNDLE, "0.2.0", &list_keys()),
+        Err(SignatureError::Ed25519.into())
+    );
+}
+
+#[test]
+fn an_app_update_is_only_the_version_and_bundle_it_was_signed_as() {
+    let wrong = |sig: &str, offered: &str| {
+        let read = check_app(sig, offered);
+        assert!(
+            matches!(read, Err(AppSigError::WrongBundle { .. })),
+            "{read:?}"
+        );
+    };
+    // An old genuine bundle offered under a higher version number.
+    wrong(&signed_app("0.3.0"), "9.0.0");
+    wrong(
+        &sign_app(APP, "0.3.0", "linux-aarch64", "appimage"),
+        "0.3.0",
+    );
+    wrong(&sign_app(APP, "0.3.0", "linux-x86_64", "deb"), "0.3.0");
+    for comment in [
+        "file:installer/app version:0.3.0 target:linux-x86_64 kind:appimage",
+        "file:installer/app version:0.3.0 target:linux-x86_64 kind:appimage signed:",
+        "file:installer/manifest.json signed:5",
+        "file:manifest.json channel:stable",
+    ] {
+        wrong(&sign_app_comment(APP, comment), "0.3.0");
+    }
+}
+
+#[test]
+fn an_app_update_must_be_newer_than_the_running_copy() {
+    for (version, newer) in [
+        ("0.2.1", true),
+        ("0.10.0", true),
+        ("0.3.0-beta.1", true),
+        ("0.2.0", false),
+        ("0.2.0-beta.1", false),
+        ("0.1.9", false),
+        ("newest", false),
+    ] {
+        let read = check_app(&signed_app(version), version);
+        let refused = matches!(read, Err(AppSigError::NotNewer { .. }));
+        assert_eq!((read.is_ok(), refused), (newer, !newer), "{version}");
+    }
+}
+
+/// The one key set signs lists and app bundles; the context string alone keeps them apart, even
+/// under a comment copied from the other.
+#[test]
+fn an_app_update_and_a_printer_list_never_pass_as_each_other() {
+    let list = "file:installer/manifest.json signed:5";
+    let app = "file:installer/app version:0.3.0 target:linux-x86_64 kind:appimage signed:5";
+    let bad = SignatureError::PostQuantum(PqSigError::BadSignature(ML));
+    assert_eq!(
+        check_app(&sign_with_comment(APP, app), "0.3.0"),
+        Err(bad.clone().into())
+    );
+    let sig = sign_app_comment(LIST, list);
+    assert_eq!(check(&sig, PRINTERS, &list_keys()), Err(bad.into()));
+    let release = format!("{}{}", minisig(APP, app), PQ_KEY.sign(APP, app));
+    assert!(check_app(&release, "0.3.0").is_err());
+}
+
+#[test]
+fn a_copy_takes_only_the_bundle_of_its_platform_and_package() {
+    let of =
+        |os, arch, package| AppBundle::for_copy(os, arch, package).map(|b| (b.target(), b.kind()));
+    let appimage = Some(("linux-x86_64", "appimage"));
+    assert_eq!(of("linux", "x86_64", Some("appimage")), appimage);
+    assert_eq!(of("linux", "x86_64", None), appimage);
+    let arm = Some(("linux-aarch64", "appimage"));
+    assert_eq!(of("linux", "aarch64", Some("appimage")), arm);
+    let setup = Some(("windows-x86_64", "nsis"));
+    assert_eq!(of("windows", "x86_64", Some("nsis")), setup);
+    for arch in ["x86_64", "aarch64"] {
+        let mac = Some(("darwin-universal", "app"));
+        assert_eq!(of("macos", arch, Some("app")), mac);
+    }
+    for (os, package) in [("linux", "deb"), ("linux", "rpm"), ("windows", "msi")] {
+        assert_eq!(of(os, "x86_64", Some(package)), None);
     }
 }
 

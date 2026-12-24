@@ -934,7 +934,9 @@ export function install(): void {
     const a = (args ?? {}) as Record<string, unknown>;
     switch (cmd) {
       case "pending_update":
-        return screen === "too_new" ? "0.3.0" : null;
+        return screen === "too_new" || screen === "update_refused" ? "0.3.0" : null;
+      case "install_update":
+        throw { kind: "update_refused", message: "the Ed25519 signature does not verify", doc: null };
       case "app_info":
         return { version: "0.2.0", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
       case "printers":

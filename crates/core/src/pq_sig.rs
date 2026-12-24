@@ -10,8 +10,8 @@
 //! ```
 //!
 //! Both signatures cover the SHA-512 of the list followed by the trusted comment, under a
-//! FIPS 204/205 context string that says what kind of list it is (`RELEASE_CONTEXT`,
-//! `PRINTER_LIST_CONTEXT`), so a signature made for one kind never verifies as the other. A key line is laid out the same way with
+//! FIPS 204/205 context string that says what kind of file it is (`RELEASE_CONTEXT`,
+//! `PRINTER_LIST_CONTEXT`, `APP_UPDATE_CONTEXT`), so a signature made for one kind never verifies as the other. A key line is laid out the same way with
 //! the public key in place of the signature, and its key id is the first 8 bytes of the key's
 //! SHA-512. The format is HelixScreen's (`docs/devel/RELEASE_SIGNING.md` in its repository).
 
@@ -24,6 +24,8 @@ use slh_dsa::Shake128f;
 pub const RELEASE_CONTEXT: &[u8] = b"helixscreen-release-v1";
 /// The context the printer list and the printer database are signed under.
 pub const PRINTER_LIST_CONTEXT: &[u8] = b"helixscreen-installer-list-v1";
+/// The context the installer's own update bundles are signed under.
+pub const APP_UPDATE_CONTEXT: &[u8] = b"helixscreen-installer-app-v1";
 const TAG_LEN: usize = 2;
 const KEY_ID_LEN: usize = 8;
 const HEADER_LEN: usize = TAG_LEN + KEY_ID_LEN;

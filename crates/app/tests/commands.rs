@@ -6,6 +6,7 @@ use helix_installer_app_lib::commands::{
     Connection, Discovery, ErrorKind,
 };
 use helix_installer_core::app_log::AppLog;
+use helix_installer_core::app_update::AppBundle;
 use helix_installer_core::discovery::{Candidate, SearchProgress};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Channel, Login};
@@ -25,7 +26,9 @@ mod release_list;
 use release_list::{channel_comment, publish_with_comment};
 #[path = "../../core/tests/support/printer_list.rs"]
 mod printer_list;
-use printer_list::{list_keys, sign_db, sign_list, sign_list_at, write_signed, SIGNED_AT};
+use printer_list::{
+    list_keys, sign_app, sign_db, sign_list, sign_list_at, write_signed, SIGNED_AT,
+};
 
 const ADDR: &str = "192.168.1.50";
 const OTHER: &str = "192.168.1.51";
@@ -340,6 +343,36 @@ async fn an_oversized_printer_list_or_signatures_file_is_refused() {
             .printers()
             .await;
         assert_eq!(read.is_ok(), loads, "{read:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_update_is_refused_without_a_readable_signatures_file() {
+    let url = "https://releases.example.test/installer/app/9.0.0/app.AppImage";
+    let bundle = AppBundle::LinuxX64AppImage;
+    let bytes = b"an app bundle".to_vec();
+    let good = sign_app(&bytes, "9.0.0", bundle.target(), bundle.kind());
+    let room = (64 * 1024 - good.len()) / 4 * 4;
+    let filled = |n| Some(format!("{good}{}", "A".repeat(n)));
+    for (sig, passes) in [
+        (Some(good.clone()), true),
+        (filled(room), true),
+        (filled(room + 4), false),
+        (None, false),
+    ] {
+        let f = Fakes::new();
+        if let Some(sig) = sig {
+            f.fetch
+                .add(&signatures_location(url, &bytes), sig.into_bytes());
+        }
+        let data = tempfile::tempdir().unwrap();
+        let read = core(&f, data.path(), None)
+            .verify_app_update(url, bytes.clone(), "9.0.0", bundle)
+            .await;
+        match read {
+            Ok(app) => assert!(passes && app.bytes() == bytes),
+            Err(e) => assert!(!passes && e.kind == ErrorKind::UpdateRefused, "{e:?}"),
+        }
     }
 }
 

@@ -11,10 +11,11 @@ compiled into it (`PRINTER_LIST_KEYS` in `crates/core/src/keys.rs`):
 | SLH-DSA-SHAKE-128f | `printer-list-pq.pub` | `MANIFEST_SLHDSA_KEY` |
 
 They are not HelixScreen's release keys and must never be. `manifest-lint --check-keys` refuses a
-key used for both. A signature also names what it covers, so neither file passes as the other or as
+key used for both. They also sign the installer's own updates ("In-app updater" below). A signature also names what it covers, so neither file passes as the other or as
 a release list even under one key: the post-quantum context string is
 `helixscreen-installer-list-v1`, and the trusted comment is exactly
-`file:installer/<file name> signed:<Unix seconds>`.
+`file:installer/<file name> signed:<Unix seconds>`. An app update has a context and a comment of its
+own.
 
 **The signatures file.** `<file>.<sha256 of the file>.sig` beside the file holds the four `.minisig`
 lines, then the `.pqsig` lines (HelixScreen's format, below). Its name comes from the file's own
@@ -89,8 +90,9 @@ When `$BACKUP` does not exist, `cp` names the copy after it and `diff` finds no 
 or exFAT disk does not keep the files' permissions, so anyone who can read that disk can read them.
 
 The commit counts once it is merged to `main` and pushed. Every build from then on trusts exactly
-those keys. Changing one later strands every installed copy until it updates, so treat them as
-permanent.
+those keys. Changing one later strands every installed copy: it refuses the new lists, and it refuses
+the update that would bring it the new keys. Treat them as permanent. "A new key" below says what a
+change would take.
 
 ## 3. Create the environment with a required reviewer
 
@@ -272,6 +274,31 @@ Set repository secrets with `gh secret set NAME -R prestonbrown/helix-installer`
 
 ## In-app updater
 
+An update replaces the app only when four signatures verify over the downloaded file: Tauri's own
+(Ed25519, `UPDATER_PUBKEY`), then the three the printer list needs, by the same keys
+(`PRINTER_LIST_KEYS`), checked by `crates/core/src/app_update.rs` between the download and the
+install. Nothing is written over the app or run before that, and what is installed is the checked
+bytes in memory.
+
+| Published file | Target | Kind | Offered to |
+|---|---|---|---|
+| `*_amd64.AppImage` | `linux-x86_64` | `appimage` | AppImage copies |
+| `*_aarch64.AppImage` | `linux-aarch64` | `appimage` | AppImage copies |
+| `*-setup.exe` | `windows-x86_64` | `nsis` | copies installed by the `.exe` |
+| `*.app.tar.gz` | `darwin-universal` | `app` | every Mac copy |
+
+- The signatures file is `<bundle>.<sha256 of the bundle>.sig`, in the printer list's format, at most
+  64 KiB. The post-quantum context string is `helixscreen-installer-app-v1`, and the trusted comment is
+  exactly `file:installer/app version:<version> target:<target> kind:<kind> signed:<Unix seconds>`.
+- The signed version must be the one offered and newer than the running copy, so a forged
+  `latest.json` cannot pass an old bundle off as a new version. Tauri's `requireSignedVersion` stays
+  off: this check covers it.
+- A copy installed from a `.deb`, `.rpm` or `.msi` has no bundle of its kind. It says so and points to
+  the download page.
+- A refusal leaves the app as it is and says so, with the download page. The update stays on offer.
+- A debug build takes `HELIX_INSTALLER_PUBKEY` and `HELIX_INSTALLER_PQ_PUBKEY` in place of the three
+  keys, as for the list. A release build ignores them.
+
 The app checks `https://releases.helixscreen.org/installer/app/latest.json` once at startup,
 using the public key compiled in as `UPDATER_PUBKEY` in `crates/core/src/keys.rs` (key id
 D8AE33886DE28278). A blank key switches the check off and the app shows nothing.
@@ -292,31 +319,46 @@ Paste the public key into `UPDATER_PUBKEY` and commit; builds from then on check
 Changing it later strands every installed copy, so treat it as permanent and back the private
 key up offline.
 
+**A new key.** An installed copy trusts exactly the keys it was built with. To change one, release a
+version signed with the old keys that has the new ones compiled in. Copies that install it follow
+the new keys from then on. `latest.json` names only one version, so a copy that has not updated
+before the next release is stranded and must be replaced by hand: leave that version on offer for
+as long as possible. Between it and the next one, a printer list can be signed for only one of the
+two groups. `publish-updater` checks with the keys of the version it releases, so as it stands it
+refuses such a release and needs changing first. If the old keys are lost, every copy must be replaced by hand.
+
 With `TAURI_SIGNING_PRIVATE_KEY` set the release builds updater bundles and `.sig` files, and
-the `publish-updater` job writes `latest.json` plus the bundles to `installer/app/<version>/` in
-the release bucket, after you approve the `manifest-publish` deployment (same environment and R2
-secrets as the printer list above; the environment needs the `v*` tag policy from step 3). The
-version comes from `crates/app/tauri.conf.json`, and the job refuses a tag that does not name it
-(`v0.2.0` for `"version": "0.2.0"`). Bump the version before tagging.
+the `publish-updater` job signs each bundle with the printer list keys, has the app's own verifier
+accept every one (`manifest-lint --verify-app`), and uploads the bundles and signatures to
+`installer/app/<version>/` in the release bucket, then `latest.json`. It runs after you approve the
+`manifest-publish` deployment (same environment and R2 secrets as the printer list above; the
+environment needs the `v*` tag policy from step 3). The version comes from `crates/app/tauri.conf.json`, and the job refuses a tag that does not name it
+(`v0.2.0` for `"version": "0.2.0"`). Bump the version before tagging. It runs only for a tag; a
+manual run of the workflow on a branch builds the bundles and publishes nothing.
+
+**What the approval signs.** The bundles are the workflow artifacts of the same run, built from the
+tag's commit. Only that run's jobs can write those; the draft release's files are not read. The
+build uses no cache, so nothing stored by another run goes into it. Only an admin can push a `v*`
+tag. What nothing checks is the build itself: a bad commit, dependency or build tool inside the tag
+is signed like any other, so approve only a tag you made from a commit you know. The same
+job also builds the verifier, on the machine that is then given the private keys. The signing script
+runs it after deleting the key files, but a hostile dependency could still read them from another
+process there.
 
 The updater bundles and `.sig` files go only to the bucket. The GitHub release carries just the
 installers people download (`.dmg`, `-setup.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`): the
 `trim-release` job deletes anything else from the draft.
 
-Two things to know before approving that deployment:
+Before approving that deployment, know that:
 
 - **Approving it ships the update.** Every installed copy sees `latest.json` within minutes,
   even though the GitHub release is still a draft. Check the draft first and approve only when
   you mean to release. The first release with the printer list's keys is the exception (§ 6 above).
-- **The updater does not check the version signature** (`requireSignedVersion`, unset under
-  `plugins.updater` in `crates/app/tauri.conf.json`, is off by default). It verifies the downloaded bundle's signature, but anyone able
-  to serve a forged `latest.json` could pair a higher version number with an older, genuinely
-  signed bundle. Set it to `true` once every release users can update from was signed by a
-  Tauri CLI that records the version in the signature.
+- **An older update can still be served.** Whoever controls the bucket or a copy's connection can
+  hold it back, or offer any version ever signed that is newer than the one it runs.
 
-The updater key is a repository secret, so any run of the release workflow (a tag, a manual
-dispatch on any branch) produces validly signed bundles; only `latest.json`, behind the
-environment, decides what users get.
+`TAURI_SIGNING_PRIVATE_KEY` is a repository secret, so any run of the release workflow, on any branch,
+can use it. That is not enough to update anyone: the other three signatures need the environment.
 
 ## Apple (on hold)
 

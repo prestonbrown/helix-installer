@@ -25,6 +25,10 @@ tauri-plugin-updater = "2"
 [dev-dependencies]
 helix_installer_core = { path = "../core", features = ["fakes"] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+base64 = "0.22"
 minisign = "0.10.0"
 pq_test_key = { path = "../pq-test-key" }
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tauri = { version = "2", features = ["test"] }

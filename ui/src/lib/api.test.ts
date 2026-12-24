@@ -56,6 +56,18 @@ describe("printers", () => {
   });
 });
 
+describe("installUpdate", () => {
+  it("says a refused update changed nothing and where to download it by hand", async () => {
+    for (const kind of ["update_refused", "update_by_hand"]) {
+      rejectWith(kind, "the Ed25519 signature does not verify");
+      const e = await failure(api.installUpdate());
+      expect(e.kind).toBe(kind);
+      expect(e.message).toMatch(/not changed/);
+      expect(e.message).toContain("helixscreen.org/installer");
+    }
+  });
+});
+
 describe("discover", () => {
   it("returns the printers found", async () => {
     invoke.mockResolvedValueOnce([{ key: "a" }]);

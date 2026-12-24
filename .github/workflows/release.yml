@@ -127,12 +127,12 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.label == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # No build caches here or below: publish-updater signs what this job builds, so nothing an
+      # earlier run stored goes into it.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          package-manager-cache: false
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -261,9 +261,13 @@ jobs:
   # The update manifest the app reads. Runs only when the updater key exists, and only after a
   # reviewer approves the manifest-publish environment (the same one that guards the printer list;
   # its deployment policy must admit `v*` tags, docs/SIGNING.md).
+  #
+  # Runs for a tag only: what it signs is offered to every installed copy. Its bundles are this
+  # run's own workflow artifacts, which only this run's jobs can write, built from the tag's
+  # commit. The draft release's assets, which anyone with write access can replace, are not read.
   publish-updater:
     needs: [plan, build]
-    if: needs.plan.outputs.updater == 'true'
+    if: needs.plan.outputs.updater == 'true' && github.ref_type == 'tag'
     # Named, not ubuntu-latest: signing needs an image with OpenSSL 3.5 or later.
     runs-on: ubuntu-26.04
     environment: manifest-publish
@@ -294,17 +298,15 @@ jobs:
             exit 1
           fi
       # The bundles' file names carry no reliable version (the macOS one has none at all), so the
-      # version comes from the app's config, and a tag run must be tagged with that version.
+      # version comes from the app's config, and the tag must name that version.
       - name: Read the app version
         run: |
           version=$(jq -r .version crates/app/tauri.conf.json)
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
             echo "::error::Not publishing updates: tag ${GITHUB_REF_NAME} does not match version ${version} in crates/app/tauri.conf.json."
             exit 1
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-      # The update goes out only when this environment's keys sign a printer list the app at this
-      # tag accepts: otherwise every copy that updated would have no list to read.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
@@ -316,7 +318,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y minisign
-      - name: The printer list can be signed for this app
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          path: bundles
+      - name: Write latest.json
+        run: |
+          python3 scripts/updater_manifest.py bundles "$R2_PUBLIC_URL/installer/app" out "$APP_VERSION" > app-bundles.txt
+          cat app-bundles.txt
+      # Fails unless the app at this tag accepts every bundle as the update it will be offered as.
+      # The update also goes out only when these keys sign a printer list that app accepts:
+      # otherwise every copy that updated would have no list to read. That list is thrown away.
+      - name: Sign the bundles
         env:
           MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
           MANIFEST_SIGNING_KEY_PASSWORD: ${{ secrets.MANIFEST_SIGNING_KEY_PASSWORD }}
@@ -324,13 +336,8 @@ jobs:
           MANIFEST_SLHDSA_KEY: ${{ secrets.MANIFEST_SLHDSA_KEY }}
         run: |
           scripts/sign-printer-list.sh --mode publish --verifier target/release/manifest-lint \
-            manifest/manifest.json manifest/printer_database.json
+            --app-bundles app-bundles.txt manifest/manifest.json manifest/printer_database.json
           rm -f manifest/*.sig
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
-        with:
-          path: bundles
-      - name: Write latest.json
-        run: python3 scripts/updater_manifest.py bundles "$R2_PUBLIC_URL/installer/app" out "$APP_VERSION"
       - name: Upload to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -338,6 +345,7 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -e
-          # Bundles first, so latest.json never names a file that is not there yet.
+          # Bundles and their signatures first, so latest.json never names a file that is not there
+          # yet or that the app would refuse.
           aws s3 sync out "s3://${R2_BUCKET}/installer/app/${APP_VERSION}" --endpoint-url "$R2_ENDPOINT" --exclude latest.json
           aws s3 cp out/latest.json "s3://${R2_BUCKET}/installer/app/latest.json" --endpoint-url "$R2_ENDPOINT" --content-type application/json --cache-control "max-age=300"
