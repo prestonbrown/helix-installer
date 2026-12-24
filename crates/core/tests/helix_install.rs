@@ -13,8 +13,8 @@ use helix_installer_core::manifest::{Channel, Login, Manifest, Secret, Step};
 use helix_installer_core::run_state::{DoneKind, RunState};
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
 use helix_installer_core::steps::helix_install::{
-    new_install_channel, releases_manifest_url, GITHUB_RELEASE_API, HELIX_INSTALL_SILENCE,
-    INSTALLED_VERSION_PROBE,
+    new_install_channel, releases_manifest_url, HELIX_INSTALL_SILENCE, INSTALLED_VERSION_PROBE,
+    MANUAL_REMOVAL_GUIDE,
 };
 use helix_installer_core::steps::printing::processes_script;
 use helix_installer_core::steps::progress::{parse_progress_line, ProgressEvent, StepStatus};
@@ -31,6 +31,7 @@ use release_list::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -162,13 +163,12 @@ fn tarball_url(platform: &str) -> String {
     format!("https://releases.helixscreen.org/releases/{TAG}/helixscreen-{platform}-{TAG}.tar.gz")
 }
 
-const INSTALL_SH_URL: &str =
-    "https://github.com/prestonbrown/helixscreen/releases/download/v1.1.5/install.sh";
+const SIGNED_INSTALL_SH_URL: &str = "https://releases.helixscreen.org/releases/v1.1.5/install.sh";
 
 impl Fakes {
-    /// A releases manifest with `platforms`, each serving `TARBALL`, and a GitHub release
-    /// whose `install.sh` asset carries `digest`.
-    fn new(platforms: &[&str], install_sh_asset: Value) -> Self {
+    /// A releases manifest with `platforms`, each serving `TARBALL`, whose `installer` entry
+    /// names `script`.
+    fn new(platforms: &[&str], script: &[u8]) -> Self {
         let fetch = Arc::new(FakeFetch::new());
         let mut assets = serde_json::Map::new();
         for p in platforms {
@@ -184,23 +184,13 @@ impl Fakes {
             "notes": "notes",
             "published_at": "2026-10-01T00:00:00Z",
             "assets": assets,
+            "installer": { "url": SIGNED_INSTALL_SH_URL, "sha256": sha(script), "size": script.len() },
         });
         let release_list = release.to_string().into_bytes();
         for channel in [Channel::Stable, Channel::Beta] {
             publish_release_list(&fetch, channel, release_list.clone());
         }
-        let gh = json!({
-            "tag_name": TAG,
-            "assets": [
-                { "name": "helixscreen-pi-v1.1.5.tar.gz", "browser_download_url": "https://example.invalid/x", "digest": "sha256:00" },
-                install_sh_asset,
-            ]
-        });
-        fetch.add(
-            &format!("{GITHUB_RELEASE_API}/{TAG}"),
-            gh.to_string().into_bytes(),
-        );
-        fetch.add(INSTALL_SH_URL, INSTALL_SH.to_vec());
+        fetch.add(SIGNED_INSTALL_SH_URL, script.to_vec());
         let ssh = FakeSsh::new();
         ssh.accept(ADDR, "root", PASSWORD);
         ssh.accept(ADDR, "pi", PASSWORD);
@@ -218,7 +208,7 @@ impl Fakes {
     }
 
     fn standard(platforms: &[&str]) -> Self {
-        Fakes::new(platforms, good_install_sh())
+        Fakes::new(platforms, INSTALL_SH)
     }
 
     fn env(&self) -> Env {
@@ -262,10 +252,6 @@ impl Fakes {
     fn now(&self) -> SystemTime {
         self.clock.now()
     }
-}
-
-fn good_install_sh() -> Value {
-    json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(INSTALL_SH)) })
 }
 
 fn manifest(steps: Value) -> Arc<Manifest> {
@@ -959,23 +945,6 @@ async fn fails_before_upload(f: Fakes, platform: Value, facts: Value) -> String 
     }
 }
 
-#[tokio::test]
-async fn an_install_sh_whose_digest_does_not_match_is_not_uploaded() {
-    let bad = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(b"other")) });
-    let reason = fails_before_upload(Fakes::new(&["pi"], bad), json!("pi"), json!({})).await;
-    assert!(reason.contains("install.sh"), "{reason}");
-    assert!(reason.contains("hash"), "{reason}");
-}
-
-#[tokio::test]
-async fn an_install_sh_asset_without_a_digest_fails() {
-    let bare = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL });
-    let reason = fails_before_upload(Fakes::new(&["pi"], bare), json!("pi"), json!({})).await;
-    assert!(reason.contains("digest"), "{reason}");
-}
-
-const SIGNED_INSTALL_SH_URL: &str = "https://releases.helixscreen.org/releases/v1.1.5/install.sh";
-
 /// Republishes both channels' signed lists with `installer` as their `installer` entry.
 fn list_installer(f: &mut Fakes, installer: Value) {
     let mut list: Value = serde_json::from_slice(&f.release_list).unwrap();
@@ -1012,31 +981,24 @@ fn uploaded_install_sh(f: &Fakes) -> Vec<Vec<u8>> {
 }
 
 #[tokio::test]
-async fn install_sh_is_checked_against_the_signed_lists_installer_entry_not_github() {
-    // GitHub's digest is wrong: only the signed list's hash can let the script through.
-    let bad = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(b"other")) });
-    let mut f = Fakes::new(&["pi"], bad);
-    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
-    f.fetch.add(SIGNED_INSTALL_SH_URL, INSTALL_SH.to_vec());
+async fn install_sh_is_checked_against_the_signed_lists_installer_entry() {
+    let f = Fakes::standard(&["pi"]);
     let r = f.runner("root", install_step(json!("pi")), json!({}));
     let (ev, _) = run_install(&f, r).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
-    assert_no_github_lookup(&f.fetch);
+    assert_no_github_request(&f.fetch);
 }
 
 #[tokio::test]
 async fn an_install_sh_that_does_not_match_the_signed_list_is_refused() {
-    // The served script and GitHub's digest agree with each other, not with the signed hash.
     let evil: &[u8] = b"#!/bin/sh\ncase \"$1\" in --progress) ;; esac\nrm -rf /\n";
-    let gh = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(evil)) });
-    let mut f = Fakes::new(&["pi"], gh);
-    f.fetch.add(INSTALL_SH_URL, evil.to_vec());
-    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
+    let mut f = Fakes::standard(&["pi"]);
+    let mut entry = installer_entry(&sha(INSTALL_SH));
+    entry["size"] = json!(evil.len());
+    list_installer(&mut f, entry);
     f.fetch.add(SIGNED_INSTALL_SH_URL, evil.to_vec());
-    let fetch = f.fetch.clone();
     let reason = fails_before_upload(f, json!("pi"), json!({})).await;
-    assert_no_github_lookup(&fetch);
     assert!(
         reason.contains("does not match the hash the signed release list gives it"),
         "{reason}"
@@ -1044,18 +1006,18 @@ async fn an_install_sh_that_does_not_match_the_signed_list_is_refused() {
     assert!(reason.contains(SIGNED_INSTALL_SH_URL), "{reason}");
 }
 
-fn assert_no_github_lookup(fetch: &FakeFetch) {
+fn assert_no_github_request(fetch: &FakeFetch) {
     let requests = fetch.requests();
     assert!(
-        !requests.iter().any(|u| u.starts_with(GITHUB_RELEASE_API)),
+        !requests.iter().any(|u| u.contains("github.com")),
         "{requests:?}"
     );
 }
 
 #[tokio::test]
-async fn a_signed_installer_url_that_cannot_be_fetched_fails_without_trying_github() {
-    let mut f = Fakes::standard(&["pi"]);
-    list_installer(&mut f, installer_entry(&sha(INSTALL_SH)));
+async fn a_signed_installer_url_that_cannot_be_fetched_fails_without_another_source() {
+    let f = Fakes::standard(&["pi"]);
+    f.fetch.remove(SIGNED_INSTALL_SH_URL);
     let fetch = f.fetch.clone();
     let reason = fails_before_upload(f, json!("pi"), json!({})).await;
     assert!(
@@ -1063,7 +1025,8 @@ async fn a_signed_installer_url_that_cannot_be_fetched_fails_without_trying_gith
         "{reason}"
     );
     assert!(reason.contains(SIGNED_INSTALL_SH_URL), "{reason}");
-    assert_no_github_lookup(&fetch);
+    assert!(!fetch.requests().contains(&tarball_url("pi")));
+    assert_no_github_request(&fetch);
 }
 
 #[tokio::test]
@@ -1072,7 +1035,6 @@ async fn an_install_sh_whose_size_differs_from_the_signed_list_is_refused() {
     let mut entry = installer_entry(&sha(INSTALL_SH));
     entry["size"] = json!(INSTALL_SH.len() + 1);
     list_installer(&mut f, entry);
-    f.fetch.add(SIGNED_INSTALL_SH_URL, INSTALL_SH.to_vec());
     let reason = fails_before_upload(f, json!("pi"), json!({})).await;
     assert!(
         reason.contains(&format!(
@@ -1084,28 +1046,151 @@ async fn an_install_sh_whose_size_differs_from_the_signed_list_is_refused() {
     );
 }
 
+// ---------------------------------------------------------------- a list with no installer entry
+
+/// How a test build's zip holds its installer.
+#[derive(Clone, Copy)]
+enum Holds {
+    /// `install.sh` at the top, beside another file of that name further down.
+    Script,
+    Nothing,
+    /// Only under names that are not the top-level one.
+    Elsewhere,
+    Link,
+    Twice,
+    Oversized,
+}
+
+fn build_zip(holds: Holds) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut out);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut file = |name: &str, bytes: &[u8]| {
+        zip.start_file(name, opts).unwrap();
+        zip.write_all(bytes).unwrap();
+    };
+    file("moonraker-plugin/install.sh", b"#!/bin/sh\necho plugin\n");
+    match holds {
+        Holds::Script => file("install.sh", INSTALL_SH),
+        Holds::Nothing => {}
+        Holds::Elsewhere => {
+            for name in ["../install.sh", "/install.sh", "scripts/../install.sh"] {
+                file(name, INSTALL_SH);
+            }
+        }
+        Holds::Link => zip.add_symlink("install.sh", "/etc/passwd", opts).unwrap(),
+        // The writer refuses a repeated name, so the second is renamed in the bytes below.
+        Holds::Twice => {
+            file("install.sh", INSTALL_SH);
+            file("instalX.sh", INSTALL_SH);
+        }
+        Holds::Oversized => file("install.sh", &vec![b'#'; (8 << 20) + 1]),
+    }
+    zip.finish().unwrap();
+    let mut bytes = out.into_inner();
+    for i in 0..bytes.len().saturating_sub(10) {
+        if &bytes[i..i + 10] == b"instalX.sh" {
+            bytes[i..i + 10].copy_from_slice(b"install.sh");
+        }
+    }
+    bytes
+}
+
+/// `platforms`, each serving `build`, in signed lists with no `installer` entry, as the stable
+/// 1.1.5 list is.
+fn lists_without_installer(platforms: &[&str], build: &[u8]) -> Fakes {
+    let mut f = Fakes::standard(platforms);
+    let mut list: Value = serde_json::from_slice(&f.release_list).unwrap();
+    list.as_object_mut().unwrap().remove("installer");
+    for p in platforms {
+        list["assets"][*p]["sha256"] = json!(sha(build));
+        list["assets"][*p]["size"] = json!(build.len());
+        f.fetch.add(&tarball_url(p), build.to_vec());
+    }
+    f.fetch.remove(SIGNED_INSTALL_SH_URL);
+    f.release_list = list.to_string().into_bytes();
+    for channel in [Channel::Stable, Channel::Beta] {
+        publish_release_list(&f.fetch, channel, f.release_list.clone());
+    }
+    f
+}
+
 #[tokio::test]
-async fn a_release_list_naming_no_installer_falls_back_to_githubs_digest() {
-    let f = Fakes::standard(&["pi"]);
+async fn a_list_naming_no_installer_takes_the_one_inside_the_build() {
+    let build = build_zip(Holds::Script);
+    let f = lists_without_installer(&["pi"], &build);
     let r = f.runner("root", install_step(json!("pi")), json!({}));
     let (ev, log) = run_install(&f, r).await;
     assert!(matches!(ev, Event::Done), "{ev:?}");
     assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
-    assert!(
-        f.fetch
-            .requests()
-            .contains(&format!("{GITHUB_RELEASE_API}/{TAG}")),
-        "{:?}",
-        f.fetch.requests()
-    );
+    assert_no_github_request(&f.fetch);
     assert!(log.contains("names no install.sh"), "{log}");
+    let builds = f
+        .fetch
+        .requests()
+        .into_iter()
+        .filter(|u| *u == tarball_url("pi"))
+        .count();
+    assert_eq!(builds, 1, "the verified build is downloaded once");
 }
 
 #[tokio::test]
-async fn a_release_without_install_sh_fails() {
-    let other = json!({ "name": "README.md", "browser_download_url": "https://example.invalid/r", "digest": "sha256:00" });
-    let reason = fails_before_upload(Fakes::new(&["pi"], other), json!("pi"), json!({})).await;
-    assert!(reason.contains("has no install.sh"), "{reason}");
+async fn a_removal_from_a_list_naming_no_installer_sends_only_the_builds_install_sh() {
+    let f = lists_without_installer(&["pi"], &build_zip(Holds::Script));
+    let steps = json!([{ "type": "helix_install", "platform": "pi", "uninstall": true }]);
+    let r = f.runner("root", steps, json!({}));
+    let (ev, _) = run_install(&f, r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    let uploads = f.ssh.uploads();
+    assert_eq!(
+        uploads,
+        vec![("/tmp/install.sh".into(), INSTALL_SH.to_vec())]
+    );
+    assert_no_github_request(&f.fetch);
+}
+
+#[tokio::test]
+async fn a_tampered_build_is_never_opened_for_its_install_sh() {
+    let f = lists_without_installer(&["pi"], &build_zip(Holds::Script));
+    let mut tampered = build_zip(Holds::Script);
+    *tampered.last_mut().unwrap() ^= 1;
+    f.fetch.add(&tarball_url("pi"), tampered);
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(reason.contains("hash"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_build_without_one_plain_install_sh_is_refused() {
+    for (holds, why) in [
+        (Holds::Nothing, "holds no install.sh"),
+        (Holds::Elsewhere, "holds no install.sh"),
+        (Holds::Link, "is a link or a folder"),
+        (Holds::Twice, "more than one install.sh"),
+        (Holds::Oversized, "larger than any installer"),
+    ] {
+        let f = lists_without_installer(&["pi"], &build_zip(holds));
+        let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+        assert!(reason.contains(why), "{why}: {reason}");
+    }
+}
+
+#[tokio::test]
+async fn a_removal_no_signed_release_can_serve_is_refused_with_the_manual_way() {
+    for (platform, build) in [("k2", Holds::Script), ("pi", Holds::Nothing)] {
+        let f = lists_without_installer(&["pi"], &build_zip(build));
+        let steps = json!([{ "type": "helix_install", "platform": platform, "uninstall": true }]);
+        let mut r = f.runner("root", steps, json!({}));
+        let (ev, _) = settle(&mut r).await;
+        assert!(f.ssh.uploads().is_empty());
+        match ev {
+            Event::Refused { reason, doc, .. } => {
+                assert_eq!(doc, MANUAL_REMOVAL_GUIDE);
+                assert!(reason.contains("by hand"), "{reason}");
+            }
+            e => panic!("{platform}: {e:?}"),
+        }
+    }
 }
 
 #[tokio::test]
@@ -1543,9 +1628,7 @@ const CLEANUP: &str = "rm -f '/tmp/helixscreen-pi-v1.1.5.tar.gz' '/tmp/install.s
 
 #[tokio::test]
 async fn an_install_sh_without_progress_support_is_refused_before_any_upload() {
-    let old = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(OLD_INSTALL_SH)) });
-    let f = Fakes::new(&["pi"], old);
-    f.fetch.add(INSTALL_SH_URL, OLD_INSTALL_SH.to_vec());
+    let f = Fakes::new(&["pi"], OLD_INSTALL_SH);
     let reason = fails_before_upload(f, json!("pi"), json!({})).await;
     assert_eq!(
         reason,
@@ -1555,9 +1638,7 @@ async fn an_install_sh_without_progress_support_is_refused_before_any_upload() {
 
 #[tokio::test]
 async fn a_committing_install_whose_release_fails_its_checks_stops_before_the_commit() {
-    let old = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(OLD_INSTALL_SH)) });
-    let f = Fakes::new(&["pi"], old);
-    f.fetch.add(INSTALL_SH_URL, OLD_INSTALL_SH.to_vec());
+    let f = Fakes::new(&["pi"], OLD_INSTALL_SH);
     let steps = json!([{ "type": "helix_install", "platform": "pi", "commits": true }]);
     let mut r = f.runner("root", steps, json!({}));
     let (ev, _) = settle(&mut r).await;
@@ -1585,9 +1666,7 @@ async fn a_release_check_step_runs_every_check_and_touches_nothing() {
     assert!(spawned(&f).is_empty());
     assert!(!r.state().committed);
 
-    let old = json!({ "name": "install.sh", "browser_download_url": INSTALL_SH_URL, "digest": format!("sha256:{}", sha(OLD_INSTALL_SH)) });
-    let f = Fakes::new(&["pi"], old);
-    f.fetch.add(INSTALL_SH_URL, OLD_INSTALL_SH.to_vec());
+    let f = Fakes::new(&["pi"], OLD_INSTALL_SH);
     let steps = json!([{ "type": "helix_install", "platform": "pi", "check": true }]);
     let mut r = f.runner("root", steps, json!({}));
     let (ev, _) = settle(&mut r).await;
@@ -3181,13 +3260,14 @@ impl helix_installer_core::transport::Fetch for WatchedFetch {
         &self,
         url: &str,
         dest: &std::path::Path,
+        max: u64,
         progress: &(dyn Fn(u64, Option<u64>) + Sync),
     ) -> Result<(), helix_installer_core::transport::TransportError> {
         progress(10, Some(25));
         if let Some(b) = self.live.get().and_then(|l| l.snapshot()) {
             self.seen.lock().unwrap().push(b);
         }
-        self.inner.get(url, dest, progress).await
+        self.inner.get(url, dest, max, progress).await
     }
     async fn get_text(
         &self,

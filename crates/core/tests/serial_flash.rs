@@ -14,7 +14,6 @@ use helix_installer_core::identify::{identify, Identified, StartState};
 use helix_installer_core::manifest::{Channel, Manifest};
 use helix_installer_core::run_state::RunState;
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
-use helix_installer_core::steps::helix_install::GITHUB_RELEASE_API;
 use helix_installer_core::steps::UPDATED_TO_FACT;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial, FakeSsh,
@@ -106,36 +105,15 @@ impl Rig {
             .preload(PORT, APP_OFFSET, app_image("helixscreen_esp32", version));
     }
 
-    /// Makes `tag` the newest beta, its K-Touch zip on GitHub with `digest` (else the zip's own).
-    /// The stable list stays at 1.0.5, a release before the K-Touch builds.
-    fn publish(&self, tag: &str, zip: &[u8], digest: Option<&str>) {
+    /// Makes `tag` the newest beta with its K-Touch zip in the release list under `list_sha`
+    /// (else the zip's own). The stable list stays at 1.0.5, a release before the K-Touch builds.
+    fn publish(&self, tag: &str, zip: &[u8], list_sha: Option<&str>) {
         let stable = json!({ "version": "1.0.5", "tag": "v1.0.5", "assets": {} });
         publish_release_list(
             &self.fetch,
             Channel::Stable,
             stable.to_string().into_bytes(),
         );
-        let release = json!({ "version": tag.trim_start_matches('v'), "tag": tag, "assets": {} });
-        publish_release_list(&self.fetch, Channel::Beta, release.to_string().into_bytes());
-        let name = format!("helixscreen-esp32-ktouch-{tag}.zip");
-        let url =
-            format!("https://github.com/prestonbrown/helixscreen/releases/download/{tag}/{name}");
-        let digest = digest.map_or_else(|| sha(zip), str::to_string);
-        let gh = json!({ "tag_name": tag, "assets": [
-            { "name": "install.sh", "browser_download_url": "https://example.invalid/install.sh",
-              "digest": format!("sha256:{}", sha(b"x")) },
-            { "name": name, "browser_download_url": url, "digest": format!("sha256:{digest}") },
-        ]});
-        self.fetch.add(
-            &format!("{GITHUB_RELEASE_API}/{tag}"),
-            gh.to_string().into_bytes(),
-        );
-        self.fetch.add(&url, zip.to_vec());
-    }
-
-    /// Makes `tag` the newest beta with its K-Touch zip in the release list under `list_sha`
-    /// (else the zip's own), and nothing on GitHub: a read of GitHub's release fails the run.
-    fn publish_listed(&self, tag: &str, zip: &[u8], list_sha: Option<&str>) {
         let name = format!("helixscreen-esp32-ktouch-{tag}.zip");
         let url = format!("https://releases.helixscreen.org/beta/releases/{tag}/{name}");
         let list_sha = list_sha.map_or_else(|| sha(zip), str::to_string);
@@ -676,37 +654,32 @@ async fn a_zip_whose_app_is_not_its_release_is_not_written() {
 }
 
 #[tokio::test]
-async fn a_zip_that_does_not_match_its_github_digest_is_not_written() {
+async fn a_zip_the_release_list_does_not_name_is_not_written() {
     let rig = Rig::new();
-    rig.publish(
-        "v1.1.0-beta.10",
-        &release_zip("v1.1.0-beta.10"),
-        Some(&"0".repeat(64)),
-    );
+    // The list names a sound zip, but not under the name this release's K-Touch build has.
+    let zip = release_zip("v1.1.0-beta.11");
+    let url = "https://releases.helixscreen.org/beta/releases/v1.1.0-beta.11/other.zip";
+    rig.fetch.add(url, zip.clone());
+    let release = json!({ "version": "1.1.0-beta.11", "tag": "v1.1.0-beta.11", "assets": {
+        "esp32-ktouch": { "url": url, "sha256": sha(&zip), "size": zip.len() },
+    }});
+    publish_release_list(&rig.fetch, Channel::Beta, release.to_string().into_bytes());
     let mut r = rig.runner();
     let (committed, reason, _) = failure(&drive(&mut r).await.end);
     assert!(!committed, "nothing was written");
-    assert!(reason.contains("hash"), "{reason}");
+    assert!(reason.contains("does not include"), "{reason}");
     assert!(rig.serial.writes().is_empty());
-}
-
-#[tokio::test]
-async fn a_zip_in_the_release_list_is_fetched_and_checked_without_asking_github() {
-    let rig = Rig::new();
-    rig.publish_listed("v1.1.0-beta.11", &release_zip("v1.1.0-beta.11"), None);
-    let mut r = rig.runner();
-    let trace = drive(&mut r).await;
+    let requests = rig.fetch.requests();
     assert!(
-        !rig.serial.writes().is_empty(),
-        "the listed zip was written: {:?}",
-        trace.end
+        !requests.iter().any(|u| u.contains("github.com")),
+        "{requests:?}"
     );
 }
 
 #[tokio::test]
 async fn a_zip_that_does_not_match_its_release_list_hash_is_not_written() {
     let rig = Rig::new();
-    rig.publish_listed(
+    rig.publish(
         "v1.1.0-beta.11",
         &release_zip("v1.1.0-beta.11"),
         Some(&"0".repeat(64)),

@@ -23,12 +23,18 @@ fn io(e: std::io::Error) -> DownloadError {
     DownloadError::Io(e.to_string())
 }
 
+/// Largest download whose size nothing states: several times the biggest HelixScreen build and
+/// firmware mod a recipe fetches.
+pub const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;
+
 /// Returns the path of the verified file `<cache_dir>/<sha256>`, downloading
 /// it first unless an intact copy is already cached. The expected hash comes
-/// from the caller's artifact; this function trusts no other source.
+/// from the caller's artifact; this function trusts no other source. A download
+/// is cut off past `size` bytes, or `MAX_DOWNLOAD_BYTES` when no size is known.
 pub async fn fetch_artifact(
     env: &Env,
     a: &Artifact,
+    size: Option<u64>,
     cache_dir: &Path,
     progress: &(dyn Fn(u64, Option<u64>) + Sync),
 ) -> Result<PathBuf, DownloadError> {
@@ -49,7 +55,11 @@ pub async fn fetch_artifact(
     }
 
     let part = part_path(cache_dir, &a.sha256);
-    if let Err(e) = env.fetch.get(&a.url, &part, progress).await {
+    if let Err(e) = env
+        .fetch
+        .get(&a.url, &part, size.unwrap_or(MAX_DOWNLOAD_BYTES), progress)
+        .await
+    {
         let _ = std::fs::remove_file(&part);
         return Err(DownloadError::Network(e));
     }
@@ -91,7 +101,7 @@ pub async fn run(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
     let report = |done: u64, total: Option<u64>| {
         live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
     };
-    match fetch_artifact(ctx.env, a, dir, &report).await {
+    match fetch_artifact(ctx.env, a, None, dir, &report).await {
         Ok(_) => StepOutcome::Done,
         Err(e) => StepOutcome::failed(format!("{name}: {e}")),
     }

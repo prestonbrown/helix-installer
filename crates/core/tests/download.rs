@@ -56,7 +56,7 @@ async fn downloads_verifies_and_caches_by_hash() {
     let dir = tempfile::tempdir().unwrap();
     let a = artifact(hex(&body));
     let seen = Mutex::new(Vec::new());
-    let path = fetch_artifact(&env_with(fetch), &a, dir.path(), &|d, t| {
+    let path = fetch_artifact(&env_with(fetch), &a, None, dir.path(), &|d, t| {
         seen.lock().unwrap().push((d, t))
     })
     .await
@@ -77,6 +77,7 @@ async fn wrong_bytes_give_hash_mismatch_and_leave_no_file() {
     let err = fetch_artifact(
         &env_with(fetch),
         &artifact(expected.clone()),
+        None,
         dir.path(),
         &|_, _| {},
     )
@@ -99,7 +100,7 @@ async fn correct_cached_file_is_reused_without_a_fetch() {
     let dir = tempfile::tempdir().unwrap();
     let a = artifact(hex(&body));
     std::fs::write(dir.path().join(&a.sha256), &body).unwrap();
-    let path = fetch_artifact(&env_with(fetch.clone()), &a, dir.path(), &|_, _| {})
+    let path = fetch_artifact(&env_with(fetch.clone()), &a, None, dir.path(), &|_, _| {})
         .await
         .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), body);
@@ -114,7 +115,7 @@ async fn corrupted_cached_file_is_refetched() {
     let dir = tempfile::tempdir().unwrap();
     let a = artifact(hex(&body));
     std::fs::write(dir.path().join(&a.sha256), b"bit rot").unwrap();
-    let path = fetch_artifact(&env_with(fetch.clone()), &a, dir.path(), &|_, _| {})
+    let path = fetch_artifact(&env_with(fetch.clone()), &a, None, dir.path(), &|_, _| {})
         .await
         .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), body);
@@ -128,7 +129,7 @@ async fn corrupted_cache_and_bad_server_bytes_end_with_nothing_cached() {
     let dir = tempfile::tempdir().unwrap();
     let a = artifact(hex(b"expected"));
     std::fs::write(dir.path().join(&a.sha256), b"bit rot").unwrap();
-    let err = fetch_artifact(&env_with(fetch.clone()), &a, dir.path(), &|_, _| {})
+    let err = fetch_artifact(&env_with(fetch.clone()), &a, None, dir.path(), &|_, _| {})
         .await
         .unwrap_err();
     assert!(matches!(err, DownloadError::HashMismatch { .. }));
@@ -143,6 +144,7 @@ async fn network_failure_is_reported_and_leaves_no_partial() {
     let err = fetch_artifact(
         &env_with(fetch),
         &artifact(hex(b"x")),
+        None,
         dir.path(),
         &|_, _| {},
     )
@@ -162,9 +164,15 @@ async fn creates_a_missing_cache_dir() {
     fetch.add(URL, body.clone());
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("a").join("cache");
-    let path = fetch_artifact(&env_with(fetch), &artifact(hex(&body)), &cache, &|_, _| {})
-        .await
-        .unwrap();
+    let path = fetch_artifact(
+        &env_with(fetch),
+        &artifact(hex(&body)),
+        None,
+        &cache,
+        &|_, _| {},
+    )
+    .await
+    .unwrap();
     assert!(path.exists());
 }
 
@@ -177,6 +185,7 @@ async fn rejects_an_expected_hash_that_is_not_lowercase_hex() {
         let err = fetch_artifact(
             &env_with(fetch.clone()),
             &artifact(bad.into()),
+            None,
             dir.path(),
             &|_, _| {},
         )
@@ -201,6 +210,7 @@ impl helix_installer_core::transport::Fetch for OverlappingFetch {
         &self,
         _url: &str,
         dest: &std::path::Path,
+        _max: u64,
         _progress: &(dyn Fn(u64, Option<u64>) + Sync),
     ) -> Result<(), TransportError> {
         self.dests.lock().unwrap().push(dest.to_path_buf());
@@ -229,8 +239,8 @@ async fn concurrent_writers_of_one_artifact_never_share_a_part_file() {
     let dir = tempfile::tempdir().unwrap();
     let a = artifact(hex(&body));
     let (one, two) = tokio::join!(
-        fetch_artifact(&env, &a, dir.path(), &|_, _| {}),
-        fetch_artifact(&env, &a, dir.path(), &|_, _| {}),
+        fetch_artifact(&env, &a, None, dir.path(), &|_, _| {}),
+        fetch_artifact(&env, &a, None, dir.path(), &|_, _| {}),
     );
     assert_eq!(one.unwrap(), dir.path().join(&a.sha256));
     assert_eq!(two.unwrap(), dir.path().join(&a.sha256));

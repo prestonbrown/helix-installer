@@ -215,7 +215,7 @@ async fn fetch_serves_map_reports_progress_and_404s() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("a.bin");
     let seen = Mutex::new(Vec::new());
-    f.get("https://x/a.bin", &dest, &|d, t| {
+    f.get("https://x/a.bin", &dest, 5, &|d, t| {
         seen.lock().unwrap().push((d, t))
     })
     .await

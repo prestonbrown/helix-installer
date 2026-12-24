@@ -803,7 +803,7 @@ pub enum Step {
     /// port: only the parts the build's `flash_args` lists, each checked by reading it back,
     /// then resets the board and reads the version it boots.
     SerialFlash {
-        /// The GitHub release asset holding the build, `{tag}` standing for the release tag.
+        /// The release file holding the build, `{tag}` standing for the release tag.
         asset: String,
         /// The chip the board must report, as espflash names it (`esp32s3`).
         chip: String,

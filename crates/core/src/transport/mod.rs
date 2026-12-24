@@ -47,8 +47,8 @@ pub enum TransportError {
 
 pub type Result<T> = std::result::Result<T, TransportError>;
 
-/// The error for a body over `get_bytes`'s limit.
-fn too_large(max: usize) -> TransportError {
+/// The error for a body over the caller's limit.
+fn too_large(max: u64) -> TransportError {
     TransportError::Protocol(format!("larger than {max} bytes"))
 }
 
@@ -252,11 +252,13 @@ pub trait FlashSession: Send {
 
 #[async_trait]
 pub trait Fetch: Send + Sync {
+    /// Writes the body at `url` to `dest`; one larger than `max` bytes fails, unread past that.
     /// `progress` receives (bytes so far, total when known).
     async fn get(
         &self,
         url: &str,
         dest: &Path,
+        max: u64,
         progress: &(dyn Fn(u64, Option<u64>) + Sync),
     ) -> Result<()>;
     async fn get_text(&self, url: &str) -> Result<String>;
