@@ -91,8 +91,18 @@ Watch the run: `gh run list -w release.yml -L 1`, then `gh run watch <id> --exit
 job summaries: each build job lists exactly what came out signed and what did not. It must match
 the step 2 answers; a mismatch (a secret thought set but reported missing) is a stop.
 
-If `publish-updater` waits on the `manifest-publish` environment, do NOT ask Preston to approve it
-yet: that ships the update. It is approved in step 7.
+Now check whether the live printer list verifies for this build: run `docs/SIGNING.md` § "Checking
+the live list by hand" from the release commit.
+
+- **It verifies** (every release but the first with these keys): do NOT ask Preston to approve
+  `publish-updater` yet, because that ships the update. It is approved in step 7.
+- **It does not** (the first release with these keys): the draft can load no list, so the smoke test
+  would fail. Approving now is safe only while nobody has a public build: every GitHub release is a
+  draft (`gh release list`) and `https://releases.helixscreen.org/installer/app/latest.json` is 404.
+  Otherwise stop and ask. Preston approves in this order, all before step 6:
+  1. `publish-updater`, in the release run; wait until it is green.
+  2. The printer list's `publish` job, in the `Manifest` run on `main`; wait until it is green.
+  3. Check the live list again. It must verify now.
 
 ## 6. Smoke test (Preston)
 
@@ -104,14 +114,14 @@ Give Preston the draft release URL (`gh release view vX.Y.Z --json url`) and thi
 - Linux: the AppImage, same steps (thelio can run it headless with `e2e/run-xvfb.sh` instead).
 - On one machine: the version in the bottom-left corner reads X.Y.Z.
 
-Wait for his result. Any failure: stop and leave the release as a draft.
+Wait for his result. Any failure: stop and leave the release as a draft. When the update already
+went out in step 5, the fix needs a new version number.
 
 ## 7. Publish
 
 The live printer list must verify for this build before anyone can download it: run
-`docs/SIGNING.md` § "Checking the live list by hand" from the release commit. When it does not (the
-first release with these keys, or a list waiting for this version), approve `publish-updater` first,
-then the printer list's own deployment, and check again.
+`docs/SIGNING.md` § "Checking the live list by hand" from the release commit once more. If it does
+not, stop.
 
 On his go:
 
@@ -119,9 +129,10 @@ On his go:
 gh release edit vX.Y.Z --draft=false
 ```
 
-Then, if the updater is set up, Preston approves the `publish-updater` deployment in GitHub
-(Actions > the release run > Review deployments). Check
-`https://releases.helixscreen.org/installer/app/latest.json` names X.Y.Z.
+Then, if the updater is set up and step 5 did not already approve it, Preston approves the
+`publish-updater` deployment in GitHub (Actions > the release run > Review deployments). Check
+`https://releases.helixscreen.org/installer/app/latest.json` names X.Y.Z. A printer list that waited
+for this version is approved after that, and checked the same way as above.
 
 Release notes name every row from step 2 that shipped without signing, and how users get past it
 (the download page at https://helixscreen.org/installer/ explains each).

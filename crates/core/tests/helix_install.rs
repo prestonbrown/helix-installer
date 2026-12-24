@@ -1058,6 +1058,8 @@ enum Holds {
     Elsewhere,
     Link,
     Twice,
+    /// One `install.sh`, and a `readme.txt` whose Unicode Path field renames it to that.
+    Renamed,
     Oversized,
 }
 
@@ -1085,6 +1087,16 @@ fn build_zip(holds: Holds) -> Vec<u8> {
             file("install.sh", INSTALL_SH);
             file("instalX.sh", INSTALL_SH);
         }
+        Holds::Renamed => {
+            file("install.sh", INSTALL_SH);
+            // Version 1, the CRC-32 of "readme.txt", then the new name. The writer refuses the
+            // field under its own id, so the id is put in the bytes below.
+            let field = [&[1, 0x08, 0x8b, 0x59, 0x22][..], b"install.sh"].concat();
+            let mut opts = zip::write::FullFileOptions::default();
+            opts.add_extra_data(0xfff1, field, true).unwrap();
+            zip.start_file("readme.txt", opts).unwrap();
+            zip.write_all(b"#!/bin/sh\necho other\n").unwrap();
+        }
         Holds::Oversized => file("install.sh", &vec![b'#'; (8 << 20) + 1]),
     }
     zip.finish().unwrap();
@@ -1092,6 +1104,9 @@ fn build_zip(holds: Holds) -> Vec<u8> {
     for i in 0..bytes.len().saturating_sub(10) {
         if &bytes[i..i + 10] == b"instalX.sh" {
             bytes[i..i + 10].copy_from_slice(b"install.sh");
+        }
+        if bytes[i..i + 4] == [0xf1, 0xff, 15, 0] {
+            bytes[i..i + 2].copy_from_slice(&0x7075u16.to_le_bytes());
         }
     }
     bytes
@@ -1167,6 +1182,7 @@ async fn a_build_without_one_plain_install_sh_is_refused() {
         (Holds::Elsewhere, "holds no install.sh"),
         (Holds::Link, "is a link or a folder"),
         (Holds::Twice, "more than one install.sh"),
+        (Holds::Renamed, "given a second name"),
         (Holds::Oversized, "larger than any installer"),
     ] {
         let f = lists_without_installer(&["pi"], &build_zip(holds));

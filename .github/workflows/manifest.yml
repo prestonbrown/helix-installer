@@ -8,9 +8,15 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    # Named, not ubuntu-latest: signing needs an image with OpenSSL 3.5 or later.
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: OpenSSL 3.5 or later
+        run: |
+          openssl version
+          source scripts/lib/pq_sign.sh
+          pq_require_openssl
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
@@ -37,7 +43,6 @@ jobs:
       # the app accepts fails a pull request instead of a release.
       - name: Signing round trip with throwaway keys
         run: |
-          openssl version
           scripts/sign-printer-list.sh --mode dryrun --verifier target/release/manifest-lint \
             manifest/manifest.json manifest/printer_database.json
 
@@ -69,7 +74,8 @@ jobs:
     # Off until the repository variable MANIFEST_PUBLISH_ENABLED is 'true' (docs/SIGNING.md):
     # before signing is set up there is nothing to publish, so the job is skipped, not red.
     if: needs.changed.outputs.manifest == 'true' && vars.MANIFEST_PUBLISH_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    # Named, not ubuntu-latest: signing needs an image with OpenSSL 3.5 or later.
+    runs-on: ubuntu-26.04
     # Required reviewer on this environment gates every publish; the secrets below live in it.
     # Each secret is given only to the step that uses it, never to the build or a third-party
     # action.
@@ -80,6 +86,11 @@ jobs:
       R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://releases.helixscreen.org' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: OpenSSL 3.5 or later
+        run: |
+          openssl version
+          source scripts/lib/pq_sign.sh
+          pq_require_openssl
       - name: Require signing and upload configuration
         env:
           MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
@@ -105,7 +116,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # No build cache: the program built here checks what the signing keys sign, so nothing an
+      # earlier run stored goes into it.
       - name: Build manifest-lint
         run: cargo build --release -p helix_installer_core --bin manifest-lint
       - name: The app has the keys to verify the result
@@ -117,6 +129,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y minisign
+      # The app refuses a list signed before the newest one it accepted, so one dated in the future
+      # would lock every copy that read it out of the lists that follow.
+      - name: This machine's clock is right
+        run: python3 scripts/check_clock.py "$R2_PUBLIC_URL"
       - name: Sign
         env:
           MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}

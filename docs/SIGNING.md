@@ -24,13 +24,30 @@ belong to it. The app reads at most 4 MiB of a list and 64 KiB of signatures.
 **Old lists.** A signature never expires, so a list with a withdrawn recipe stays validly signed.
 The app refuses a list or database signed before the newest one it has accepted and uses its saved
 copy instead (30 days at most). A first launch has nothing to compare with: whoever controls its
-connection to releases.helixscreen.org can serve it any list ever signed for its version. Publishing
+connection to releases.helixscreen.org can serve it any list ever signed for its version. No build
+carries a minimum signing time, which would close that; add one when a list is withdrawn for safety.
+A database older than the copy built into the app is never used, first launch included. Publishing
 an earlier list again works, because publishing signs it anew.
+
+A list signed with a time in the future would make every app that read it refuse the lists that
+follow, so the publish job signs nothing when its clock is more than an hour off the public server's
+(`scripts/check_clock.py`).
+
+**What the signatures do not cover.**
+
+- The pictures in `installer/img/` are not signed, and the app sets no content policy (`"csp": null`
+  in `crates/app/tauri.conf.json`). Whoever can write to the bucket can change an instruction
+  picture. They are only ever loaded as images.
+- All three private keys and the bucket credentials sit in the one `manifest-publish` environment.
+  Three algorithms protect against a broken algorithm or one leaked key, not against one bad run
+  that a reviewer approved.
 
 `.github/workflows/manifest.yml` lints the list on every push and pull request and signs with
 throwaway keys to prove the tools. On a push to `main` it signs both files, checks them with the
 app's own verifier and uploads them to `installer/` in the release bucket, after a reviewer approves
-the `manifest-publish` environment.
+the `manifest-publish` environment. Every job that signs runs on `ubuntu-26.04` by name and stops
+at its first step when OpenSSL there is older than 3.5. The two that hold the real keys build the
+verifier without a cache and run it only after the keys are deleted.
 
 **Until the keys are set nothing half works.** `printer-list-pq.pub` starts as a placeholder. With
 it the app accepts no list, a release build of the app does not compile, `release.yml` builds
@@ -48,7 +65,8 @@ minisign -G -p helix-installer.pub -s helix-installer.key
 
 ## 2. The two post-quantum keys
 
-On a trusted Linux machine with OpenSSL 3.5 or later, from the repository root:
+On a trusted Linux machine with OpenSSL 3.5 or later (`openssl version`), from the root of a
+checkout of the branch to be released:
 
 ```sh
 scripts/gen-printer-list-keys.sh ~/.helixscreen-release-key/printer-list
@@ -56,15 +74,23 @@ scripts/gen-printer-list-keys.sh ~/.helixscreen-release-key/printer-list
 
 It writes the two private keys there (mode 600, not password-protected: keep the folder and its
 backup on encrypted disks) and the public halves to `crates/core/src/keys/printer-list-pq.pub`, and
-proves each pair by signing a test file. It never replaces a key. Check and commit the public file:
+proves each pair by signing a test file. It never replaces a key. A run that fails deletes the
+private keys it made, so run it again. Check the result, back it up, and commit the public file:
 
 ```sh
 cargo run -p helix_installer_core --bin manifest-lint -- --check-keys
+BACKUP=/path/to/backup     # a folder that already exists, on an encrypted offline disk
+cp -r ~/.helixscreen-release-key/printer-list "$BACKUP/"
+diff -r ~/.helixscreen-release-key/printer-list "$BACKUP/printer-list" && echo identical
 git commit -m "keys: the printer list's post-quantum public keys" -- crates/core/src/keys/printer-list-pq.pub
 ```
 
-Every build from then on trusts exactly those keys. Changing one later strands every installed copy
-until it updates, so treat them as permanent, and back both `.pem` files up offline.
+When `$BACKUP` does not exist, `cp` names the copy after it and `diff` finds no `printer-list`. A FAT
+or exFAT disk does not keep the files' permissions, so anyone who can read that disk can read them.
+
+The commit counts once it is merged to `main` and pushed. Every build from then on trusts exactly
+those keys. Changing one later strands every installed copy until it updates, so treat them as
+permanent.
 
 ## 3. Create the environment with a required reviewer
 
@@ -117,9 +143,14 @@ gh variable set MANIFEST_PUBLISH_ENABLED --body true -R prestonbrown/helix-insta
 
 Merge to `main`, approve the `manifest-publish` deployment when GitHub asks. The job writes
 `installer/img/`, then `installer/printer_database.json` and `installer/manifest.json`, each after
-its signatures file. The app
-fetches `https://releases.helixscreen.org/installer/manifest.json`; set
+its signatures file. The app fetches `https://releases.helixscreen.org/installer/manifest.json`; set
 `HELIX_INSTALLER_MANIFEST` to point a development build elsewhere.
+
+**The first release with these keys.** Its app reads no list signed before they existed, so the draft
+cannot be tried until a new list is live: approve `publish-updater`, then the printer list, then
+check the live list (below), and only then run the smoke test. That is safe only while nobody has a
+public build. Later releases are tried first and approved after, as long as the live list still
+verifies for them (`.claude/commands/release.md` steps 5 to 7).
 
 A list that raises `min_app_version` above the live list's is refused until the app's
 `latest.json` offers that version or newer (`scripts/check_app_ready.py`): release the app
@@ -276,7 +307,7 @@ Two things to know before approving that deployment:
 
 - **Approving it ships the update.** Every installed copy sees `latest.json` within minutes,
   even though the GitHub release is still a draft. Check the draft first and approve only when
-  you mean to release.
+  you mean to release. The first release with the printer list's keys is the exception (§ 6 above).
 - **The updater does not check the version signature** (`requireSignedVersion`, unset under
   `plugins.updater` in `crates/app/tauri.conf.json`, is off by default). It verifies the downloaded bundle's signature, but anyone able
   to serve a forged `latest.json` could pair a higher version number with an older, genuinely

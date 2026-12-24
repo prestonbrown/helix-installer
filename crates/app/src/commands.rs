@@ -867,7 +867,7 @@ impl AppCore {
     }
 
     /// HelixScreen's printer database: the one published beside the printer list, else the last
-    /// one cached, else the copy built in (`printer_db::offline_copy`). Loaded on first use and
+    /// one cached, or the copy built in when that is newer (`printer_db::unless_older`). Loaded on first use and
     /// kept for the session, as the printer list is: a fetch that failed is tried again at the
     /// next start.
     async fn printer_db(&self) -> Arc<PrinterDb> {
@@ -888,10 +888,11 @@ impl AppCore {
                 Err(e) => self.log(&format!("no printer database: {e}"), &[]),
             }
         }
-        let (db, from) = match fresh {
-            Some(db) => (db, "published"),
-            None => printer_db::offline_copy(cache.load(now), printer_db::bundled()),
+        let found = match fresh {
+            Some(db) => Some((db, "published")),
+            None => cache.load(now).map(|db| (db, "cached")),
         };
+        let (db, from) = printer_db::unless_older(found, printer_db::bundled());
         self.log(
             &format!(
                 "printer database {} ({from}): {} printers",

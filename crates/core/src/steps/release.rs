@@ -322,7 +322,7 @@ pub(crate) const MAX_SCRIPT_BYTES: u64 = 8 << 20;
 
 /// The `install.sh` at the top of the release archive (a zip) at `path`, which the caller has
 /// checked against the signed list's hash. Only the entry of exactly that name is read, so no
-/// name in the archive is ever used as a path, and it must be one plain file.
+/// name in the archive is ever used as a path, and it must be one plain file under its own name.
 pub(crate) fn install_sh_in_archive(path: &Path) -> Result<Vec<u8>, String> {
     const NAME: &str = "install.sh";
     let unreadable = |e: &dyn std::fmt::Display| format!("it is not a readable zip: {e}");
@@ -330,14 +330,21 @@ pub(crate) fn install_sh_in_archive(path: &Path) -> Result<Vec<u8>, String> {
     let zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|e| unreadable(&e))?;
     let directory = zip.central_directory_start();
     let mut reader = zip.into_inner();
-    // The zip reader keeps one entry per name, so repeats are counted in the directory itself.
-    if entries_named(&mut reader, directory, NAME.as_bytes()).map_err(|e| unreadable(&e))? > 1 {
-        return Err(format!("it holds more than one {NAME}"));
+    // The zip reader keeps one entry per name, so they are counted in the directory itself.
+    match entries_named(&mut reader, directory, NAME.as_bytes()).map_err(|e| unreadable(&e))? {
+        0 => return Err(format!("it holds no {NAME}")),
+        1 => {}
+        _ => return Err(format!("it holds more than one {NAME}")),
     }
     let mut zip = zip::ZipArchive::new(reader).map_err(|e| unreadable(&e))?;
     let entry = zip
         .by_name(NAME)
         .map_err(|_| format!("it holds no {NAME}"))?;
+    // The zip reader goes by the name in this field when there is one, so an entry the count
+    // above saw under another name can be the one read here.
+    if has_extra_field(entry.extra_data().unwrap_or_default(), UNICODE_PATH) {
+        return Err(format!("its {NAME} is given a second name"));
+    }
     if !entry.is_file() {
         return Err(format!("its {NAME} is a link or a folder, not a file"));
     }
@@ -350,6 +357,21 @@ pub(crate) fn install_sh_in_archive(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("its {NAME} is larger than any installer"));
     }
     Ok(script)
+}
+
+/// The Info-ZIP Unicode Path extra field, which replaces an entry's name.
+const UNICODE_PATH: u16 = 0x7075;
+
+/// Whether a zip entry's extra data holds a field with this id.
+fn has_extra_field(mut data: &[u8], id: u16) -> bool {
+    while let [id0, id1, len0, len1, rest @ ..] = data {
+        if u16::from_le_bytes([*id0, *id1]) == id {
+            return true;
+        }
+        let len = usize::from(u16::from_le_bytes([*len0, *len1]));
+        data = rest.get(len..).unwrap_or_default();
+    }
+    false
 }
 
 /// How many records of the zip central directory starting at `at` are named `name`.

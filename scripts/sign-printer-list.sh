@@ -90,6 +90,8 @@ case "$mode" in
         ;;
     *) usage ;;
 esac
+# No program run from here on is handed a private key in its environment.
+unset MANIFEST_SIGNING_KEY MANIFEST_SIGNING_KEY_PASSWORD MANIFEST_MLDSA_KEY MANIFEST_SLHDSA_KEY
 
 signed_at=$(date +%s)
 for f in "$@"; do
@@ -103,6 +105,10 @@ for f in "$@"; do
     fi
     pq_sign "$f" "$comment" "$mldsa" "$slhdsa" "$work/pqsig"
     cat "$work/minisig" "$work/pqsig" > "$sig"
+done
+# The verifier is built from this repository and its dependencies: it runs once the keys are gone.
+rm -f "$seckey" "$mldsa" "$slhdsa"
+for f in "$@"; do
     "$verifier" --verify-list "$f" "${verify_with[@]}" ||
         fail "the app would refuse $f: the signing keys are not the pairs of the public keys it trusts"
 done

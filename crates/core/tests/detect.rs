@@ -797,7 +797,7 @@ fn offline_the_cache_serves_unless_the_built_in_copy_is_newer() {
     let a = printer_db::parse(SMALL_DB).unwrap();
     let b = printer_db::parse(SMALL_DB_B).unwrap();
     let pick = |cached: &PrinterDb, built_in: &PrinterDb| {
-        let (db, from) = printer_db::offline_copy(Some(cached.clone()), built_in);
+        let (db, from) = printer_db::unless_older(Some((cached.clone(), "cached")), built_in);
         (db.printers[0].name.clone(), from)
     };
     // SMALL_DB is 2.1, SMALL_DB_B 2.1: a tie keeps the copy fetched last.
@@ -808,7 +808,7 @@ fn offline_the_cache_serves_unless_the_built_in_copy_is_newer() {
     assert_eq!(pick(&b, &a), ("B".to_string(), "cached"));
     assert_eq!(pick(&older, &b), ("B".to_string(), "built-in"));
     assert_eq!(pick(&b, &older), ("B".to_string(), "cached"));
-    assert_eq!(printer_db::offline_copy(None, &a).1, "built-in");
+    assert_eq!(printer_db::unless_older(None, &a).1, "built-in");
 }
 
 #[test]
@@ -822,7 +822,7 @@ fn offline_a_stale_cache_loses_to_a_newer_synced_built_in_copy() {
     let older = synced("20261201120000", "cached");
     let newer = synced("20261216185411", "built in");
     let pick = |cached: &PrinterDb, built_in: &PrinterDb| {
-        printer_db::offline_copy(Some(cached.clone()), built_in)
+        printer_db::unless_older(Some((cached.clone(), "cached")), built_in)
             .0
             .printers[0]
             .name

@@ -61,6 +61,9 @@ jobs:
       - name: Test the publish-order check
         if: runner.os == 'Linux'
         run: python3 scripts/test_check_app_ready.py
+      - name: Test the signing clock check
+        if: runner.os == 'Linux'
+        run: python3 scripts/test_check_clock.py
       - name: Check help links against the site's address scheme
         if: runner.os == 'Linux'
         run: |

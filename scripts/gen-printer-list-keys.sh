@@ -7,6 +7,8 @@
 # OUT_DIR, outside the repository, and writes their public halves to PUB_FILE, by default
 # crates/core/src/keys/printer-list-pq.pub, the file the app compiles in. The Ed25519 key is a
 # minisign key of its own (docs/SIGNING.md). Needs OpenSSL 3.5 or later; works offline.
+# A run that fails before PUB_FILE holds the public halves deletes the private keys it made, so it
+# can be run again; it never replaces or deletes a file it did not make.
 
 set -euo pipefail
 
@@ -34,7 +36,15 @@ for f in "$mldsa" "$slhdsa"; do
 done
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Armed only now that neither private key exists, so both are this run's to delete.
+finish() {
+    if ! cmp -s "$work/pub" "$pub"; then
+        rm -f "$mldsa" "$slhdsa" "$pub.new"
+        echo "error: no keys were made; nothing is left behind, so this can be run again" >&2
+    fi
+    rm -rf "$work"
+}
+trap finish EXIT
 chmod 700 "$out"
 pq_generate M8 "$mldsa"
 pq_generate S1 "$slhdsa"
@@ -48,7 +58,8 @@ pq_generate S1 "$slhdsa"
 echo '{}' > "$work/probe.json"
 pq_sign "$work/probe.json" probe "$mldsa" "$slhdsa" "$work/probe.json.pqsig"
 pq_keys_hold "$work/pub" "$mldsa" "$slhdsa"
-cp "$work/pub" "$pub"
+cp "$work/pub" "$pub.new"
+mv "$pub.new" "$pub"
 
 cat <<EOF
 Private keys, never to be committed:

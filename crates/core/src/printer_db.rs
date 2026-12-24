@@ -201,11 +201,14 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
         .unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// The copy to use when no published one could be had: the cached one unless the built-in
-/// copy (`bundled()`) is a newer version, as after an app update. Says which it is.
-pub fn offline_copy(cached: Option<PrinterDb>, built_in: &PrinterDb) -> (PrinterDb, &'static str) {
-    match cached {
-        Some(db) if compare_versions(&built_in.version, &db.version).is_le() => (db, "cached"),
+/// The copy to use: the `found` one, published or cached, unless the built-in copy (`bundled()`)
+/// is a newer version, as after an app update or when an old one is served. Says which it is.
+pub fn unless_older(
+    found: Option<(PrinterDb, &'static str)>,
+    built_in: &PrinterDb,
+) -> (PrinterDb, &'static str) {
+    match found {
+        Some(f) if compare_versions(&built_in.version, &f.0.version).is_le() => f,
         _ => (built_in.clone(), "built-in"),
     }
 }

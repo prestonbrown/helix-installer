@@ -467,11 +467,14 @@ fn core_finding(
     })
 }
 
+/// Database versions synced before and after the built-in copy.
+const OLDER_DB: &str = "2.0.20200101000000";
+const NEWER_DB: &str = "2.0.99991231235959";
+
 /// Writes a signed printer database beside the manifest in `dir`, naming any host called
 /// `pi-box` a "Toaster 3000".
-fn write_printer_db(dir: &Path, tamper: bool) {
-    // Synced after the built-in copy, so it is the newer one offline too.
-    let bytes = serde_json::to_vec(&json!({"version": "2.0.99991231235959", "printers": [{
+fn write_printer_db(dir: &Path, version: &str, tamper: bool) {
+    let bytes = serde_json::to_vec(&json!({"version": version, "printers": [{
         "id": "toaster", "name": "Toaster 3000", "image": "generic-corexy.png",
         "heuristics": [{"type": "hostname_match", "field": "hostname", "pattern": "pi-box",
                         "confidence": 90}],
@@ -590,7 +593,7 @@ async fn the_published_database_wins_and_is_kept_for_offline_use() {
     let data = tempfile::tempdir().unwrap();
     let src = tempfile::tempdir().unwrap();
     let manifest = write_manifest(src.path(), false);
-    write_printer_db(src.path(), false);
+    write_printer_db(src.path(), NEWER_DB, false);
     let c = core_finding(&f, data.path(), Some(manifest), vec![voron_on_a_pi()]);
     let found = c.discover().await.unwrap();
     assert_eq!(found[0].model.as_deref(), Some("Toaster 3000"));
@@ -605,12 +608,26 @@ async fn the_published_database_wins_and_is_kept_for_offline_use() {
 }
 
 #[tokio::test]
+async fn a_published_database_older_than_the_built_in_one_is_not_used() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let manifest = write_manifest(src.path(), false);
+    write_printer_db(src.path(), OLDER_DB, false);
+    let c = core_finding(&f, data.path(), Some(manifest), vec![voron_on_a_pi()]);
+    assert_eq!(
+        c.discover().await.unwrap()[0].model.as_deref(),
+        Some("Voron 2.4")
+    );
+}
+
+#[tokio::test]
 async fn a_published_database_that_fails_its_signature_is_not_used() {
     let f = Fakes::new();
     let data = tempfile::tempdir().unwrap();
     let src = tempfile::tempdir().unwrap();
     let manifest = write_manifest(src.path(), false);
-    write_printer_db(src.path(), true);
+    write_printer_db(src.path(), NEWER_DB, true);
     let c = core_finding(&f, data.path(), Some(manifest), vec![voron_on_a_pi()]);
     assert_eq!(
         c.discover().await.unwrap()[0].model.as_deref(),

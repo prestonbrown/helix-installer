@@ -264,7 +264,8 @@ jobs:
   publish-updater:
     needs: [plan, build]
     if: needs.plan.outputs.updater == 'true'
-    runs-on: ubuntu-latest
+    # Named, not ubuntu-latest: signing needs an image with OpenSSL 3.5 or later.
+    runs-on: ubuntu-26.04
     environment: manifest-publish
     concurrency: manifest-publish-updater
     env:
@@ -272,6 +273,11 @@ jobs:
       R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://releases.helixscreen.org' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: OpenSSL 3.5 or later
+        run: |
+          openssl version
+          source scripts/lib/pq_sign.sh
+          pq_require_openssl
       - name: Require upload configuration
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -302,7 +308,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # No build cache: the program built here checks what the signing keys sign, so nothing an
+      # earlier run stored goes into it.
       - name: Build manifest-lint
         run: cargo build --release -p helix_installer_core --bin manifest-lint
       - name: Install minisign
