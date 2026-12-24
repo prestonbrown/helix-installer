@@ -25,7 +25,8 @@ RELEASE = [
 
 
 def signature(name, version):
-    comment = f"trusted comment: timestamp:0\tfile:{name.replace(chr(10), " ")}\tversion:{version}"
+    file = name.replace("\n", " ")
+    comment = f"trusted comment: timestamp:0\tfile:{file}\tversion:{version}"
     return base64.b64encode(f"untrusted comment: x\nsig\n{comment}\nsig\n".encode()).decode()
 
 
