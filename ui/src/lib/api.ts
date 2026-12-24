@@ -32,6 +32,7 @@ export type ErrorKind =
   | "update_refused"
   | "update_by_hand"
   | "update_failed"
+  | "update_waits"
   | "unexpected";
 
 const MESSAGES: Record<ErrorKind, string> = {
@@ -61,6 +62,8 @@ const MESSAGES: Record<ErrorKind, string> = {
     "This copy can't update itself. It was not changed and still works. Download the new version from helixscreen.org/installer.",
   update_failed:
     "The new version couldn't be put in place. Close the installer and open it again. If it doesn't open or is still the old version, download the new one from helixscreen.org/installer.",
+  update_waits:
+    "The new version waits until the work on your printer is finished. Finish it or stop it, then update. This installer was not changed.",
   unexpected: "The installer couldn't do that. Try again, or close the installer and open it again.",
 };
 

@@ -51,7 +51,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard};
 
 /// How long `discover` listens for printers.
 pub const DISCOVERY_TIME: Duration = Duration::from_secs(4);
@@ -89,6 +89,8 @@ pub enum ErrorKind {
     UpdateByHand,
     /// The update passed its check, and putting it in place failed.
     UpdateFailed,
+    /// Work on a printer is running, which a restart would cut off; the update stays on offer.
+    UpdateWaits,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -405,6 +407,13 @@ pub struct RunSummary {
 }
 
 type SharedRunner = Arc<Mutex<Runner>>;
+
+/// No work on a printer runs, and none can start or go on while this is held.
+pub struct PrintersIdle<'a> {
+    _runs: MutexGuard<'a, HashMap<String, SharedRunner>>,
+    /// A command may already have its runner in hand and be about to lock it.
+    _runners: Vec<OwnedMutexGuard<Runner>>,
+}
 
 /// What a candidate's card showed of the printer.
 struct Shown {
@@ -1507,6 +1516,28 @@ impl AppCore {
         let shared = Arc::new(Mutex::new(runner));
         runs.insert(run_id.to_string(), shared.clone());
         Ok(shared)
+    }
+
+    /// Holds back all work on printers, for replacing the app; refused while a run is under way.
+    /// A run waiting for the user's answer counts. One that failed does not: it goes on only when
+    /// the user retries it, which the new version can do as well.
+    pub async fn printers_idle(&self) -> Result<PrintersIdle<'_>, CommandError> {
+        let runs = self.runs.lock().await;
+        let mut runners = Vec::new();
+        for (run_id, run) in runs.iter() {
+            match run.clone().try_lock_owned() {
+                Ok(r) if r.state().status != RunStatus::Running => runners.push(r),
+                _ => {
+                    let why = format!("run {run_id} is not finished");
+                    self.log(&format!("the update waits: {why}"), &[]);
+                    return Err(CommandError::new(ErrorKind::UpdateWaits, why));
+                }
+            }
+        }
+        Ok(PrintersIdle {
+            _runs: runs,
+            _runners: runners,
+        })
     }
 
     /// Runs the install until it needs the user, reports progress, or ends. `input` answers the

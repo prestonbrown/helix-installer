@@ -96,7 +96,9 @@
   {#if update.error}
     <div class="update-error" role="alert">
       <p>{update.error.message}</p>
-      <button onclick={() => openGuide(INSTALLER_PAGE)}>Open the download page</button>
+      {#if update.error.kind !== "update_waits"}
+        <button onclick={() => openGuide(INSTALLER_PAGE)}>Open the download page</button>
+      {/if}
       {#if update.error.detail}<p class="muted small">Technical detail: {update.error.detail}</p>{/if}
     </div>
   {/if}

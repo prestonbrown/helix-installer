@@ -66,6 +66,12 @@ describe("installUpdate", () => {
       expect(e.message).toContain("helixscreen.org/installer");
     }
   });
+  it("says an update waits until the printer work is finished", async () => {
+    rejectWith("update_waits", "run x is not finished");
+    const e = await failure(api.installUpdate());
+    expect(e.kind).toBe("update_waits");
+    expect(e.message).toMatch(/printer is finished/);
+  });
 });
 
 describe("discover", () => {

@@ -305,6 +305,8 @@ bytes in memory.
   published is 88 MB) and 64 KiB of `latest.json` (about 3 KB) are read.
 - A copy installed from a `.deb`, `.rpm` or `.msi` has no bundle of its kind. It says so and points to
   the download page.
+- The app is not replaced while a run on a printer is under way, waiting for an answer included. It
+  looks when the user asks and again after the download, and from then on no run can start or go on.
 - A refusal leaves the app as it is and says so, with the download page. The update stays on offer.
 - A debug build takes `HELIX_INSTALLER_PUBKEY` and `HELIX_INSTALLER_PQ_PUBKEY` in place of the three
   keys, as for the list. A release build ignores them.

@@ -5,7 +5,7 @@
 //! verified (`app_update`). With no updater key compiled in, nothing here is registered and the
 //! app never contacts the update endpoint.
 
-use crate::commands::{AppCore, CommandError, ErrorKind};
+use crate::commands::{AppCore, CommandError, ErrorKind, PrintersIdle};
 use helix_installer_core::app_update::AppBundle;
 use helix_installer_core::keys::{updater_key, UPDATER_PUBKEY, UPDATE_ENDPOINT};
 use std::future::Future;
@@ -122,14 +122,17 @@ fn bundle_for(os: &str, arch: &str, package: Option<BundleType>) -> Option<AppBu
 /// Download, check and install the update the startup check found, then restart into it. The
 /// update stays on offer when this fails.
 pub async fn install<R: Runtime>(app: AppHandle<R>, core: &AppCore) -> Result<(), CommandError> {
-    install_pending(&app, core).await?;
+    // Held until the app is gone, so no work on a printer starts in between.
+    let _idle = install_pending(&app, core).await?;
     app.restart()
 }
 
-async fn install_pending<R: Runtime>(
+async fn install_pending<'a, R: Runtime>(
     app: &AppHandle<R>,
-    core: &AppCore,
-) -> Result<(), CommandError> {
+    core: &'a AppCore,
+) -> Result<PrintersIdle<'a>, CommandError> {
+    // Asked again after the download, during which the user can start something.
+    drop(core.printers_idle().await?);
     let update = app
         .try_state::<PendingUpdate>()
         .and_then(|p| p.0.lock().ok().and_then(|s| s.clone()))
@@ -149,12 +152,13 @@ async fn install_pending<R: Runtime>(
 /// Puts `update` in the place of the running app. The plugin checks its own signature when it
 /// downloads and again when it installs; between the two, `verify_app_update` takes the bytes and
 /// gives them back only once all three signatures verified, so nothing else can be installed.
-async fn replace_app(
+/// Work on printers stays held back until the caller drops what this returns.
+async fn replace_app<'a>(
     update: &Update,
     bundle: AppBundle,
-    core: &AppCore,
+    core: &'a AppCore,
     limits: &Limits,
-) -> Result<(), CommandError> {
+) -> Result<PrintersIdle<'a>, CommandError> {
     use tauri_plugin_updater::Error;
     let failed = |kind, why: String| {
         core.log(&format!("update to {}: {why}", update.version), &[]);
@@ -174,9 +178,11 @@ async fn replace_app(
     let verified = core
         .verify_app_update(update.download_url.as_str(), bytes, &update.version, bundle)
         .await?;
+    let idle = core.printers_idle().await?;
     update
         .install(verified.bytes())
-        .map_err(|e| failed(ErrorKind::UpdateFailed, e.to_string()))
+        .map_err(|e| failed(ErrorKind::UpdateFailed, e.to_string()))?;
+    Ok(idle)
 }
 
 /// `update`'s bundle; `None` once more than `max` bytes of it arrived, the rest unread.
@@ -210,26 +216,32 @@ mod printer_list;
 mod install_tests {
     use super::*;
     use crate::commands::{AppConfig, LanDiscovery};
+    use helix_installer_core::facts::Facts;
     use helix_installer_core::keys::RELEASE_KEYS;
     use helix_installer_core::manifest_sig::signatures_location;
+    use helix_installer_core::run_state::RunState;
+    use helix_installer_core::runner::{Event, Runner};
+    use helix_installer_core::transport::Host;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::Arc;
     use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tokio::sync::Notify;
 
     use super::printer_list::{base64_text, list_keys, minisig, minisign_pub, sign_app, sign_list};
 
     const OLD: &[u8] = b"the running app";
     const PATH: &str = "/app.AppImage";
-
     const LATEST: &str = "/latest.json";
 
     /// Serves `files` by path on this computer for the rest of the test run. The file at
-    /// `stalled` sends half its body and then nothing, with the connection open.
+    /// `stalled` sends half its body and then nothing, with the connection open. A request for
+    /// the bundle is announced on `asked` and answered after `answer`.
     fn serve(
         listener: std::net::TcpListener,
         files: HashMap<String, Vec<u8>>,
         stalled: Option<&'static str>,
+        (asked, answer): (Arc<Notify>, std::sync::mpsc::Receiver<()>),
     ) {
         std::thread::spawn(move || {
             let mut held = Vec::new();
@@ -239,6 +251,10 @@ mod install_tests {
                 let request = lines.next().unwrap().unwrap();
                 while !lines.next().unwrap().unwrap().is_empty() {}
                 let path = request.split(' ').nth(1).unwrap();
+                if path == PATH {
+                    asked.notify_one();
+                    let _ = answer.recv();
+                }
                 let (status, body) = match files.get(path) {
                     Some(body) => ("200 OK", &body[..]),
                     None => ("404 Not Found", &[][..]),
@@ -264,8 +280,45 @@ mod install_tests {
         Installed(ErrorKind),
     }
 
+    /// When the user starts work on a printer.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Job {
+        Never,
+        BeforeAsking,
+        DuringDownload,
+    }
+
+    const RUN: &str = "run";
+
+    /// Saves a run in `data` that waits for a printer nobody has switched on.
+    fn save_run(data: &std::path::Path) {
+        let shut = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = shut.local_addr().unwrap().port();
+        let list = serde_json::json!({
+            "manifest_version": 1, "min_app_version": "0.1.0", "printers": [], "artifacts": {},
+            "recipes": { "wait": [{
+                "type": "wait_for", "target": { "port": port }, "timeout_s": 60, "message": "Wait"
+            }] },
+        });
+        let list = list.to_string().into_bytes();
+        let host = Host::new("127.0.0.1");
+        let state = RunState::new(RUN, "k1", "wait", host, Facts::default());
+        let (env, runs) = (crate::real_env(data), data.join("runs"));
+        Runner::start(
+            env,
+            &runs,
+            &list,
+            &sign_list(&list),
+            &list_keys(),
+            "0.2.0",
+            state,
+        )
+        .unwrap();
+    }
+
     const REFUSED: Result<(), Not> = Err(Not::Installed(ErrorKind::UpdateRefused));
     const NOT_DOWNLOADED: Result<(), Not> = Err(Not::Installed(ErrorKind::UpdateNotDownloaded));
+    const WAITS: Result<(), Not> = Err(Not::Installed(ErrorKind::UpdateWaits));
 
     /// An update published as version `offered`.
     struct Published {
@@ -277,6 +330,7 @@ mod install_tests {
         missing: Option<&'static str>,
         stalled: Option<&'static str>,
         limits: Limits,
+        job: Job,
     }
 
     impl Published {
@@ -289,6 +343,7 @@ mod install_tests {
                 missing: None,
                 stalled: None,
                 limits: LIMITS,
+                job: Job::Never,
             }
         }
 
@@ -317,7 +372,9 @@ mod install_tests {
             if let Some(path) = self.missing {
                 files.remove(path).unwrap();
             }
-            serve(listener, files, self.stalled);
+            let asked = Arc::new(Notify::new());
+            let (answer, wait) = std::sync::mpsc::channel();
+            serve(listener, files, self.stalled, (asked.clone(), wait));
 
             let dir = tempfile::tempdir().unwrap();
             let installed = dir.path().join("installed.AppImage");
@@ -351,14 +408,45 @@ mod install_tests {
             let own = own_bundle().expect("no bundle for this computer");
             // The offer names a plain http address: refused as it stands, and still on offer.
             app.manage(PendingUpdate(Mutex::new(Some(found.clone()))));
+            save_run(dir.path());
+            if self.job == Job::BeforeAsking {
+                // One step of its work is over and the next has not been asked for.
+                let step = core.advance(RUN, None).await.unwrap();
+                assert!(matches!(step.event, Event::Progress { .. }));
+            }
             let http = install_pending(app.handle(), &core).await;
-            assert_eq!(http.map_err(|e| Not::Installed(e.kind)), REFUSED);
+            let http = http.map(drop).map_err(|e| Not::Installed(e.kind));
             assert_eq!(pending_version(app.handle()).as_deref(), Some(self.offered));
             assert_eq!(std::fs::read(&installed).unwrap(), OLD);
-            let done = replace_app(&found, own, &core, &self.limits).await;
+            if self.job == Job::BeforeAsking {
+                return http;
+            }
+            assert_eq!(http, REFUSED);
+            let work = async {
+                asked.notified().await;
+                if self.job == Job::DuringDownload {
+                    core.advance(RUN, None).await.unwrap();
+                    let mut step = pin!(core.advance(RUN, None));
+                    let running = tokio::time::timeout(Duration::from_millis(50), &mut step);
+                    assert!(running.await.is_err(), "the step ended");
+                    answer.send(()).unwrap();
+                    let _ = step.await;
+                }
+                drop(answer);
+                std::future::pending().await
+            };
+            let done = tokio::select! {
+                done = replace_app(&found, own, &core, &self.limits) => done,
+                () = work => unreachable!(),
+            };
             let holds = if done.is_ok() { &self.bundle } else { OLD };
-            assert_eq!(std::fs::read(&installed).unwrap(), holds, "{done:?}");
-            done.map_err(|e| Not::Installed(e.kind))
+            assert_eq!(std::fs::read(&installed).unwrap(), holds);
+            if done.is_ok() {
+                let start =
+                    tokio::time::timeout(Duration::from_millis(50), core.advance(RUN, None));
+                assert!(start.await.is_err(), "work started on a printer");
+            }
+            done.map(drop).map_err(|e| Not::Installed(e.kind))
         }
     }
 
@@ -388,6 +476,17 @@ mod install_tests {
                 REFUSED,
                 "{what}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_for_work_that_runs_on_a_printer() {
+        for job in [Job::BeforeAsking, Job::DuringDownload] {
+            let update = Published {
+                job,
+                ..Published::new("0.3.0", signed("0.3.0"))
+            };
+            assert_eq!(update.update().await, WAITS);
         }
     }
 
@@ -440,6 +539,14 @@ mod tests {
         let of = |package| bundle_for("windows", "x86_64", Some(package));
         assert_eq!(of(BundleType::Nsis), setup);
         assert_eq!(of(BundleType::Msi), None);
+    }
+
+    /// Updates are offered by the config's version and compared with the crate's.
+    #[test]
+    fn the_app_has_one_version() {
+        let conf = include_str!("../tauri.conf.json");
+        let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
+        assert_eq!(conf["version"], env!("CARGO_PKG_VERSION"));
     }
 
     /// Tauri hands the plugin its `plugins.updater` section of the shipped config, and the
