@@ -3,7 +3,7 @@
 //! `Fetch` over HTTP(S) with reqwest, streaming downloads to disk.
 
 use super::moonraker_http::map_err;
-use super::{Fetch, Result, TransportError};
+use super::{too_large, Fetch, Result, TransportError};
 use async_trait::async_trait;
 use reqwest::Client;
 use std::path::Path;
@@ -82,5 +82,17 @@ impl Fetch for HttpFetch {
 
     async fn get_text(&self, url: &str) -> Result<String> {
         self.request(url).await?.text().await.map_err(map_err)
+    }
+
+    async fn get_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>> {
+        let mut resp = self.request(url).await?;
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(map_err)? {
+            if body.len() + chunk.len() > max {
+                return Err(too_large(max));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
     }
 }

@@ -27,6 +27,7 @@ use helix_installer_core::identify::{
     backup_for, identify, identify_as, remove_for, restore_backup_for, start_state, Identified,
     StartState,
 };
+use helix_installer_core::keys::ReleaseKeys;
 use helix_installer_core::manifest::{
     models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache,
     ManifestError, RestoreSel, SignedManifest, Step, Verified,
@@ -133,9 +134,8 @@ pub struct AppConfig {
     pub manifest_location: Option<String>,
     /// Replaces the release channel of every `helix_install` step; `None` keeps the recipes'.
     pub channel_override: Option<Channel>,
-    /// The key release lists must be signed with (`keys::release_key`); `None` reads them
-    /// unsigned.
-    pub release_pubkey: Option<String>,
+    /// The keys release lists must be signed with (`keys::RELEASE_KEYS`).
+    pub release_keys: ReleaseKeys,
     pub app_version: String,
     /// The app's own log; `None` writes nothing.
     pub log: Option<Arc<AppLog>>,
@@ -919,7 +919,7 @@ impl AppCore {
     async fn read_offered(&self) -> Vec<(Channel, ReleaseVersion)> {
         let read = release::channel_releases(
             &self.cfg.env,
-            self.cfg.release_pubkey.as_deref(),
+            &self.cfg.release_keys,
             &[Channel::Stable, Channel::Beta],
         )
         .await;
@@ -1430,7 +1430,7 @@ impl AppCore {
     }
 
     fn with_channel(&self, runner: Runner) -> Runner {
-        let runner = runner.with_release_pubkey(self.cfg.release_pubkey.clone());
+        let runner = runner.with_release_keys(self.cfg.release_keys.clone());
         match self.cfg.channel_override {
             Some(channel) => runner.with_channel_override(channel),
             None => runner,

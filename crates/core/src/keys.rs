@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The key the published printer list is signed with, and where the list is published.
+//! The public keys signed files are checked against, and where the printer list is published.
+
+use std::borrow::Cow;
 
 /// The public half of the production manifest key (the bare base64 line of its minisign `.pub`
 /// file). Changing it means every installed app stops trusting the published list, so it is
@@ -31,21 +33,32 @@ pub fn updater_key(key: &str) -> Option<&str> {
     optional_key(key)
 }
 
-/// The bare base64 line of HelixScreen's release key (minisign `.pub`, key id A91F86E5AB692257),
-/// the key HelixScreen's release workflow signs each channel's release list
-/// (`<channel>/manifest.json`, signature at `<channel>/manifest.json.minisig`) with
-/// (`docs/SIGNING.md`, "HelixScreen release lists"). Set, every release list must carry a
-/// prehashed signature that verifies against it before any hash in it is trusted. Blank, release
-/// lists are read unsigned.
-pub const RELEASE_PUBKEY: &str = "RWRXImmr5YYfqd5aaV48WN+50k5e83NgKuEtxECC6agLUBkXG7t7AH9S";
-
-/// The key release lists must be signed with; `None` while `RELEASE_PUBKEY` is blank.
-pub fn release_key() -> Option<&'static str> {
-    optional_key(RELEASE_PUBKEY)
-}
-
 /// `key` trimmed, or `None` when it is blank.
 fn optional_key(key: &str) -> Option<&str> {
     let key = key.trim();
     (!key.is_empty()).then_some(key)
 }
+
+/// The keys HelixScreen's release lists must be signed with (`docs/SIGNING.md`). A list is read
+/// only when its Ed25519, ML-DSA-87 and SLH-DSA-SHAKE-128f signatures all verify, each by a key
+/// its channel trusts: `release` and `release_pq` on every channel, `dev` and `dev_pq` on the
+/// dev channel only.
+#[derive(Debug, Clone)]
+pub struct ReleaseKeys {
+    /// The text of a minisign `.pub` file, or its bare base64 key line.
+    pub release: Cow<'static, str>,
+    pub dev: Cow<'static, str>,
+    /// The text of a post-quantum `.pub` file: one key line per algorithm.
+    pub release_pq: Cow<'static, str>,
+    pub dev_pq: Cow<'static, str>,
+}
+
+/// The public keys HelixScreen's release workflow signs with, the same ones HelixScreen's own
+/// updater compiles in: `.github/release-minisign.pub` (key id A91F86E5AB692257),
+/// `release-minisign-dev.pub`, `release-pq.pub` and `release-pq-dev.pub` in its repository.
+pub static RELEASE_KEYS: ReleaseKeys = ReleaseKeys {
+    release: Cow::Borrowed("RWRXImmr5YYfqd5aaV48WN+50k5e83NgKuEtxECC6agLUBkXG7t7AH9S"),
+    dev: Cow::Borrowed("RWQ5WGSrpMb3A20ZeKsMXemkvV0Cbbhtf2H+IecKhyrn/ln5w3zhM0tv"),
+    release_pq: Cow::Borrowed(include_str!("keys/release-pq.pub")),
+    dev_pq: Cow::Borrowed(include_str!("keys/release-pq-dev.pub")),
+};

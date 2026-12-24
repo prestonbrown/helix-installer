@@ -1,26 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! HelixScreen release lists published the way the release workflow publishes them: each
-//! channel's `manifest.json` with a prehashed minisign signature beside it, made with a test
-//! release key (`fixtures/release_test_key.*`, never the real one).
+//! channel's `manifest.json` with its `.minisig` and `.pqsig` beside it, made with test release
+//! keys (`fixtures/release_test_key.*` and a seeded post-quantum pair, never the real ones).
 
 #![allow(dead_code)]
 
+use helix_installer_core::keys::ReleaseKeys;
 use helix_installer_core::manifest::Channel;
 use helix_installer_core::steps::helix_install::releases_manifest_url;
 use helix_installer_core::transport::fake::FakeFetch;
+use pq_test_key::PqTestKey;
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
+/// The post-quantum half of the test release key.
+static PQ_KEY: LazyLock<PqTestKey> = LazyLock::new(|| PqTestKey::new(1));
+
+/// A file in this crate's `tests/fixtures`; the app's tests include this module too.
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
+        .join("../core/tests/fixtures")
         .join(name)
 }
 
-/// The public half of the test release key, as a runner is given it.
-pub fn release_pubkey() -> Option<String> {
-    Some(std::fs::read_to_string(fixture("release_test_key.pub")).unwrap())
+/// The public halves of the test release keys, as a runner is given them. No dev key.
+pub fn release_keys() -> ReleaseKeys {
+    let release = std::fs::read_to_string(fixture("release_test_key.pub")).unwrap();
+    ReleaseKeys {
+        release: release.into(),
+        release_pq: PQ_KEY.public_text().into(),
+        dev: "".into(),
+        dev_pq: "".into(),
+    }
 }
 
 /// A prehashed minisign signature over `bytes` with the secret key in `fixtures/<key_file>`.
@@ -46,30 +59,30 @@ pub fn sign_with_comment(key_file: &str, bytes: &[u8], comment: Option<&str>) ->
         .into_string()
 }
 
-/// The URL a release list's signature is published at.
+/// The URL a release list's post-quantum signatures are published at.
+pub fn pq_signature_url(channel: Channel) -> String {
+    format!("{}.pqsig", releases_manifest_url(channel))
+}
+
+/// The URL a release list's minisign signature is published at.
 pub fn signature_url(channel: Channel) -> String {
     format!("{}.minisig", releases_manifest_url(channel))
 }
 
-/// Serves `bytes` as `channel`'s release list, signed with the test release key.
+/// Serves `bytes` as `channel`'s release list, signed with the test release keys.
 pub fn publish_release_list(fetch: &FakeFetch, channel: Channel, bytes: Vec<u8>) {
-    fetch.add(
-        &signature_url(channel),
-        sign_with_comment(
-            "release_test_key.sec",
-            &bytes,
-            Some(&channel_comment(channel)),
-        )
-        .into_bytes(),
-    );
-    fetch.add(&releases_manifest_url(channel), bytes);
+    publish_with_comment(fetch, channel, bytes, &channel_comment(channel));
 }
 
-/// Serves `channel`'s list at its URL, signed with the test release key under `comment`.
+/// Serves `channel`'s list at its URL, signed with the test release keys under `comment`.
 pub fn publish_with_comment(fetch: &FakeFetch, channel: Channel, bytes: Vec<u8>, comment: &str) {
     fetch.add(
         &signature_url(channel),
         sign_with_comment("release_test_key.sec", &bytes, Some(comment)).into_bytes(),
+    );
+    fetch.add(
+        &pq_signature_url(channel),
+        PQ_KEY.sign(&bytes, comment).into_bytes(),
     );
     fetch.add(&releases_manifest_url(channel), bytes);
 }

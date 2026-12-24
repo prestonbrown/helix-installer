@@ -7,6 +7,9 @@ description = "Installer logic for HelixScreen, independent of any UI toolkit"
 
 [dependencies]
 minisign-verify = "0.3.0"
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc"] }
+slh-dsa = "=0.2.0"
+base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-trait = "0.1"
@@ -34,4 +37,5 @@ fakes = []
 axum = "0.8.9"
 helix_installer_core = { path = ".", features = ["fakes"] }
 minisign = "0.10.0"
+pq_test_key = { path = "../pq-test-key" }
 tempfile = "3.27.0"

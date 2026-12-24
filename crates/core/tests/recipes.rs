@@ -29,7 +29,7 @@ use helix_installer_core::transport::fake::{
 };
 use helix_installer_core::transport::{Env, ExecOutput, Host};
 use helix_installer_core::version::FwVersion;
-use release_list::{publish_release_list, release_pubkey};
+use release_list::{publish_release_list, release_keys};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -203,7 +203,7 @@ impl Rig {
         };
         let state = RunState::new("run", printer_id, recipe_id, Host::new(ADDR), facts);
         Runner::new(self.env(), Arc::new(m.clone()), state)
-            .with_release_pubkey(release_pubkey())
+            .with_release_keys(release_keys())
             .with_cache_dir(self.cache.path().to_path_buf())
     }
 
@@ -629,7 +629,7 @@ async fn k2_with_ssh_still_closed_fails_the_root_step_and_retries_it() {
     };
     let state = RunState::new("run", "k2", recipe_id, Host::new(ADDR), fleet("k2_plus"));
     let mut r = Runner::new(env, Arc::new(m), state)
-        .with_release_pubkey(release_pubkey())
+        .with_release_keys(release_keys())
         .with_cache_dir(rig.cache.path().into());
 
     let ev = r.advance(None).await;

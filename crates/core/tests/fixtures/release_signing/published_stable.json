@@ -1,0 +1,101 @@
+{
+  "version": "1.1.5",
+  "tag": "v1.1.5",
+  "notes": "\nHelixScreen 1.1.5 is a fix release for the stable line. It fixes klipper-toolchanger tool numbering, makes Display Sleep work on Android tablets that keep the screen awake, and repairs a printer.cfg that the power-loss mesh include had broken. It also brings several AFC, CFS and Spoolman fixes, keeps file analysis off a print on small hosts, makes failed WiFi joins retry and explain themselves, and makes the K-Touch's backlight and WiFi setup more reliable.\n\n### Fixed\n\n**printer.cfg and power-loss recovery**\n\n- **The power-loss mesh include goes above SAVE_CONFIG** - adding it under Settings, Printing put the include after Klipper's SAVE_CONFIG block, and Klipper then ignored every saved value (z offset, PID, mesh, input shaper). The include now goes above the block.\n- **Add repairs a printer.cfg the old include broke** - a misplaced include shows as not added, and pressing Add moves it. If a SAVE_CONFIG ran in the broken state and left two blocks, they are merged the way Klipper would read them, newer values winning. printer.cfg is backed up first, any line that isn't ours is kept, and nothing is edited while a print runs.\n- **A repair asks for a Klipper restart** - restart Klipper before the next SAVE_CONFIG, or that SAVE_CONFIG overwrites the repair.\n- **QIDI power-loss resume** (#2342) - the resumed job's thumbnail loads, and the cache-copy mapping applies only on QIDI printers.\n\n**WiFi**\n\n- **A failed join retries once on a fresh profile** - a network that changed since it was saved no longer fails however right the password is, and a failed join says when WPA3 or a 2.4 GHz-only radio may be why.\n- **WiFi recovers when wpa_supplicant restarts** (#2380) - WiFi settings keep working without restarting HelixScreen, and a join that was in progress fails with a message instead of hanging.\n\n**Tool changers**\n\n- **Tool numbers follow the printer** (#2297) - each tool is named and selected by its own G-code number, so a tool changer whose numbers are remapped or not in order no longer shows \"Tool #x is not assigned\". Slicer tool numbers pick the head that holds them, in the print-start dialogs and the filament mapping too.\n- **A lane edit that names no tool number asks for no remap.**\n\n**Android**\n\n- **Display Sleep on a tablet that stays awake** (#2370) - when Android's Stay awake keeps the screen on, Display Sleep dims behind a tap-to-wake overlay instead of leaving a black or frozen screen, and follows plugging in or unplugging the tablet.\n\n**Filament systems**\n\n- **AFC** (#2359, #2141) - on a carriage machine a lane no longer becomes the current lane on its own, each lane feeds the head its own extruder drives, CANVAS lanes read 1-4, a missing AFC.cfg no longer drops settings, and lanes on a unit without prep switches draw no prep sensor. When AFC moves a tool to another lane, that lane keeps its own material and color.\n- **CFS** (#2375) - a loaded bay's path stops at the output tube while the toolhead switch reads empty. On Jacobean's K2 firmware the Communication Test reports passed, failed or no answer. Stock firmware doesn't report whether a unit is online, so the test is no longer offered there.\n- **ACE** - a filament edit on a slot no instance answers for is refused.\n- **INDX** (#2371) - a tool the Suite already has filament recorded for loads.\n- **Lane edits** - an edit keeps its colors until the printer echoes it, and stops waiting when its save times out. A multi-color spool's save is recognized however its colors are spelled.\n- **Spoolman** (#2363) - the active spool is no longer linked to a second lane, and the Not configured row opens Spoolman setup.\n- **A backend Load or Unload gets five minutes**, not two.\n- **An idle hand-pull stays quiet after a reconnect** (#1497).\n\n**Printing and the screen**\n\n- **Canceling during print start** (#2337) - a cancel while the print start runs waits up to 15 minutes for it.\n- **File analysis stays off a print on small hosts** - on hosts under 256 MB, and while a print starts as another ends; .3mf conversion is paced while printing.\n- **Display sleep and wake reach firmware that switches its lights with the screen** (#2344).\n- **Timelapse** - every timelapse switch controls what records timelapses, and a change made on the printer is kept.\n- **Klipper not ready** - versions show, and discovery deferred at boot or after a restart runs once Klippy settles (#2362).\n- **Centered layouts** - the plugin install dialog and several empty states are centered, and so are the arrows that page between filament units. On the Tune screen, the speed row fits at 480x320.\n- **Qidi Q2 and Plus 4** (#2351) - a printer on its factory name is recognized as the right model. A stock Q2 could be taken for a Plus 4, and a Plus 4 for a Sovol.\n- **Other printer models** - an AD5X on current Z-Mod and an FLSUN S1 are recognized, and a renamed Creality K2 or Ender-3 V3 is no longer taken for a different printer: the setup wizard asks which one it is.\n- **Print Status tile** - while disconnected it ignores taps.\n- **Wizard** (#2354) - a crash when leaving some wizard steps is fixed.\n- **Safe mode** counts only crashes from the current boot.\n\n**K-Touch (ESP32)**\n\n- **Backlight** (#2345, #2356) - it ramps up from off and on every large rise, lights after the first frame, and caps brightness after a supply reset.\n- **WiFi setup** - the setup access point moves to 4.3.2.1 so Android opens the setup page, Connect answers at once, a failed join clears the saved network, and a stray tap no longer ends the portal.\n- **A smaller firmware image** that fits its partition again.\n\n**Updates, installer and plugin**\n\n- **Updates relink config only into this install's own printer_data** (#2350), and ask for the space they use.\n- **K2 community image** (#2257) - it keeps its own Moonraker update entry and still gets the service allowlist.\n- **COSMOS** - the HelixPrint plugin installs through an overlay over the read-only components, and uninstalling removes it.\n- **TLS** - a request whose certificate store was found but can't be used fails instead of going out unverified.\n- **Remote screen** (#2334) - 24-bit framebuffers are captured.\n- **G-code preview** - leftover preview copies are cleaned up in the background, and the cleanup never follows a symlink.\n- **Config editor** - an edit restores and deletes only its own backups.\n- **U1** - the native factory calibration runs on printer_v2 boards.",
+  "published_at": "2026-12-22T13:03:05Z",
+  "assets": {
+    "ad5m": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-ad5m.zip",
+      "sha256": "85427c01afbac27a8f79953641ad3867bca44e05c7a938d295cc40ad671c772b",
+      "size": 34891484,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-ad5m.zip",
+      "zip_sha256": "85427c01afbac27a8f79953641ad3867bca44e05c7a938d295cc40ad671c772b",
+      "zip_size": 34891484
+    },
+    "ad5x": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-ad5x.zip",
+      "sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "size": 43471895,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-ad5x.zip",
+      "zip_sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "zip_size": 43471895
+    },
+    "cc1": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-cc1.zip",
+      "sha256": "c635d34e48902ac6f7f7423c40cd52bf7f56fd0ec0a61aaab6410cd466456c07",
+      "size": 28055714,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-cc1.zip",
+      "zip_sha256": "c635d34e48902ac6f7f7423c40cd52bf7f56fd0ec0a61aaab6410cd466456c07",
+      "zip_size": 28055714
+    },
+    "k1": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-k1.zip",
+      "sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "size": 43471895,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-k1.zip",
+      "zip_sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "zip_size": 43471895
+    },
+    "k2": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-k2.zip",
+      "sha256": "c4baf23912ea8b94eaa9b3c1107225d49a314ff6962fad4f943aef0b0bfdbaad",
+      "size": 39795894,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-k2.zip",
+      "zip_sha256": "c4baf23912ea8b94eaa9b3c1107225d49a314ff6962fad4f943aef0b0bfdbaad",
+      "zip_size": 39795894
+    },
+    "mips": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-mips.zip",
+      "sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "size": 43471895,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-mips.zip",
+      "zip_sha256": "2616f858ea8a4034f52d08e99d916aefdc35faed09242e0c590366a4b9867e0b",
+      "zip_size": 43471895
+    },
+    "pi": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-pi.zip",
+      "sha256": "4b05594d4ca5943d650c226d36979bb3ae59a566a06257f7b3f01b91527386c3",
+      "size": 82872944,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-pi.zip",
+      "zip_sha256": "4b05594d4ca5943d650c226d36979bb3ae59a566a06257f7b3f01b91527386c3",
+      "zip_size": 82872944
+    },
+    "pi32": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-pi32.zip",
+      "sha256": "5ace7a10d2da5ef13288a2dbaa2e59bf6d92926214e6eb5dc1bca4a8fc92b9d8",
+      "size": 82090140,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-pi32.zip",
+      "zip_sha256": "5ace7a10d2da5ef13288a2dbaa2e59bf6d92926214e6eb5dc1bca4a8fc92b9d8",
+      "zip_size": 82090140
+    },
+    "snapmaker-u1": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-snapmaker-u1.zip",
+      "sha256": "f1e07762ee6d4a176c18ec7fe4f940faa666fd3e4c7ccb424de4addb2562ca98",
+      "size": 28047840,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-snapmaker-u1.zip",
+      "zip_sha256": "f1e07762ee6d4a176c18ec7fe4f940faa666fd3e4c7ccb424de4addb2562ca98",
+      "zip_size": 28047840
+    },
+    "x86-desktop": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-x86-desktop.zip",
+      "sha256": "1d2e12eee17e26b7c323f1efa4765996a09a9249a8f41088825fced29d9e9e5e",
+      "size": 83273830,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-x86-desktop.zip",
+      "zip_sha256": "1d2e12eee17e26b7c323f1efa4765996a09a9249a8f41088825fced29d9e9e5e",
+      "zip_size": 83273830
+    },
+    "x86": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-x86.zip",
+      "sha256": "d0e592c8b4b58d1bfc977c4612d2bf4b7a45b7cd8284a164e47308aed3296581",
+      "size": 83581167,
+      "zip_url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-x86.zip",
+      "zip_sha256": "d0e592c8b4b58d1bfc977c4612d2bf4b7a45b7cd8284a164e47308aed3296581",
+      "zip_size": 83581167
+    },
+    "esp32-ktouch": {
+      "url": "https://releases.helixscreen.org/releases/v1.1.5/helixscreen-esp32-ktouch-v1.1.5.zip",
+      "sha256": "f21c9ef97f181d7e2687f7005979745128db06b98a486bbcb79c13eaafb4c11d",
+      "size": 11797762
+    }
+  }
+}

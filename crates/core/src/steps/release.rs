@@ -4,9 +4,10 @@
 //! and where its files come from with the hash each is checked against.
 
 use super::StepOutcome;
+use crate::keys::ReleaseKeys;
 use crate::manifest::{Artifact, Channel};
-use crate::manifest_sig::{verify_channel_signature, ChannelSigError};
-use crate::transport::Env;
+use crate::manifest_sig::{verify_channel_signatures, ChannelSigError, ListSignatures};
+use crate::transport::{Env, TransportError};
 use crate::version::ReleaseVersion;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -31,9 +32,6 @@ pub(crate) struct ReleaseManifest {
     /// The release's `install.sh`, when the list names one.
     #[serde(default)]
     installer: Option<ReleaseAsset>,
-    /// Whether the list's signature verified against the release key before it was parsed.
-    #[serde(skip)]
-    signed: bool,
 }
 
 impl ReleaseManifest {
@@ -124,13 +122,13 @@ pub fn new_install_channel(stable: &ReleaseVersion) -> Channel {
 /// of the stable release list as it is now.
 pub(crate) async fn new_install_channels(
     env: &Env,
-    release_key: Option<&str>,
+    release_keys: &ReleaseKeys,
     pinned: Option<Channel>,
 ) -> Result<Vec<Channel>, StepOutcome> {
     if let Some(c) = pinned {
         return Ok(vec![c]);
     }
-    let (_, stable) = newest(env, release_key, &[Channel::Stable]).await?;
+    let (_, stable) = newest(env, release_keys, &[Channel::Stable]).await?;
     Ok(vec![new_install_channel(&stable)])
 }
 
@@ -193,23 +191,17 @@ fn newest_of<T>(
     newest
 }
 
-/// The newest release of `channels`, the first winning a tie. With `release_key`, each list is
-/// read only once its signature verifies against that key.
+/// The newest release of `channels`, the first winning a tie. Each list is read only once its
+/// signatures all verify against `release_keys`.
 pub(crate) async fn newest(
     env: &Env,
-    release_key: Option<&str>,
+    release_keys: &ReleaseKeys,
     channels: &[Channel],
 ) -> Result<(ReleaseManifest, ReleaseVersion), StepOutcome> {
     let mut read = Vec::with_capacity(channels.len());
     for &channel in channels {
         let list_url = releases_manifest_url(channel);
-        let release: ReleaseManifest = match release_key {
-            Some(key) => ReleaseManifest {
-                signed: true,
-                ..fetch_signed_release_list(env, key, channel, &list_url).await?
-            },
-            None => fetch_json(env, &list_url, "the release list").await?,
-        };
+        let release = fetch_signed_release_list(env, release_keys, channel, &list_url).await?;
         let version = release.release_version()?;
         read.push((release, version));
     }
@@ -220,12 +212,12 @@ pub(crate) async fn newest(
 /// channel whose list cannot be read or verified is left out.
 pub async fn channel_releases(
     env: &Env,
-    release_key: Option<&str>,
+    release_keys: &ReleaseKeys,
     channels: &[Channel],
 ) -> Vec<(Channel, ReleaseVersion)> {
     let mut read = Vec::with_capacity(channels.len());
     for &channel in channels {
-        if let Ok((_, version)) = newest(env, release_key, &[channel]).await {
+        if let Ok((_, version)) = newest(env, release_keys, &[channel]).await {
             read.push((channel, version));
         }
     }
@@ -250,41 +242,78 @@ pub fn update_offer(
     newest_of(versions).map(|(_, v)| v)
 }
 
-/// The release list at `list_url`, parsed only after its signature at `<list_url>.minisig`
-/// verifies over the exact bytes fetched; a missing or failing signature stops the step before
-/// any hash in the list is used.
+/// Largest release list, `.minisig` and `.pqsig` read, the limits HelixScreen's own updater
+/// holds them to: a list is a few tens of KB, a `.minisig` 300 bytes and a `.pqsig` 29 KB.
+const MAX_LIST_BYTES: usize = 4 << 20;
+const MAX_MINISIG_BYTES: usize = 1024;
+const MAX_PQSIG_BYTES: usize = 64 * 1024;
+
+/// One signature file of the release list `what`, at `url`.
+async fn fetch_signature(
+    env: &Env,
+    what: &str,
+    kind: &str,
+    url: &str,
+    max: usize,
+) -> Result<String, StepOutcome> {
+    let text = env.fetch.get_bytes(url, max).await.and_then(|b| {
+        String::from_utf8(b).map_err(|_| TransportError::Protocol("not a text file".into()))
+    });
+    text.map_err(|e| {
+        StepOutcome::failed(format!(
+            "{what} has no {kind} ({url}: {e}). The installer installs only a release whose list \
+             carries all of HelixScreen's release signatures, so nothing was installed."
+        ))
+    })
+}
+
+/// The release list at `list_url`, parsed only after its signatures at `<list_url>.minisig` and
+/// `<list_url>.pqsig` all verify over the exact bytes fetched; a missing or failing one stops the
+/// step before any hash in the list is used.
 async fn fetch_signed_release_list(
     env: &Env,
-    key: &str,
+    keys: &ReleaseKeys,
     channel: Channel,
     list_url: &str,
 ) -> Result<ReleaseManifest, StepOutcome> {
     let what = format!("the {} release list", channel.as_str());
-    let text = env
+    let list = env
         .fetch
-        .get_text(list_url)
+        .get_bytes(list_url, MAX_LIST_BYTES)
         .await
         .map_err(|e| StepOutcome::failed(format!("could not fetch {what}: {e}")))?;
     let sig_url = format!("{list_url}.minisig");
-    let sig = env.fetch.get_text(&sig_url).await.map_err(|e| {
-        StepOutcome::failed(format!(
-            "{what} has no signature ({sig_url}: {e}). The installer installs only a release \
-             whose list is signed with HelixScreen's release key, so nothing was installed."
-        ))
+    let minisig = fetch_signature(env, &what, "signature", &sig_url, MAX_MINISIG_BYTES).await?;
+    let pq_url = format!("{list_url}.pqsig");
+    let pqsig = fetch_signature(
+        env,
+        &what,
+        "post-quantum signature",
+        &pq_url,
+        MAX_PQSIG_BYTES,
+    )
+    .await?;
+    let sigs = ListSignatures {
+        minisig: &minisig,
+        pqsig: &pqsig,
+    };
+    verify_channel_signatures(&list, sigs, channel.as_str(), keys).map_err(|e| {
+        StepOutcome::failed(match e {
+            ChannelSigError::BadSignature => format!(
+                "{what} is not signed with HelixScreen's release key: its signature ({sig_url}) \
+                 does not match it, so its file hashes cannot be trusted and nothing was installed."
+            ),
+            ChannelSigError::PostQuantum(e) => format!(
+                "{what} failed its post-quantum signature check ({pq_url}): {e}. Its file hashes \
+                 cannot be trusted, so nothing was installed."
+            ),
+            ChannelSigError::WrongChannel { expected, found } => format!(
+                "{what} was signed for another channel: its signature ({sig_url}) has trusted \
+                 comment {found:?}, expected {expected:?}. Nothing was installed."
+            ),
+        })
     })?;
-    verify_channel_signature(text.as_bytes(), &sig, key, channel.as_str()).map_err(
-        |e| match e {
-            ChannelSigError::BadSignature => StepOutcome::failed(format!(
-            "{what} is not signed with HelixScreen's release key: its signature ({sig_url}) does \
-             not match it, so its file hashes cannot be trusted and nothing was installed."
-        )),
-            ChannelSigError::WrongChannel { expected, found } => StepOutcome::failed(format!(
-            "{what} was signed for another channel: its signature ({sig_url}) has trusted comment \
-             {found:?}, expected {expected:?}. Nothing was installed."
-        )),
-        },
-    )?;
-    serde_json::from_str(&text)
+    serde_json::from_slice(&list)
         .map_err(|e| StepOutcome::failed(format!("{what} is unreadable: {e}")))
 }
 
@@ -334,38 +363,29 @@ pub(crate) fn listed_asset(release: &ReleaseManifest, name: &str) -> Option<Arti
 /// Where a release's `install.sh` hash comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptSource {
-    /// The `installer` entry of a release list whose signature verified, with the size in
-    /// bytes it gives, if any.
+    /// The `installer` entry of the signed release list, with the size in bytes it gives, if any.
     SignedList { size: Option<u64> },
     /// GitHub's digest of the release asset.
     Github,
 }
 
-/// The release's `install.sh` and the source of its hash. A signed list's `installer` entry
-/// decides alone, so writing to GitHub's releases cannot change the script the printer runs;
-/// a list without the entry, or one read unsigned, leaves the hash to GitHub's digest.
+/// The release's `install.sh` and the source of its hash. The list's `installer` entry decides
+/// alone, so writing to GitHub's releases cannot change the script the printer runs; a list
+/// without the entry leaves the hash to GitHub's digest.
 pub(crate) async fn installer_script(
     ctx: &mut super::StepCtx<'_>,
     release: &ReleaseManifest,
 ) -> Result<(Artifact, ScriptSource), StepOutcome> {
-    match &release.installer {
-        Some(entry) if release.signed => {
-            return Ok((
-                entry.artifact("install.sh"),
-                ScriptSource::SignedList { size: entry.size },
-            ))
-        }
-        Some(_) => ctx.log(format!(
-            "the release list for {} is unsigned, so install.sh is checked against GitHub's \
-             digest",
-            release.tag
-        )),
-        None => ctx.log(format!(
-            "the release list for {} names no install.sh, so it is checked against GitHub's \
-             digest",
-            release.tag
-        )),
+    if let Some(entry) = &release.installer {
+        return Ok((
+            entry.artifact("install.sh"),
+            ScriptSource::SignedList { size: entry.size },
+        ));
     }
+    ctx.log(format!(
+        "the release list for {} names no install.sh, so it is checked against GitHub's digest",
+        release.tag
+    ));
     let script = github_asset_cached(ctx, &release.tag, "install.sh").await?;
     Ok((script, ScriptSource::Github))
 }

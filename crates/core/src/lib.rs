@@ -16,6 +16,7 @@ pub mod keys;
 pub mod lint;
 pub mod manifest;
 pub mod manifest_sig;
+pub mod pq_sig;
 pub mod printer_db;
 pub mod record;
 pub mod run_state;

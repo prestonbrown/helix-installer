@@ -269,6 +269,12 @@ async fn fetch_maps_http_errors_and_reads_text() {
     let base = format!("http://127.0.0.1:{}", host.moonraker_port);
     let f = HttpFetch::new();
     assert_eq!(f.get_text(&format!("{base}/text")).await.unwrap(), "hello");
+    let text = format!("{base}/text");
+    assert_eq!(f.get_bytes(&text, 5).await.unwrap(), b"hello");
+    assert_eq!(
+        f.get_bytes(&text, 4).await,
+        Err(TransportError::Protocol("larger than 4 bytes".into()))
+    );
     assert_eq!(
         f.get_text(&format!("{base}/missing")).await,
         Err(TransportError::Http(404))

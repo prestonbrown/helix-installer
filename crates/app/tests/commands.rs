@@ -11,7 +11,6 @@ use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Channel, Login};
 use helix_installer_core::run_state::{DoneKind, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Prompt};
-use helix_installer_core::steps::helix_install::releases_manifest_url;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial, FakeSsh,
 };
@@ -20,6 +19,10 @@ use serde_json::{json, Value};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+#[path = "../../core/tests/support/release_list.rs"]
+mod release_list;
+use release_list::{channel_comment, publish_with_comment};
 
 const ADDR: &str = "192.168.1.50";
 const OTHER: &str = "192.168.1.51";
@@ -198,7 +201,7 @@ fn config(f: &Fakes, data: &Path, manifest: Option<String>) -> AppConfig {
         pubkey: pubkey(),
         manifest_location: manifest,
         channel_override: None,
-        release_pubkey: helix_installer_core::keys::release_key().map(str::to_string),
+        release_keys: helix_installer_core::keys::RELEASE_KEYS.clone(),
         app_version: "0.1.0".into(),
         log: None,
     }
@@ -1002,7 +1005,7 @@ async fn a_k_touch_on_usb_is_listed_as_connected_by_usb() {
         pubkey: pubkey(),
         manifest_location: Some(path.to_string_lossy().into_owned()),
         channel_override: None,
-        release_pubkey: helix_installer_core::keys::release_key().map(str::to_string),
+        release_keys: helix_installer_core::keys::RELEASE_KEYS.clone(),
         app_version: "0.1.0".into(),
         log: None,
     });
@@ -1351,24 +1354,13 @@ fn write_manifest_with_tasks(dir: &Path) -> String {
     dir.join("manifest.json").to_string_lossy().into_owned()
 }
 
-/// Publishes `version` as `channel`'s release list, signed with the test release key under
+/// Publishes `version` as `channel`'s release list, signed with the test release keys under
 /// `signed_for`'s channel comment.
 fn publish_release(f: &Fakes, channel: Channel, version: &str, signed_for: Channel) {
     let bytes = serde_json::to_vec(&json!({ "version": version, "tag": format!("v{version}"),
                                             "assets": {} }))
     .unwrap();
-    let sk_text = std::fs::read_to_string(fixture("release_test_key.sec")).unwrap();
-    let sk = minisign::SecretKeyBox::from_string(&sk_text)
-        .unwrap()
-        .into_unencrypted_secret_key()
-        .unwrap();
-    let comment = format!("file:manifest.json channel:{}", signed_for.as_str());
-    let sig = minisign::sign(None, &sk, Cursor::new(&bytes), Some(&comment), None)
-        .unwrap()
-        .into_string();
-    let url = releases_manifest_url(channel);
-    f.fetch.add(&format!("{url}.minisig"), sig.into_bytes());
-    f.fetch.add(&url, bytes);
+    publish_with_comment(&f.fetch, channel, bytes, &channel_comment(signed_for));
 }
 
 /// The `pi` printer running HelixScreen `installed`, whose update recipe reads the unpinned
@@ -1390,7 +1382,7 @@ fn update_core(f: &Fakes, data: &Path, src: &Path, installed: &str) -> AppCore {
                           "helix_installed": true, "helix_version": installed })),
         )])),
         app_version: "0.2.0".into(),
-        release_pubkey: Some(std::fs::read_to_string(fixture("release_test_key.pub")).unwrap()),
+        release_keys: release_list::release_keys(),
         ..config(f, data, Some(path))
     })
 }

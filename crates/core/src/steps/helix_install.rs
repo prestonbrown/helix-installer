@@ -185,7 +185,7 @@ pub async fn run(
             Err(stop) => return stop,
         },
         Mode::Install | Mode::Uninstall => {
-            match release::new_install_channels(ctx.env, ctx.release_pubkey, pinned).await {
+            match release::new_install_channels(ctx.env, ctx.release_keys, pinned).await {
                 Ok(channels) => (channels, None, false),
                 Err(stop) => return stop,
             }
@@ -231,7 +231,7 @@ async fn check(
     };
     let pinned = ctx.channel_override.or(channel);
     let resolved = async {
-        let channels = release::new_install_channels(ctx.env, ctx.release_pubkey, pinned).await?;
+        let channels = release::new_install_channels(ctx.env, ctx.release_keys, pinned).await?;
         let target = Target {
             platform: &platform,
             channels: &channels,
@@ -472,7 +472,7 @@ async fn resolve(
     target: Target<'_>,
     mode: Mode,
 ) -> Result<Resolved, StepOutcome> {
-    let (release, offered) = release::newest(ctx.env, ctx.release_pubkey, target.channels).await?;
+    let (release, offered) = release::newest(ctx.env, ctx.release_keys, target.channels).await?;
     if let Some(installed) = target.installed {
         if !release::offers_update(installed, &offered) {
             return Err(StepOutcome::Complete {

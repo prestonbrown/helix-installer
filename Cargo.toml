@@ -1,3 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/app"]
+members = ["crates/core", "crates/app", "crates/pq-test-key"]
+
+# Unoptimized, one SLH-DSA test signature takes seconds.
+[profile.dev.package.pq_test_key]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3

@@ -21,7 +21,7 @@ use helix_installer_core::transport::fake::{
 };
 use helix_installer_core::transport::{ChipInfo, Env, Host};
 use ktouch::*;
-use release_list::{publish_release_list, release_pubkey};
+use release_list::{publish_release_list, release_keys};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -170,7 +170,7 @@ impl Rig {
         let m = staging();
         let state = RunState::new("run", "ktouch", recipe_id, Host::new(PORT), usb_facts());
         Runner::new(self.env(), Arc::new(m), state)
-            .with_release_pubkey(release_pubkey())
+            .with_release_keys(release_keys())
             .with_cache_dir(self.cache.path().to_path_buf())
     }
 
@@ -925,7 +925,7 @@ async fn a_reopened_run_names_the_port_again_before_opening_it() {
     let opened = rig.serial.connects().len();
     // The app is closed and opened again: a new runner from the saved state.
     let mut reopened = Runner::new(rig.env(), Arc::new(staging()), r.state().clone())
-        .with_release_pubkey(release_pubkey())
+        .with_release_keys(release_keys())
         .with_cache_dir(rig.cache.path().to_path_buf());
     let mut ev = reopened.advance(None).await;
     while matches!(ev, Event::Progress { .. }) {
@@ -1041,7 +1041,7 @@ fn published_runner(rig: &Rig) -> Runner {
     };
     let state = RunState::new("run", "ktouch", &recipe_id, Host::new(PORT), usb_facts());
     Runner::new(rig.env(), Arc::new(m), state)
-        .with_release_pubkey(release_pubkey())
+        .with_release_keys(release_keys())
         .with_cache_dir(rig.cache.path().to_path_buf())
 }
 

@@ -782,6 +782,13 @@ impl Fetch for FakeFetch {
     async fn get_text(&self, url: &str) -> Result<String> {
         String::from_utf8(self.body(url)?).map_err(|e| TransportError::Protocol(e.to_string()))
     }
+    async fn get_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>> {
+        let body = self.body(url)?;
+        if body.len() > max {
+            return Err(super::too_large(max));
+        }
+        Ok(body)
+    }
 }
 
 /// Sleeping advances the clock and returns at once.

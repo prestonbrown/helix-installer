@@ -6,10 +6,15 @@
 //! verified run records for it.
 //! `manifest-lint --verify <manifest.json> --sig <file> --pubkey <file or key>`: checks a
 //! signature the way the app does, so a signature the app would refuse never gets published.
+//! `manifest-lint --verify-release <stable|beta|dev> <list.json>`: checks a HelixScreen release
+//! list the way the app does, with the `.minisig` and `.pqsig` beside it and the compiled-in keys.
 
+use helix_installer_core::keys::RELEASE_KEYS;
 use helix_installer_core::lint::{behavior_sha256, lint_for_signing, lint_with};
 use helix_installer_core::manifest::Manifest;
-use helix_installer_core::manifest_sig::verify_signature;
+use helix_installer_core::manifest_sig::{
+    verify_channel_signatures, verify_signature, ListSignatures,
+};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -54,6 +59,41 @@ fn verify_mode(args: &[String]) -> ExitCode {
     }
 }
 
+fn verify_release_mode(args: &[String]) -> ExitCode {
+    let [_, channel, list_path] = args else {
+        eprintln!("usage: manifest-lint --verify-release <stable|beta|dev> <list.json>");
+        return ExitCode::from(2);
+    };
+    let read = |path: String| std::fs::read(&path).map_err(|e| format!("{path}: {e}"));
+    let read_text =
+        |path: String| std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"));
+    let files = read(list_path.clone()).and_then(|list| {
+        let minisig = read_text(format!("{list_path}.minisig"))?;
+        Ok((list, minisig, read_text(format!("{list_path}.pqsig"))?))
+    });
+    let (list, minisig, pqsig) = match files {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let sigs = ListSignatures {
+        minisig: &minisig,
+        pqsig: &pqsig,
+    };
+    match verify_channel_signatures(&list, sigs, channel, &RELEASE_KEYS) {
+        Ok(()) => {
+            println!("{list_path}: all three signatures verify for {channel}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{list_path}: refused: {e:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn read_manifest(path: &str) -> Result<Manifest, ExitCode> {
     let bytes = std::fs::read(path).map_err(|e| {
         eprintln!("{path}: {e}");
@@ -69,6 +109,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--verify") {
         return verify_mode(&args);
+    }
+    if args.first().is_some_and(|a| a == "--verify-release") {
+        return verify_release_mode(&args);
     }
     if let Some(path) = flag_value(&args, "--digests") {
         return match read_manifest(path) {

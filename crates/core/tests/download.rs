@@ -211,6 +211,9 @@ impl helix_installer_core::transport::Fetch for OverlappingFetch {
     async fn get_text(&self, _url: &str) -> Result<String, TransportError> {
         Err(TransportError::Http(404))
     }
+    async fn get_bytes(&self, _url: &str, _max: usize) -> Result<Vec<u8>, TransportError> {
+        Err(TransportError::Http(404))
+    }
 }
 
 #[tokio::test]

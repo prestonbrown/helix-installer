@@ -205,8 +205,8 @@ pub struct StepCtx<'a> {
     pub backups: Option<&'a backup::BackupHost>,
     /// Replaces the release channel of every `helix_install` step in the run.
     pub channel_override: Option<Channel>,
-    /// The key every release list must be signed with; `None` reads them unsigned.
-    pub release_pubkey: Option<&'a str>,
+    /// The keys every release list must be signed with.
+    pub release_keys: &'a crate::keys::ReleaseKeys,
     /// Times this step has already run since it became current; 0 on its first run and again
     /// after a failure or a resume.
     pub calls: u32,
@@ -507,7 +507,7 @@ impl Detached {
             cache_dir: None,
             backups: None,
             channel_override: None,
-            release_pubkey: None,
+            release_keys: &crate::keys::RELEASE_KEYS,
             calls: 0,
             committed: false,
             step: 0,

@@ -100,31 +100,50 @@ cargo run -p helix_installer_core --bin manifest-lint -- --verify manifest.json 
 # HelixScreen release lists
 
 Before it trusts any hash in a HelixScreen release list (`releases.helixscreen.org/<channel>/manifest.json`:
-the tarball a `helix_install` uploads, the K-Touch zip a `serial_flash` writes), the app fetches
-`<channel>/manifest.json.minisig` and checks it, prehashed, against `RELEASE_PUBKEY` in
-`crates/core/src/keys.rs`. A missing signature, one made with another key, or a list changed
-after signing stops the step before anything is downloaded or sent to the printer.
+the tarball a `helix_install` uploads, the K-Touch zip a `serial_flash` writes), the app fetches the
+two signature files beside it and requires all three signatures in them to verify against
+`RELEASE_KEYS` in `crates/core/src/keys.rs`, the rule HelixScreen's own updater applies:
+
+| File | Signatures | Checked by |
+|------|------------|------------|
+| `manifest.json.minisig` (prehashed) | Ed25519 | `minisign-verify`, `crates/core/src/manifest_sig.rs` |
+| `manifest.json.pqsig` | ML-DSA-87 and SLH-DSA-SHAKE-128f | `ml-dsa` and `slh-dsa`, `crates/core/src/pq_sig.rs` |
+
+A file that is missing, damaged or too large, a signature made with another key or for another
+channel, or a list changed after signing stops the step before anything is downloaded or sent to
+the printer. No setting accepts fewer signatures. The dev keys are trusted on the dev channel only,
+which no recipe can name.
 
 A signed list's `installer` entry (`{url, sha256, size}`, written by HelixScreen's
 `generate-manifest.sh --installer`) is where `helix_install` takes `install.sh` and its hash
 from, so GitHub's release assets play no part in what the printer runs. A script that does not
 match that hash or size, or that cannot be fetched from that URL, stops the step before anything
-is sent; GitHub's copy is never tried in its place. A list with no `installer` entry, or one
-read unsigned, leaves `install.sh` to GitHub's asset digest, and the run's log says so.
+is sent; GitHub's copy is never tried in its place. A list with no `installer` entry leaves
+`install.sh` to GitHub's asset digest, and the run's log says so.
 
 Out of scope: a host serving an older list whose signature still verifies (a hold-back). The
 signature proves a list genuine, not that it is the newest.
 
-The HelixScreen release workflow signs the lists with a key of its own (key id
-`A91F86E5AB692257`, held offline), separate from the printer-list key above. Its setup, the
+The HelixScreen release workflow signs the lists with keys of its own (minisign key id
+`A91F86E5AB692257` and its post-quantum pair, held offline), separate from the printer-list key above. Its setup, the
 reviewer-gated `release-signing` environment and the secrets, is in the HelixScreen repository
 (`docs/devel/RELEASE_SIGNING.md`).
 
-`RELEASE_PUBKEY` carries that key, so every release list must be signed. A build that carries it
-installs nothing from a channel whose list is unsigned, so it ships only after
-`curl -fsS https://releases.helixscreen.org/stable/manifest.json.minisig` and the same for
-`beta` both succeed. There is no version cutoff, because an unsigned list names its own version
-and could claim any. Blanking `RELEASE_PUBKEY` reads release lists unsigned again.
+The public halves are HelixScreen's `.github/release-minisign.pub`, `release-minisign-dev.pub`,
+`release-pq.pub` and `release-pq-dev.pub`; the two post-quantum files are copied unchanged into
+`crates/core/src/keys/`. A build installs nothing from a channel whose list lacks a signature, so it
+ships only after the published lists all pass:
+
+```sh
+for c in stable beta dev; do
+  for e in "" .minisig .pqsig; do
+    curl -fsS -o $c.json$e https://releases.helixscreen.org/$c/manifest.json$e
+  done
+  cargo run -p helix_installer_core --bin manifest-lint -- --verify-release $c $c.json
+done
+```
+
+There is no version cutoff, because an unsigned list names its own version and could claim any.
 
 # Signing the app and the updater
 

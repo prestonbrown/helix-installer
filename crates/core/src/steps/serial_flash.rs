@@ -198,11 +198,11 @@ async fn start(
         (release::update_channels(pinned, &v), Some(v))
     } else {
         (
-            release::new_install_channels(ctx.env, ctx.release_pubkey, pinned).await?,
+            release::new_install_channels(ctx.env, ctx.release_keys, pinned).await?,
             None,
         )
     };
-    let (rel, offered) = release::newest(ctx.env, ctx.release_pubkey, &channels).await?;
+    let (rel, offered) = release::newest(ctx.env, ctx.release_keys, &channels).await?;
     if let Some(installed) = &installed {
         if !release::offers_update(installed, &offered) {
             return Err(StepOutcome::Complete {

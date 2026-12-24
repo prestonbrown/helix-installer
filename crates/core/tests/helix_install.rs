@@ -26,8 +26,8 @@ use helix_installer_core::transport::fake::{
 use helix_installer_core::transport::{Clock, Env, ExecOutput, Host, Ssh};
 use helix_installer_core::version::ReleaseVersion;
 use release_list::{
-    channel_comment, publish_release_list, publish_with_comment, release_pubkey, sign_with,
-    signature_url,
+    channel_comment, pq_signature_url, publish_release_list, publish_with_comment, release_keys,
+    sign_with, sign_with_comment, signature_url,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -250,12 +250,12 @@ impl Fakes {
         let facts: Facts = serde_json::from_value(facts).unwrap();
         let state = RunState::new("run1", "k1", "r", Host::new(ADDR), facts);
         Runner::new(self.env(), manifest(Value::Array(all)), state)
-            .with_release_pubkey(release_pubkey())
+            .with_release_keys(release_keys())
             .with_handler(
                 "ssh_login",
                 Arc::new(TestLogin(user.into(), password.into())),
             )
-            .with_release_pubkey(release_pubkey())
+            .with_release_keys(release_keys())
             .with_cache_dir(self.cache.path().to_path_buf())
     }
 
@@ -1102,22 +1102,6 @@ async fn a_release_list_naming_no_installer_falls_back_to_githubs_digest() {
 }
 
 #[tokio::test]
-async fn an_unsigned_lists_installer_entry_is_not_trusted() {
-    // Read without a release key, the list's entry shares the archives' trust domain, so
-    // GitHub's digest still decides: a wrong entry hash does not stop a GitHub-checked script.
-    let mut f = Fakes::standard(&["pi"]);
-    list_installer(&mut f, installer_entry(&sha(b"other")));
-    f.fetch.add(SIGNED_INSTALL_SH_URL, b"other".to_vec());
-    let r = f
-        .runner("root", install_step(json!("pi")), json!({}))
-        .with_release_pubkey(None);
-    let (ev, log) = run_install(&f, r).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
-    assert_eq!(uploaded_install_sh(&f), vec![INSTALL_SH.to_vec()]);
-    assert!(log.contains("is unsigned"), "{log}");
-}
-
-#[tokio::test]
 async fn a_release_without_install_sh_fails() {
     let other = json!({ "name": "README.md", "browser_download_url": "https://example.invalid/r", "digest": "sha256:00" });
     let reason = fails_before_upload(Fakes::new(&["pi"], other), json!("pi"), json!({})).await;
@@ -1173,7 +1157,7 @@ async fn a_reopened_run_asks_for_the_login_then_follows_its_recorded_job() {
     state.started_step = Some(0);
     state.job = Some(job);
     let mut r = Runner::new(f.env(), manifest(install_step(json!("pi"))), state)
-        .with_release_pubkey(release_pubkey())
+        .with_release_keys(release_keys())
         .with_cache_dir(f.cache.path().to_path_buf());
 
     match r.advance(None).await {
@@ -2679,6 +2663,46 @@ async fn a_release_list_without_a_signature_is_refused() {
 }
 
 #[tokio::test]
+async fn a_release_list_without_sound_post_quantum_signatures_is_refused() {
+    let f = Fakes::standard(&["pi"]);
+    for channel in [Channel::Stable, Channel::Beta] {
+        f.fetch.remove(&pq_signature_url(channel));
+    }
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(
+        reason.contains("manifest.json.pqsig: HTTP status 404"),
+        "{reason}"
+    );
+
+    // Another list's file: genuine signatures that do not cover this list.
+    let f = Fakes::standard(&["pi"]);
+    for channel in [Channel::Stable, Channel::Beta] {
+        let list = f.release_list.clone();
+        publish_release_list(&f.fetch, channel, b"{}".to_vec());
+        f.fetch.add(
+            &signature_url(channel),
+            sign_with_comment(
+                "release_test_key.sec",
+                &list,
+                Some(&channel_comment(channel)),
+            )
+            .into_bytes(),
+        );
+        f.fetch.add(&releases_manifest_url(channel), list);
+    }
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(reason.contains("post-quantum signature check"), "{reason}");
+
+    let f = Fakes::standard(&["pi"]);
+    for channel in [Channel::Stable, Channel::Beta] {
+        f.fetch
+            .add(&pq_signature_url(channel), vec![b'A'; 64 * 1024 + 1]);
+    }
+    let reason = fails_before_upload(f, json!("pi"), json!({})).await;
+    assert!(reason.contains("larger than 65536 bytes"), "{reason}");
+}
+
+#[tokio::test]
 async fn a_release_list_changed_after_signing_is_refused() {
     // The list now names a different tarball hash, and that tarball is served: only the
     // signature stands between the change and the printer.
@@ -2698,19 +2722,6 @@ async fn a_release_list_changed_after_signing_is_refused() {
         reason.contains("not signed with HelixScreen's release key"),
         "{reason}"
     );
-}
-
-#[tokio::test]
-async fn without_a_release_key_an_unsigned_release_list_is_read() {
-    let f = Fakes::standard(&["pi"]);
-    for channel in [Channel::Stable, Channel::Beta] {
-        f.fetch.remove(&signature_url(channel));
-    }
-    let r = f
-        .runner("root", channel_step(Some("beta")), json!({}))
-        .with_release_pubkey(None);
-    install_with(&f, r).await;
-    assert!(!f.fetch.requests().iter().any(|u| u.ends_with(".minisig")));
 }
 
 async fn fails_on_channel(f: Fakes, channel: Channel) -> String {
@@ -3184,6 +3195,13 @@ impl helix_installer_core::transport::Fetch for WatchedFetch {
     ) -> Result<String, helix_installer_core::transport::TransportError> {
         self.inner.get_text(url).await
     }
+    async fn get_bytes(
+        &self,
+        url: &str,
+        max: usize,
+    ) -> Result<Vec<u8>, helix_installer_core::transport::TransportError> {
+        self.inner.get_bytes(url, max).await
+    }
 }
 
 fn busy_events(evs: &[Event]) -> Vec<&helix_installer_core::busy::Busy> {
@@ -3242,7 +3260,7 @@ async fn a_download_shows_its_bytes_while_it_runs() {
             "ssh_login",
             Arc::new(TestLogin("root".into(), PASSWORD.into())),
         )
-        .with_release_pubkey(release_pubkey())
+        .with_release_keys(release_keys())
         .with_cache_dir(f.cache.path().to_path_buf());
     watched.live.set(r.live()).ok();
 

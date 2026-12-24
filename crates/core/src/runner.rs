@@ -7,6 +7,7 @@
 use crate::busy::{self, Busy, Live};
 use crate::facts::Facts;
 use crate::identify::{self, Identified, StartState, GENERIC_REFUSE_DOC};
+use crate::keys::ReleaseKeys;
 use crate::manifest::{verify_and_parse, Channel, Choice, Login, Manifest, Probe, Secret, Step};
 use crate::run_state::{self, recipe_sha256, LogEntry, RunState, RunStatus, IDENTITY_KEYS};
 use crate::steps::{self, Session, StepCtx, StepHandler, StepOutcome};
@@ -137,9 +138,8 @@ pub struct Runner {
     cache_dir: Option<PathBuf>,
     backups: Option<steps::backup::BackupHost>,
     channel_override: Option<Channel>,
-    /// The minisign key every HelixScreen release list must verify against; `None` reads them
-    /// unsigned.
-    release_pubkey: Option<String>,
+    /// The keys every HelixScreen release list must be signed with.
+    release_keys: ReleaseKeys,
     autosave: Option<PathBuf>,
     /// Times the current step has run since it became current.
     calls: u32,
@@ -172,7 +172,7 @@ impl Runner {
             cache_dir: None,
             backups: None,
             channel_override: None,
-            release_pubkey: crate::keys::release_key().map(str::to_string),
+            release_keys: crate::keys::RELEASE_KEYS.clone(),
             autosave: None,
             calls: 0,
             manifest_error: None,
@@ -253,10 +253,9 @@ impl Runner {
         self
     }
 
-    /// Replaces the compiled-in release list key (`keys::RELEASE_PUBKEY`); `None` reads release
-    /// lists unsigned.
-    pub fn with_release_pubkey(mut self, key: Option<String>) -> Runner {
-        self.release_pubkey = key;
+    /// Replaces the compiled-in release list keys (`keys::RELEASE_KEYS`).
+    pub fn with_release_keys(mut self, keys: ReleaseKeys) -> Runner {
+        self.release_keys = keys;
         self
     }
 
@@ -760,7 +759,7 @@ impl Runner {
             cache_dir: self.cache_dir.as_deref(),
             backups: self.backups.as_ref(),
             channel_override: self.channel_override,
-            release_pubkey: self.release_pubkey.as_deref(),
+            release_keys: &self.release_keys,
             calls: self.calls,
             committed: self.state.committed,
             identity: self.state.identity.as_ref(),
