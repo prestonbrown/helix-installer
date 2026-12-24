@@ -6,6 +6,7 @@
 use crate::cache::sha256_hex;
 use crate::facts::Facts;
 use crate::fs_atomic::write_atomic;
+use crate::keys::ListKeys;
 use crate::manifest::{verify_and_parse, Manifest, Step};
 use crate::transport::{Host, RemoteJob};
 use serde::{Deserialize, Serialize};
@@ -245,36 +246,36 @@ pub(crate) fn save(state: &RunState, dir: &Path) -> io::Result<()> {
 }
 
 /// The run's own copy of the signed manifest it started with:
-/// `<dir>/<run_id>.manifest.json` and its `.minisig`.
+/// `<dir>/<run_id>.manifest.json` and its signatures, `.sig`.
 fn manifest_paths(dir: &Path, run_id: &str) -> io::Result<(PathBuf, PathBuf)> {
     state_path(dir, run_id)?;
     Ok((
         dir.join(format!("{run_id}{MANIFEST_SUFFIX}")),
-        dir.join(format!("{run_id}{MANIFEST_SUFFIX}.minisig")),
+        dir.join(format!("{run_id}{MANIFEST_SUFFIX}.sig")),
     ))
 }
 
 const MANIFEST_SUFFIX: &str = ".manifest.json";
 
 pub(crate) fn save_manifest(dir: &Path, run_id: &str, bytes: &[u8], sig: &str) -> io::Result<()> {
-    let (manifest, minisig) = manifest_paths(dir, run_id)?;
+    let (manifest, sig_path) = manifest_paths(dir, run_id)?;
     std::fs::create_dir_all(dir)?;
     write_atomic(&manifest, bytes)?;
-    write_atomic(&minisig, sig.as_bytes())
+    write_atomic(&sig_path, sig.as_bytes())
 }
 
 /// Re-verifies the run's manifest copy; any problem reading or verifying it is an error.
 pub(crate) fn load_manifest(
     dir: &Path,
     run_id: &str,
-    pubkey: &str,
+    keys: &ListKeys,
     app_version: &str,
 ) -> Result<Manifest, String> {
-    let (manifest, minisig) = manifest_paths(dir, run_id).map_err(|e| e.to_string())?;
+    let (manifest, sig_path) = manifest_paths(dir, run_id).map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let sig =
-        std::fs::read_to_string(&minisig).map_err(|e| format!("{}: {e}", minisig.display()))?;
-    verify_and_parse(&bytes, &sig, pubkey, app_version).map_err(|e| e.to_string())
+        std::fs::read_to_string(&sig_path).map_err(|e| format!("{}: {e}", sig_path.display()))?;
+    verify_and_parse(&bytes, &sig, keys, app_version).map_err(|e| e.to_string())
 }
 
 pub(crate) fn load(dir: &Path, run_id: &str) -> io::Result<RunState> {

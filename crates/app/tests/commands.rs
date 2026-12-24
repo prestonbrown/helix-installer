@@ -9,6 +9,7 @@ use helix_installer_core::app_log::AppLog;
 use helix_installer_core::discovery::{Candidate, SearchProgress};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Channel, Login};
+use helix_installer_core::manifest_sig::signatures_location;
 use helix_installer_core::run_state::{DoneKind, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Prompt};
 use helix_installer_core::transport::fake::{
@@ -16,13 +17,15 @@ use helix_installer_core::transport::fake::{
 };
 use helix_installer_core::transport::{Env, ExecOutput, Host, TransportError};
 use serde_json::{json, Value};
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[path = "../../core/tests/support/release_list.rs"]
 mod release_list;
 use release_list::{channel_comment, publish_with_comment};
+#[path = "../../core/tests/support/printer_list.rs"]
+mod printer_list;
+use printer_list::{list_keys, sign_db, sign_list, sign_list_at, write_signed, SIGNED_AT};
 
 const ADDR: &str = "192.168.1.50";
 const OTHER: &str = "192.168.1.51";
@@ -33,21 +36,6 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../core/tests/fixtures")
         .join(name)
-}
-
-fn pubkey() -> String {
-    std::fs::read_to_string(fixture("test_key.pub")).unwrap()
-}
-
-fn sign(bytes: &[u8]) -> String {
-    let sk_text = std::fs::read_to_string(fixture("test_key.sec")).unwrap();
-    let sk = minisign::SecretKeyBox::from_string(&sk_text)
-        .unwrap()
-        .into_unencrypted_secret_key()
-        .unwrap();
-    minisign::sign(None, &sk, Cursor::new(bytes), None, None)
-        .unwrap()
-        .into_string()
 }
 
 fn manifest_json() -> Value {
@@ -114,14 +102,13 @@ fn manifest_json() -> Value {
 /// Writes the signed manifest into `dir` and returns its path.
 fn write_manifest(dir: &Path, tamper: bool) -> String {
     let bytes = serde_json::to_vec(&manifest_json()).unwrap();
-    let sig = sign(&bytes);
+    let sig = sign_list(&bytes);
     let mut on_disk = bytes.clone();
     if tamper {
         on_disk[10] ^= 0x01;
     }
     let path = dir.join("manifest.json");
-    std::fs::write(&path, on_disk).unwrap();
-    std::fs::write(dir.join("manifest.json.minisig"), sig).unwrap();
+    write_signed(&path, &on_disk, sig);
     path.to_string_lossy().into_owned()
 }
 
@@ -198,7 +185,7 @@ fn config(f: &Fakes, data: &Path, manifest: Option<String>) -> AppConfig {
         data_dir: data.to_path_buf(),
         env: f.env(),
         discovery: Arc::new(Fixed(found())),
-        pubkey: pubkey(),
+        list_keys: list_keys(),
         manifest_location: manifest,
         channel_override: None,
         release_keys: helix_installer_core::keys::RELEASE_KEYS.clone(),
@@ -254,13 +241,18 @@ async fn without_a_verified_manifest_every_printer_command_says_so() {
 
 const LIST_URL: &str = "https://releases.example.test/installer/manifest.json";
 
+/// Serves `bytes` at `LIST_URL` with its signatures, made at `signed_at`.
+fn serve_list(f: &Fakes, bytes: Vec<u8>, signed_at: u64) {
+    let sig = sign_list_at(&bytes, signed_at).into_bytes();
+    f.fetch.add(&signatures_location(LIST_URL, &bytes), sig);
+    f.fetch.add(LIST_URL, bytes);
+}
+
 /// The printer list served at `LIST_URL`, its first requests failing with `failures`, and an
 /// app that logs.
 fn served_list(f: &Fakes, data: &Path, logs: &Path, failures: Vec<TransportError>) -> AppCore {
     let bytes = serde_json::to_vec(&manifest_json()).unwrap();
-    f.fetch
-        .add(&format!("{LIST_URL}.minisig"), sign(&bytes).into_bytes());
-    f.fetch.add(LIST_URL, bytes);
+    serve_list(f, bytes, SIGNED_AT);
     f.fetch.fail(LIST_URL, failures);
     let log = Arc::new(AppLog::open(logs, std::time::SystemTime::now()).unwrap());
     core_with_log(f, data, Some(LIST_URL.into()), log)
@@ -318,6 +310,56 @@ async fn a_printer_list_that_cannot_be_reached_is_tried_once_more() {
 }
 
 #[tokio::test]
+async fn an_oversized_printer_list_or_signatures_file_is_refused() {
+    let mut bytes = serde_json::to_vec(&manifest_json()).unwrap();
+    bytes.resize(4 << 20, b' ');
+    let mut over = bytes.clone();
+    over.push(b' ');
+    for (list, loads) in [(bytes, true), (over, false)] {
+        let f = Fakes::new();
+        serve_list(&f, list, SIGNED_AT);
+        let data = tempfile::tempdir().unwrap();
+        let read = core(&f, data.path(), Some(LIST_URL.into()))
+            .printers()
+            .await;
+        assert_eq!(read.is_ok(), loads, "{read:?}");
+    }
+
+    // A line with an unknown algorithm tag is allowed, so only its size refuses this file.
+    let bytes = serde_json::to_vec(&manifest_json()).unwrap();
+    let good = sign_list(&bytes);
+    let room = (64 * 1024 - good.len()) / 4 * 4;
+    for (filler, loads) in [(room, true), (room + 4, false)] {
+        let f = Fakes::new();
+        let sig = format!("{good}{}", "A".repeat(filler));
+        f.fetch
+            .add(&signatures_location(LIST_URL, &bytes), sig.into_bytes());
+        f.fetch.add(LIST_URL, bytes.clone());
+        let data = tempfile::tempdir().unwrap();
+        let read = core(&f, data.path(), Some(LIST_URL.into()))
+            .printers()
+            .await;
+        assert_eq!(read.is_ok(), loads, "{read:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_list_served_again_is_refused_and_the_newer_cached_one_serves() {
+    let f = Fakes::new();
+    let data = tempfile::tempdir().unwrap();
+    let mut newer = manifest_json();
+    newer["printers"].as_array_mut().unwrap().truncate(1);
+    serve_list(&f, serde_json::to_vec(&newer).unwrap(), SIGNED_AT + 1);
+    let url = || Some(LIST_URL.to_string());
+    let printers = core(&f, data.path(), url()).printers().await.unwrap();
+    assert_eq!(printers.len(), 1);
+
+    serve_list(&f, serde_json::to_vec(&manifest_json()).unwrap(), SIGNED_AT);
+    let printers = core(&f, data.path(), url()).printers().await.unwrap();
+    assert_eq!(printers.len(), 1);
+}
+
+#[tokio::test]
 async fn a_verified_manifest_is_cached_for_the_next_launch() {
     let f = Fakes::new();
     let data = tempfile::tempdir().unwrap();
@@ -347,8 +389,11 @@ async fn a_list_for_a_newer_installer_says_so_and_never_falls_back_to_the_cache(
     v["min_app_version"] = json!("0.2.0");
     let bytes = serde_json::to_vec(&v).unwrap();
     let newer = tempfile::tempdir().unwrap();
-    std::fs::write(newer.path().join("manifest.json"), &bytes).unwrap();
-    std::fs::write(newer.path().join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    write_signed(
+        &newer.path().join("manifest.json"),
+        &bytes,
+        sign_list(&bytes),
+    );
     let location = newer
         .path()
         .join("manifest.json")
@@ -432,13 +477,12 @@ fn write_printer_db(dir: &Path, tamper: bool) {
                         "confidence": 90}],
     }]}))
     .unwrap();
-    let sig = sign(&bytes);
+    let sig = sign_db(&bytes);
     let mut on_disk = bytes;
     if tamper {
         on_disk.push(b' ');
     }
-    std::fs::write(dir.join("printer_database.json"), on_disk).unwrap();
-    std::fs::write(dir.join("printer_database.json.minisig"), sig).unwrap();
+    write_signed(&dir.join("printer_database.json"), &on_disk, sig);
 }
 
 #[tokio::test]
@@ -989,8 +1033,7 @@ async fn a_k_touch_on_usb_is_listed_as_connected_by_usb() {
     let src = tempfile::tempdir().unwrap();
     let bytes = serde_json::to_vec(&m).unwrap();
     let path = src.path().join("manifest.json");
-    std::fs::write(&path, &bytes).unwrap();
-    std::fs::write(src.path().join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    write_signed(&path, &bytes, sign_list(&bytes));
     let mut usb = found();
     usb.push(Candidate::new(
         Host::new("/dev/ttyUSB0"),
@@ -1002,7 +1045,7 @@ async fn a_k_touch_on_usb_is_listed_as_connected_by_usb() {
         data_dir: data.path().to_path_buf(),
         env: f.env(),
         discovery: Arc::new(Fixed(usb)),
-        pubkey: pubkey(),
+        list_keys: list_keys(),
         manifest_location: Some(path.to_string_lossy().into_owned()),
         channel_override: None,
         release_keys: helix_installer_core::keys::RELEASE_KEYS.clone(),
@@ -1349,8 +1392,7 @@ fn write_manifest_with_tasks(dir: &Path) -> String {
         { "type": "restore_backup", "moonraker": service, "commits": true }
     ]);
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(dir.join("manifest.json"), &bytes).unwrap();
-    std::fs::write(dir.join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    write_signed(&dir.join("manifest.json"), &bytes, sign_list(&bytes));
     dir.join("manifest.json").to_string_lossy().into_owned()
 }
 
@@ -1373,8 +1415,7 @@ fn update_core(f: &Fakes, data: &Path, src: &Path, installed: &str) -> AppCore {
         { "type": "helix_install", "platform": "pi", "update": true, "commits": true }
     ]);
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    write_signed(Path::new(&path), &bytes, sign_list(&bytes));
     AppCore::new(AppConfig {
         discovery: Arc::new(Fixed(vec![Candidate::new(
             Host::new(ADDR),
@@ -1527,8 +1568,7 @@ async fn a_printer_with_a_backup_recipe_offers_a_backup_that_runs_only_the_backu
             { "type": "backup", "parts": ["config"], "targets": ["computer"] }
         ]);
         let bytes = serde_json::to_vec(&v).unwrap();
-        std::fs::write(&path, &bytes).unwrap();
-        std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+        write_signed(Path::new(&path), &bytes, sign_list(&bytes));
         let mut pi = json!({ "has_moonraker": true, "klipper_hostname": "pi-box" });
         if installed {
             pi["helix_installed"] = json!(true);
@@ -1585,8 +1625,7 @@ fn tasks_core_restore_by_facts(f: &Fakes, data: &Path, src: &Path, os: &str) -> 
         .insert(0, json!({ "type": "info", "text": "Forge-X" }));
     v["recipes"]["put_back_forgex"] = forgex;
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    write_signed(Path::new(&path), &bytes, sign_list(&bytes));
     AppCore::new(AppConfig {
         discovery: Arc::new(Fixed(vec![Candidate::new(
             Host::new(ADDR),
@@ -1647,8 +1686,7 @@ fn tasks_core_two_models(f: &Fakes, data: &Path, src: &Path, remove: &str) -> Ap
     v["printers"].as_array_mut().unwrap().push(pro);
     v["recipes"]["remove_other"] = v["recipes"]["remove"].clone();
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    write_signed(Path::new(&path), &bytes, sign_list(&bytes));
     AppCore::new(AppConfig {
         discovery: Arc::new(Fixed(vec![Candidate::new(
             Host::new(ADDR),
@@ -1722,8 +1760,7 @@ async fn a_printer_with_only_a_restore_recipe_offers_no_removal_and_refuses_one(
         { "type": "helix_install", "platform": "pi", "uninstall": true, "commits": true }
     ]);
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(src.path().join("manifest.json"), &bytes).unwrap();
-    std::fs::write(src.path().join("manifest.json.minisig"), sign(&bytes)).unwrap();
+    write_signed(&src.path().join("manifest.json"), &bytes, sign_list(&bytes));
     let c = AppCore::new(AppConfig {
         discovery: Arc::new(Fixed(vec![Candidate::new(
             Host::new(ADDR),
@@ -1853,8 +1890,7 @@ fn kept_config(f: &Fakes, data: &Path, src: &Path) -> AppConfig {
         json!({ "type": "ssh_login", "logins": [{ "user": "root", "password": PASSWORD }] }),
     );
     let bytes = serde_json::to_vec(&v).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    std::fs::write(format!("{path}.minisig"), sign(&bytes)).unwrap();
+    write_signed(Path::new(&path), &bytes, sign_list(&bytes));
     f.moonraker.set_json(
         ADDR,
         "/server/files/roots",

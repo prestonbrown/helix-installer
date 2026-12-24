@@ -27,11 +27,12 @@ use helix_installer_core::identify::{
     backup_for, identify, identify_as, remove_for, restore_backup_for, start_state, Identified,
     StartState,
 };
-use helix_installer_core::keys::ReleaseKeys;
+use helix_installer_core::keys::{ListKeys, ReleaseKeys};
 use helix_installer_core::manifest::{
-    models_name, restarted_before, verify_and_parse, Channel, Manifest, ManifestCache,
-    ManifestError, RestoreSel, SignedManifest, Step, Verified,
+    models_name, restarted_before, Channel, Manifest, ManifestCache, ManifestError, RestoreSel,
+    SignedManifest, Step, Verified,
 };
+use helix_installer_core::manifest_sig::{signatures_location, MAX_LIST_BYTES, MAX_LIST_SIG_BYTES};
 use helix_installer_core::printer_db::{self, DbCache, PrinterDb};
 use helix_installer_core::record::record;
 use helix_installer_core::run_state::{DoneKind, FinishNote, RunState, RunStatus};
@@ -127,10 +128,10 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub env: Env,
     pub discovery: Arc<dyn Discovery>,
-    /// The minisign public key the printer list must be signed with.
-    pub pubkey: String,
+    /// The keys the printer list and database must be signed with (`keys::PRINTER_LIST_KEYS`).
+    pub list_keys: ListKeys,
     /// Where to fetch the signed printer list: an `http(s)://` URL or a file path, with its
-    /// signature beside it as `<location>.minisig`. `None` uses only the cached copy.
+    /// signatures at `signatures_location`. `None` uses only the cached copy.
     pub manifest_location: Option<String>,
     /// Replaces the release channel of every `helix_install` step; `None` keeps the recipes'.
     pub channel_override: Option<Channel>,
@@ -740,7 +741,7 @@ impl AppCore {
     fn manifest_cache(&self) -> ManifestCache {
         ManifestCache::new(
             self.cfg.data_dir.join("printer-list"),
-            &self.cfg.pubkey,
+            &self.cfg.list_keys,
             &self.cfg.app_version,
         )
     }
@@ -793,28 +794,21 @@ impl AppCore {
         let mut problem = None;
         if let Some(location) = &self.cfg.manifest_location {
             match self.fetch_signed(location).await {
-                Ok((bytes, sig)) => {
-                    match verify_and_parse(&bytes, &sig, &self.cfg.pubkey, &self.cfg.app_version) {
-                        Ok(manifest) => {
-                            // A list that cannot be cached still serves this session.
-                            let _ = cache.store(&bytes, &sig, self.cfg.env.clock.now());
-                            return Ok(SignedManifest {
-                                bytes,
-                                sig,
-                                manifest,
-                            });
-                        }
-                        Err(e @ ManifestError::TooNew { .. }) => {
-                            return Err(CommandError::new(
-                                ErrorKind::TooNew,
-                                format!("{location}: {e}"),
-                            ));
-                        }
-                        Err(e) => problem = Some(format!("{location}: {e}")),
+                Ok((bytes, sig)) => match cache.accept(bytes, sig, self.cfg.env.clock.now()) {
+                    Ok(signed) => return Ok(signed),
+                    Err(e @ ManifestError::TooNew { .. }) => {
+                        return Err(CommandError::new(
+                            ErrorKind::TooNew,
+                            format!("{location}: {e}"),
+                        ));
                     }
-                }
+                    Err(e) => problem = Some(format!("{location}: {e}")),
+                },
                 Err(e) => problem = Some(e),
             }
+        }
+        if let Some(problem) = &problem {
+            self.log(&format!("printer list not used: {problem}"), &[]);
         }
         if let Some(cached) = cache.load_signed(self.cfg.env.clock.now()) {
             return Ok(cached);
@@ -827,31 +821,38 @@ impl AppCore {
         ))
     }
 
+    /// The file at `location` and its signatures, neither checked yet.
     async fn fetch_signed(&self, location: &str) -> Result<(Vec<u8>, String), String> {
-        let sig_location = format!("{location}.minisig");
-        if is_url(location) {
-            let bytes = self.fetch_text(location).await?;
-            let sig = self.fetch_text(&sig_location).await?;
-            return Ok((bytes.into_bytes(), sig));
-        }
-        let bytes = tokio::fs::read(location)
+        let bytes = self.read_location(location, MAX_LIST_BYTES).await?;
+        let sig_location = signatures_location(location, &bytes);
+        let sig = self
+            .read_location(&sig_location, MAX_LIST_SIG_BYTES)
             .await
-            .map_err(|e| format!("{location}: {e}"))?;
-        let sig = tokio::fs::read_to_string(&sig_location)
-            .await
-            .map_err(|e| format!("{sig_location}: {e}"))?;
+            .and_then(|b| {
+                String::from_utf8(b).map_err(|_| format!("{sig_location}: not a text file"))
+            })
+            .map_err(|e| format!("no signature file for {location}: {e}"))?;
         Ok((bytes, sig))
     }
 
-    /// `url`'s text, asked once more after `FETCH_RETRY_DELAY` when no connection could be made:
+    async fn read_location(&self, location: &str, max: usize) -> Result<Vec<u8>, String> {
+        if is_url(location) {
+            return self.fetch_bytes(location, max).await;
+        }
+        tokio::fs::read(location)
+            .await
+            .map_err(|e| format!("{location}: {e}"))
+    }
+
+    /// `url`'s body, at most `max` bytes, asked once more after `FETCH_RETRY_DELAY` when no connection could be made:
     /// a first launch can find the network not ready yet. Each failure goes to the app log
     /// with its cause.
-    async fn fetch_text(&self, url: &str) -> Result<String, String> {
+    async fn fetch_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
         let mut tries = 0;
         loop {
             tries += 1;
-            match self.cfg.env.fetch.get_text(url).await {
-                Ok(text) => return Ok(text),
+            match self.cfg.env.fetch.get_bytes(url, max).await {
+                Ok(bytes) => return Ok(bytes),
                 Err(e) => {
                     self.log(&format!("could not fetch {url}: {e}"), &[]);
                     let network =
@@ -874,21 +875,16 @@ impl AppCore {
         if let Some(db) = held.as_ref() {
             return db.clone();
         }
-        let cache = DbCache::new(self.cfg.data_dir.join("printer-list"), &self.cfg.pubkey);
+        let cache = DbCache::new(self.cfg.data_dir.join("printer-list"), &self.cfg.list_keys);
         let now = self.cfg.env.clock.now();
         let mut fresh = None;
         if let Some(location) = &self.cfg.manifest_location {
             let location = printer_db::location_beside(location);
             match self.fetch_signed(&location).await {
-                Ok((bytes, sig)) => {
-                    match printer_db::verify_and_parse(&bytes, &sig, &self.cfg.pubkey) {
-                        Ok(db) => {
-                            let _ = cache.store(&bytes, &sig, now);
-                            fresh = Some(db);
-                        }
-                        Err(e) => self.log(&format!("printer database {location}: {e}"), &[]),
-                    }
-                }
+                Ok((bytes, sig)) => match cache.accept(&bytes, &sig, now) {
+                    Ok(db) => fresh = Some(db),
+                    Err(e) => self.log(&format!("printer database {location}: {e}"), &[]),
+                },
                 Err(e) => self.log(&format!("no printer database: {e}"), &[]),
             }
         }
@@ -1403,7 +1399,7 @@ impl AppCore {
             &self.runs_dir(),
             &m.bytes,
             &m.sig,
-            &self.cfg.pubkey,
+            &self.cfg.list_keys,
             &self.cfg.app_version,
             state,
         )
@@ -1447,7 +1443,7 @@ impl AppCore {
             self.cfg.env.clone(),
             &self.runs_dir(),
             run_id,
-            &self.cfg.pubkey,
+            &self.cfg.list_keys,
             &self.cfg.app_version,
         )
         .map_err(|e| match e.kind() {

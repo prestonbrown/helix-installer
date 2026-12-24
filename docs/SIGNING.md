@@ -1,36 +1,70 @@
 # Signing and publishing the printer list
 
-The app only trusts a printer list (`manifest/manifest.json`) whose minisign signature verifies
-against the public key compiled into it (`MANIFEST_PUBKEY` in `crates/core/src/keys.rs`).
-`.github/workflows/manifest.yml` lints the list on every push and pull request, and on a push
-to `main` signs it and uploads it to `installer/` in the release bucket, after a reviewer
-approves the `manifest-publish` environment. Until the steps below are done the publish job
-fails closed: it signs and uploads nothing.
+The app acts on a printer list (`manifest/manifest.json`) or printer database
+(`manifest/printer_database.json`) only when three signatures verify, all of them, against the keys
+compiled into it (`PRINTER_LIST_KEYS` in `crates/core/src/keys.rs`):
 
-Signatures must be prehashed (`minisign -S -H`); the app refuses legacy ones, and the workflow
-checks every signature with the app's own verifier before it uploads.
+| Signature | Public key file in `crates/core/src/keys/` | Secret in `manifest-publish` |
+|---|---|---|
+| Ed25519 (minisign, prehashed) | `printer-list.pub` | `MANIFEST_SIGNING_KEY`, `MANIFEST_SIGNING_KEY_PASSWORD` |
+| ML-DSA-87 | `printer-list-pq.pub` | `MANIFEST_MLDSA_KEY` |
+| SLH-DSA-SHAKE-128f | `printer-list-pq.pub` | `MANIFEST_SLHDSA_KEY` |
 
-## 1. Generate the key (offline machine, once)
+They are not HelixScreen's release keys and must never be. `manifest-lint --check-keys` refuses a
+key used for both. A signature also names what it covers, so neither file passes as the other or as
+a release list even under one key: the post-quantum context string is
+`helixscreen-installer-list-v1`, and the trusted comment is exactly
+`file:installer/<file name> signed:<Unix seconds>`.
+
+**The signatures file.** `<file>.<sha256 of the file>.sig` beside the file holds the four `.minisig`
+lines, then the `.pqsig` lines (HelixScreen's format, below). Its name comes from the file's own
+bytes and it is uploaded first, so whoever reads a list, old or new, finds the signatures that
+belong to it. The app reads at most 4 MiB of a list and 64 KiB of signatures.
+
+**Old lists.** A signature never expires, so a list with a withdrawn recipe stays validly signed.
+The app refuses a list or database signed before the newest one it has accepted and uses its saved
+copy instead (30 days at most). A first launch has nothing to compare with: whoever controls its
+connection to releases.helixscreen.org can serve it any list ever signed for its version. Publishing
+an earlier list again works, because publishing signs it anew.
+
+`.github/workflows/manifest.yml` lints the list on every push and pull request and signs with
+throwaway keys to prove the tools. On a push to `main` it signs both files, checks them with the
+app's own verifier and uploads them to `installer/` in the release bucket, after a reviewer approves
+the `manifest-publish` environment.
+
+**Until the keys are set nothing half works.** `printer-list-pq.pub` starts as a placeholder. With
+it the app accepts no list, a release build of the app does not compile, `release.yml` builds
+nothing, and the publish job uploads nothing. A missing secret, or one that is not the pair of a
+committed public key, also stops the publish job, and stops `release.yml` before the update is
+offered.
+
+## 1. The Ed25519 key
+
+`printer-list.pub` holds it, and its private half is in the environment. It was made once, offline:
 
 ```sh
 minisign -G -p helix-installer.pub -s helix-installer.key
 ```
 
-Choose a strong password when asked. Keep `helix-installer.key` and the password offline
-(password manager plus an offline backup); only the CI copy below ever goes online. The
-`.pub` file is public.
+## 2. The two post-quantum keys
 
-## 2. Compile the public key into the app
+On a trusted Linux machine with OpenSSL 3.5 or later, from the repository root:
 
-Paste the second line of `helix-installer.pub` (the base64 key, starting `RW`) into
-`crates/core/src/keys.rs`:
-
-```rust
-pub const MANIFEST_PUBKEY: &str = "RW...";
+```sh
+scripts/gen-printer-list-keys.sh ~/.helixscreen-release-key/printer-list
 ```
 
-Commit it. Every installer build from then on trusts that key. Changing the key later means
-shipping a new app build, so treat it as permanent.
+It writes the two private keys there (mode 600, not password-protected: keep the folder and its
+backup on encrypted disks) and the public halves to `crates/core/src/keys/printer-list-pq.pub`, and
+proves each pair by signing a test file. It never replaces a key. Check and commit the public file:
+
+```sh
+cargo run -p helix_installer_core --bin manifest-lint -- --check-keys
+git commit -m "keys: the printer list's post-quantum public keys" -- crates/core/src/keys/printer-list-pq.pub
+```
+
+Every build from then on trusts exactly those keys. Changing one later strands every installed copy
+until it updates, so treat them as permanent, and back both `.pem` files up offline.
 
 ## 3. Create the environment with a required reviewer
 
@@ -58,6 +92,8 @@ Environment secrets are only readable by a publish job a reviewer has approved.
 R=prestonbrown/helix-installer
 gh secret set MANIFEST_SIGNING_KEY --env manifest-publish -R $R < helix-installer.key
 gh secret set MANIFEST_SIGNING_KEY_PASSWORD --env manifest-publish -R $R   # prompts
+gh secret set MANIFEST_MLDSA_KEY --env manifest-publish -R $R < ~/.helixscreen-release-key/printer-list/printer-list-mldsa87.pem
+gh secret set MANIFEST_SLHDSA_KEY --env manifest-publish -R $R < ~/.helixscreen-release-key/printer-list/printer-list-slhdsa-shake-128f.pem
 gh secret set R2_ACCESS_KEY_ID --env manifest-publish -R $R
 gh secret set R2_SECRET_ACCESS_KEY --env manifest-publish -R $R
 gh secret set R2_ACCOUNT_ID --env manifest-publish -R $R
@@ -65,8 +101,8 @@ gh secret set R2_ACCOUNT_ID --env manifest-publish -R $R
 
 The R2 values are the same ones the HelixScreen release workflow uses; the token needs write
 access to the release bucket. Optional variables (environment or repository): `R2_BUCKET_NAME`
-(default `helixscreen-releases`) and `R2_PUBLIC_URL` (`https://releases.helixscreen.org`; when
-set, the job downloads what it published and verifies it again).
+(default `helixscreen-releases`) and `R2_PUBLIC_URL` (default `https://releases.helixscreen.org`),
+where the job downloads what it published and verifies it again.
 
 ## 5. Turn publishing on
 
@@ -80,8 +116,8 @@ gh variable set MANIFEST_PUBLISH_ENABLED --body true -R prestonbrown/helix-insta
 ## 6. Publish
 
 Merge to `main`, approve the `manifest-publish` deployment when GitHub asks. The job writes
-`installer/manifest.json`, `installer/manifest.json.minisig`, `installer/img/`, and
-`installer/printer_database.json` with its `.minisig`, signed with the same key. The app
+`installer/img/`, then `installer/printer_database.json` and `installer/manifest.json`, each after
+its signatures file. The app
 fetches `https://releases.helixscreen.org/installer/manifest.json`; set
 `HELIX_INSTALLER_MANIFEST` to point a development build elsewhere.
 
@@ -90,11 +126,38 @@ A list that raises `min_app_version` above the live list's is refused until the 
 first, then merge the list. An app older than a live list's `min_app_version` shows "Update the
 installer" and never falls back to its cached list.
 
-## Checking a signature by hand
+## Checking the live list by hand
+
+With the keys this checkout compiles in, in an empty folder:
 
 ```sh
-cargo run -p helix_installer_core --bin manifest-lint -- --verify manifest.json \
-  --sig manifest.json.minisig --pubkey helix-installer.pub
+U=https://releases.helixscreen.org/installer
+for f in manifest.json printer_database.json; do
+  curl -fsS -o $f $U/$f
+  sig=$f.$(sha256sum < $f | cut -c1-64).sig
+  curl -fsS -o $sig $U/$sig
+  manifest-lint --verify-list $f     # "all three signatures verify, signed at ..."
+done
+```
+
+`manifest-lint` is `target/debug/manifest-lint` after
+`cargo build -p helix_installer_core --bin manifest-lint`.
+
+## A list of your own for development
+
+Make throwaway keys, sign with them, and point a debug build at the result:
+
+```sh
+minisign -G -W -p dev.pub -s dev.key
+echo "untrusted comment: placeholder" > dev-pq.pub
+scripts/gen-printer-list-keys.sh /tmp/dev-list-keys dev-pq.pub
+MANIFEST_SIGNING_KEY=$(cat dev.key) \
+  MANIFEST_MLDSA_KEY=$(cat /tmp/dev-list-keys/printer-list-mldsa87.pem) \
+  MANIFEST_SLHDSA_KEY=$(cat /tmp/dev-list-keys/printer-list-slhdsa-shake-128f.pem) \
+  scripts/sign-printer-list.sh --mode publish --verifier target/debug/manifest-lint \
+  --pubkey dev.pub --pq-pubkey dev-pq.pub manifest.json
+export HELIX_INSTALLER_MANIFEST=$PWD/manifest.json
+export HELIX_INSTALLER_PUBKEY=$PWD/dev.pub HELIX_INSTALLER_PQ_PUBKEY=$PWD/dev-pq.pub
 ```
 
 # HelixScreen release lists

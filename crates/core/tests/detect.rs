@@ -592,26 +592,10 @@ fn the_database_is_published_beside_the_printer_list() {
 
 // --- The published copy ---
 
-fn test_key(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn sign(bytes: &[u8]) -> String {
-    let sk_text = std::fs::read_to_string(test_key("test_key.sec")).unwrap();
-    let sk = minisign::SecretKeyBox::from_string(&sk_text)
-        .unwrap()
-        .into_unencrypted_secret_key()
-        .unwrap();
-    minisign::sign(None, &sk, std::io::Cursor::new(bytes), None, None)
-        .unwrap()
-        .into_string()
-}
-
-fn pubkey() -> String {
-    std::fs::read_to_string(test_key("test_key.pub")).unwrap()
-}
+#[path = "support/printer_list.rs"]
+mod printer_list;
+use helix_installer_core::manifest_sig::{ListSigError, SignatureError};
+use printer_list::{list_keys, sign_db, sign_db_at, SIGNED_AT};
 
 fn at(secs: u64) -> std::time::SystemTime {
     std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)
@@ -622,22 +606,24 @@ const SMALL_DB: &[u8] =
 
 #[test]
 fn a_published_copy_is_read_only_when_its_signature_verifies() {
-    let sig = sign(SMALL_DB);
-    let db = printer_db::verify_and_parse(SMALL_DB, &sig, &pubkey()).unwrap();
+    let sig = sign_db(SMALL_DB);
+    let db = printer_db::verify_and_parse(SMALL_DB, &sig, &list_keys()).unwrap();
     assert_eq!(db.printers[0].name, "A");
     let tampered = [SMALL_DB, b" "].concat();
     assert_eq!(
-        printer_db::verify_and_parse(&tampered, &sig, &pubkey()),
-        Err(printer_db::DbError::BadSignature)
+        printer_db::verify_and_parse(&tampered, &sig, &list_keys()),
+        Err(printer_db::DbError::BadSignature(ListSigError::Signature(
+            SignatureError::Ed25519
+        )))
     );
 }
 
 #[test]
 fn the_cached_copy_serves_for_thirty_days_and_only_while_it_verifies() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = printer_db::DbCache::new(dir.path().to_path_buf(), &pubkey());
+    let cache = printer_db::DbCache::new(dir.path().to_path_buf(), &list_keys());
     cache
-        .store(SMALL_DB, &sign(SMALL_DB), at(1_000_000))
+        .store(SMALL_DB, &sign_db(SMALL_DB), at(1_000_000))
         .unwrap();
     assert!(cache.load(at(1_000_000 + 29 * 86_400)).is_some());
     assert!(cache.load(at(1_000_000 + 30 * 86_400)).is_none());
@@ -645,6 +631,19 @@ fn the_cached_copy_serves_for_thirty_days_and_only_while_it_verifies() {
     std::fs::write(dir.path().join("printer_database.json"), SMALL_DB_B).unwrap();
     assert!(printer_db::parse(SMALL_DB_B).is_ok());
     assert!(cache.load(at(1_000_001)).is_none());
+}
+
+#[test]
+fn a_database_signed_before_the_cached_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = printer_db::DbCache::new(dir.path().to_path_buf(), &list_keys());
+    let accept = |signed| cache.accept(SMALL_DB, &sign_db_at(SMALL_DB, signed), at(1_000_000));
+    assert!(accept(SIGNED_AT).is_ok());
+    assert_eq!(
+        accept(SIGNED_AT - 1),
+        Err(printer_db::DbError::BadSignature(ListSigError::Older))
+    );
+    assert!(accept(SIGNED_AT + 1).is_ok());
 }
 
 const SMALL_DB_B: &[u8] =
@@ -655,14 +654,14 @@ fn a_signed_copy_that_scores_by_an_unknown_heuristic_type_is_refused() {
     let newer = br#"{"version": "2.0", "printers": [{"id": "a", "name": "A", "image": "a.png",
         "heuristics": [{"type": "board_exclude", "field": "mcu", "pattern": "x"}]}]}"#;
     assert_eq!(
-        printer_db::verify_and_parse(newer, &sign(newer), &pubkey()),
+        printer_db::verify_and_parse(newer, &sign_db(newer), &list_keys()),
         Err(printer_db::DbError::UnknownHeuristic(
             "board_exclude".into()
         ))
     );
     let known = br#"{"version": "2.0", "printers": [{"id": "a", "name": "A", "image": "a.png",
         "heuristics": [{"type": "hostname_exclude", "field": "hostname", "pattern": "x"}]}]}"#;
-    assert!(printer_db::verify_and_parse(known, &sign(known), &pubkey()).is_ok());
+    assert!(printer_db::verify_and_parse(known, &sign_db(known), &list_keys()).is_ok());
 }
 
 #[test]

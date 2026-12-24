@@ -8,8 +8,9 @@
 //! field the installer does not know is ignored, so a newer database of the same major version
 //! still loads.
 
-use crate::manifest::{ManifestError, SignedFileCache};
-use crate::manifest_sig::verify_signature;
+use crate::keys::ListKeys;
+use crate::manifest::SignedFileCache;
+use crate::manifest_sig::{verify_list_signatures, ListSigError, SignedList};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -18,8 +19,7 @@ use std::time::SystemTime;
 /// The database major version this build reads.
 pub const SUPPORTED_MAJOR: &str = "2";
 
-/// The file the database is published as, beside the printer list; its signature is at
-/// `<name>.minisig`.
+/// The file the database is published as, beside the printer list.
 pub const FILE_NAME: &str = "printer_database.json";
 
 const BUNDLED: &[u8] = include_bytes!("../../../manifest/printer_database.json");
@@ -44,7 +44,7 @@ pub struct PrinterDb {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DbError {
-    BadSignature,
+    BadSignature(ListSigError),
     /// The database's major version is not `SUPPORTED_MAJOR`.
     Version(String),
     Malformed(String),
@@ -56,7 +56,9 @@ pub enum DbError {
 impl std::fmt::Display for DbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DbError::BadSignature => f.write_str("printer database signature is not valid"),
+            DbError::BadSignature(e) => {
+                write!(f, "printer database signature is not valid: {e}")
+            }
             DbError::Version(v) => write!(
                 f,
                 "printer database version {v:?} is not {SUPPORTED_MAJOR}.x"
@@ -164,13 +166,16 @@ pub fn parse(bytes: &[u8]) -> Result<PrinterDb, DbError> {
     Ok(PrinterDb { version, printers })
 }
 
-/// Checks the signature with the printer list's key, then parses, refusing a copy that scores
+/// Checks the signatures with the printer list's keys, then parses, refusing a copy that scores
 /// by a heuristic type this build does not know.
-pub fn verify_and_parse(bytes: &[u8], sig: &str, pubkey: &str) -> Result<PrinterDb, DbError> {
-    verify_signature(bytes, sig, pubkey).map_err(|e| match e {
-        ManifestError::BadSignature => DbError::BadSignature,
-        other => DbError::Malformed(other.to_string()),
-    })?;
+pub fn verify_and_parse(bytes: &[u8], sig: &str, keys: &ListKeys) -> Result<PrinterDb, DbError> {
+    verify_list_signatures(bytes, sig, SignedList::Database, keys)
+        .map_err(DbError::BadSignature)?;
+    parse_known(bytes)
+}
+
+/// Parses a database, refusing one that scores by a heuristic type this build does not know.
+fn parse_known(bytes: &[u8]) -> Result<PrinterDb, DbError> {
     let db = parse(bytes)?;
     if let Some(h) = db
         .printers
@@ -223,15 +228,28 @@ pub fn location_beside(manifest_location: &str) -> String {
 /// The last good published database on disk.
 pub struct DbCache {
     files: SignedFileCache,
-    pubkey: String,
+    keys: ListKeys,
 }
 
 impl DbCache {
-    pub fn new(dir: PathBuf, pubkey: &str) -> DbCache {
+    pub fn new(dir: PathBuf, keys: &ListKeys) -> DbCache {
         DbCache {
-            files: SignedFileCache::new(dir, "printer_database"),
-            pubkey: pubkey.to_string(),
+            files: SignedFileCache::new(dir, SignedList::Database, keys),
+            keys: keys.clone(),
         }
+    }
+
+    /// Verifies a fetched database, refuses one signed before the saved copy, and saves it.
+    pub fn accept(&self, bytes: &[u8], sig: &str, now: SystemTime) -> Result<PrinterDb, DbError> {
+        let signed_at = verify_list_signatures(bytes, sig, SignedList::Database, &self.keys)
+            .map_err(DbError::BadSignature)?;
+        let db = parse_known(bytes)?;
+        self.files
+            .refuse_older(signed_at)
+            .map_err(DbError::BadSignature)?;
+        // A database that cannot be saved still serves this session.
+        let _ = self.store(bytes, sig, now);
+        Ok(db)
     }
 
     pub fn store(&self, bytes: &[u8], sig: &str, now: SystemTime) -> std::io::Result<()> {
@@ -241,6 +259,6 @@ impl DbCache {
     /// The cached database, when it is recent enough and still verifies.
     pub fn load(&self, now: SystemTime) -> Option<PrinterDb> {
         let (bytes, sig) = self.files.load(now)?;
-        verify_and_parse(&bytes, &sig, &self.pubkey).ok()
+        verify_and_parse(&bytes, &sig, &self.keys).ok()
     }
 }

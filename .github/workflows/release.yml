@@ -47,8 +47,20 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: python3 scripts/check_help_links.py
 
+  # An app without the printer list's public keys could read no list, so nothing is built until
+  # they are committed (docs/SIGNING.md).
+  list-keys:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - run: cargo run --release -p helix_installer_core --bin manifest-lint -- --check-keys
+
   build:
-    needs: [plan, help-links]
+    needs: [plan, help-links, list-keys]
     strategy:
       fail-fast: false
       matrix:
@@ -285,6 +297,28 @@ jobs:
             exit 1
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+      # The update goes out only when this environment's keys sign a printer list the app at this
+      # tag accepts: otherwise every copy that updated would have no list to read.
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build manifest-lint
+        run: cargo build --release -p helix_installer_core --bin manifest-lint
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+      - name: The printer list can be signed for this app
+        env:
+          MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
+          MANIFEST_SIGNING_KEY_PASSWORD: ${{ secrets.MANIFEST_SIGNING_KEY_PASSWORD }}
+          MANIFEST_MLDSA_KEY: ${{ secrets.MANIFEST_MLDSA_KEY }}
+          MANIFEST_SLHDSA_KEY: ${{ secrets.MANIFEST_SLHDSA_KEY }}
+        run: |
+          scripts/sign-printer-list.sh --mode publish --verifier target/release/manifest-lint \
+            manifest/manifest.json manifest/printer_database.json
+          rm -f manifest/*.sig
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           path: bundles

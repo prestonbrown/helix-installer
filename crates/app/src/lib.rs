@@ -5,7 +5,7 @@ pub mod updater;
 
 use commands::{ipc, AppConfig, AppCore, LanDiscovery};
 use helix_installer_core::app_log::AppLog;
-use helix_installer_core::keys::{manifest_location, MANIFEST_PUBKEY};
+use helix_installer_core::keys::{manifest_location, ListKeys, PRINTER_LIST_KEYS};
 use helix_installer_core::manifest::Channel;
 use helix_installer_core::transport::drives_sys::SysDrives;
 use helix_installer_core::transport::fetch_http::HttpFetch;
@@ -14,16 +14,25 @@ use helix_installer_core::transport::net_tcp::TcpNet;
 use helix_installer_core::transport::serial_espflash::EspflashSerial;
 use helix_installer_core::transport::ssh_russh::SshRussh;
 use helix_installer_core::transport::{Env, SystemClock};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 use tauri::Manager;
 
-/// Overrides for development: where to fetch the printer list (`<url or path>`, signature at
-/// `<url or path>.minisig`) and the public key it is signed with (key text or a `.pub` path).
-/// The key override is honoured only in debug builds.
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    helix_installer_core::keys::PRINTER_LIST_KEYS_SET,
+    "crates/core/src/keys/printer-list-pq.pub holds no keys: a release build could read no \
+     printer list. Create them with scripts/gen-printer-list-keys.sh (docs/SIGNING.md)."
+);
+
+/// Overrides for development: where to fetch the printer list (a URL or path, its signatures at
+/// `manifest_sig::signatures_location`), and the minisign and post-quantum public keys it is
+/// signed with (key text or a `.pub` path). The key overrides are honored only in debug builds.
 const MANIFEST_ENV: &str = "HELIX_INSTALLER_MANIFEST";
 const PUBKEY_ENV: &str = "HELIX_INSTALLER_PUBKEY";
+const PQ_PUBKEY_ENV: &str = "HELIX_INSTALLER_PQ_PUBKEY";
 /// `stable` or `beta`: the HelixScreen release channel every install reads, over the recipes'.
 const CHANNEL_ENV: &str = "HELIX_INSTALLER_CHANNEL";
 
@@ -38,13 +47,22 @@ fn channel_override(value: Option<String>) -> Option<Channel> {
     channel
 }
 
-/// The key the printer list must be signed with. `override_` (key text or a `.pub` path) is
-/// honoured only when `allow_override`: a release build trusts the compiled-in key alone.
-fn pubkey(override_: Option<String>, allow_override: bool) -> String {
-    match override_.filter(|_| allow_override) {
-        Some(v) if Path::new(&v).is_file() => std::fs::read_to_string(&v).unwrap_or_default(),
-        Some(v) => v,
-        None => MANIFEST_PUBKEY.to_string(),
+/// The keys the printer list must be signed with. An override (key text or a `.pub` path)
+/// replaces its half only when `allow_override`: a release build trusts the compiled-in keys
+/// alone.
+fn list_keys(minisign: Option<String>, pq: Option<String>, allow_override: bool) -> ListKeys {
+    let pick = |value: Option<String>, built_in: &Cow<'static, str>| match value
+        .filter(|_| allow_override)
+    {
+        Some(v) if Path::new(&v).is_file() => {
+            std::fs::read_to_string(&v).unwrap_or_default().into()
+        }
+        Some(v) => v.into(),
+        None => built_in.clone(),
+    };
+    ListKeys {
+        minisign: pick(minisign, &PRINTER_LIST_KEYS.minisign),
+        pq: pick(pq, &PRINTER_LIST_KEYS.pq),
     }
 }
 
@@ -65,7 +83,11 @@ fn app_core(data_dir: PathBuf, log: Option<Arc<AppLog>>) -> AppCore {
         env: real_env(&data_dir),
         data_dir,
         discovery: Arc::new(LanDiscovery),
-        pubkey: pubkey(std::env::var(PUBKEY_ENV).ok(), cfg!(debug_assertions)),
+        list_keys: list_keys(
+            std::env::var(PUBKEY_ENV).ok(),
+            std::env::var(PQ_PUBKEY_ENV).ok(),
+            cfg!(debug_assertions),
+        ),
         manifest_location: Some(manifest_location(std::env::var(MANIFEST_ENV).ok())),
         channel_override: channel_override(std::env::var(CHANNEL_ENV).ok()),
         release_keys: helix_installer_core::keys::RELEASE_KEYS.clone(),
@@ -153,9 +175,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_development_build_takes_the_key_from_the_environment() {
-        assert_eq!(pubkey(Some("RWdev".into()), true), "RWdev");
-        assert_eq!(pubkey(Some("RWdev".into()), false), MANIFEST_PUBKEY);
-        assert_eq!(pubkey(None, true), MANIFEST_PUBKEY);
+    fn only_a_development_build_takes_the_keys_from_the_environment() {
+        let built_in = (&*PRINTER_LIST_KEYS.minisign, &*PRINTER_LIST_KEYS.pq);
+        let pair = |k: &ListKeys| (k.minisign.to_string(), k.pq.to_string());
+        let dev = || Some("dev".to_string());
+        let own = |(m, p): (&str, &str)| (m.to_string(), p.to_string());
+        assert_eq!(pair(&list_keys(dev(), dev(), true)), own(("dev", "dev")));
+        assert_eq!(pair(&list_keys(dev(), dev(), false)), own(built_in));
+        assert_eq!(pair(&list_keys(None, None, true)), own(built_in));
     }
 }

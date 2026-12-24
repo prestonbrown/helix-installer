@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The post-quantum half of a HelixScreen release list's signatures: its `.pqsig` file.
+//! The post-quantum half of a signed list's signatures: HelixScreen's `.pqsig` format.
 //!
 //! ```text
 //! untrusted comment: <anything>
@@ -9,8 +9,9 @@
 //! <base64: "S1" | key id (8) | SLH-DSA-SHAKE-128f signature (17088)>
 //! ```
 //!
-//! Both signatures cover the SHA-512 of the list followed by the trusted comment, under the
-//! FIPS 204/205 context string `helixscreen-release-v1`. A key line is laid out the same way with
+//! Both signatures cover the SHA-512 of the list followed by the trusted comment, under a
+//! FIPS 204/205 context string that says what kind of list it is (`RELEASE_CONTEXT`,
+//! `PRINTER_LIST_CONTEXT`), so a signature made for one kind never verifies as the other. A key line is laid out the same way with
 //! the public key in place of the signature, and its key id is the first 8 bytes of the key's
 //! SHA-512. The format is HelixScreen's (`docs/devel/RELEASE_SIGNING.md` in its repository).
 
@@ -19,14 +20,17 @@ use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa87};
 use sha2::{Digest, Sha512};
 use slh_dsa::Shake128f;
 
-const CONTEXT: &[u8] = b"helixscreen-release-v1";
+/// The context HelixScreen's release lists are signed under.
+pub const RELEASE_CONTEXT: &[u8] = b"helixscreen-release-v1";
+/// The context the printer list and the printer database are signed under.
+pub const PRINTER_LIST_CONTEXT: &[u8] = b"helixscreen-installer-list-v1";
 const TAG_LEN: usize = 2;
 const KEY_ID_LEN: usize = 8;
 const HEADER_LEN: usize = TAG_LEN + KEY_ID_LEN;
 const UNTRUSTED_PREFIX: &str = "untrusted comment: ";
 const TRUSTED_PREFIX: &str = "trusted comment: ";
 
-/// The algorithms a release list must be signed with, besides Ed25519.
+/// The algorithms a list must be signed with, besides Ed25519.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PqAlg {
     MlDsa87,
@@ -63,9 +67,9 @@ impl PqAlg {
         Self::ALL.into_iter().find(|a| line.starts_with(a.tag()))
     }
 
-    /// Whether `sig` is a signature of `msg` by `key` under `CONTEXT`. A key or signature that
+    /// Whether `sig` is a signature of `msg` by `key` under `context`. A key or signature that
     /// does not decode verifies nothing.
-    fn verifies(self, key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    fn verifies(self, key: &[u8], msg: &[u8], context: &[u8], sig: &[u8]) -> bool {
         match self {
             PqAlg::MlDsa87 => {
                 let Ok(key) = EncodedVerifyingKey::<MlDsa87>::try_from(key) else {
@@ -76,7 +80,7 @@ impl PqAlg {
                     .and_then(|sig| ml_dsa::Signature::<MlDsa87>::decode(&sig))
                     .is_some_and(|sig| {
                         ml_dsa::VerifyingKey::<MlDsa87>::decode(&key)
-                            .verify_with_context(msg, CONTEXT, &sig)
+                            .verify_with_context(msg, context, &sig)
                     })
             }
             PqAlg::SlhDsaShake128f => {
@@ -86,7 +90,7 @@ impl PqAlg {
                 ) else {
                     return false;
                 };
-                key.try_verify_with_context(msg, CONTEXT, &sig).is_ok()
+                key.try_verify_with_context(msg, context, &sig).is_ok()
             }
         }
     }
@@ -105,16 +109,16 @@ impl std::fmt::Display for PqAlg {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PqSigError {
     /// A trusted key set is not key lines, or lacks an algorithm.
-    #[error("this build's post-quantum release keys are unusable")]
+    #[error("this build's post-quantum keys are missing or unusable")]
     BadKeys,
     #[error("it has no {0} signature")]
     Missing(PqAlg),
     /// Not the `.pqsig` layout, bad base64, a wrong length or a repeated line.
     #[error("it is damaged or incomplete")]
     Malformed,
-    #[error("it was made for a different list than the .minisig")]
+    #[error("it was made for a different list than the Ed25519 signature")]
     CommentMismatch,
-    #[error("its {0} signature is by a key this channel does not trust")]
+    #[error("its {0} signature is by a key not trusted for this list")]
     WrongKey(PqAlg),
     #[error("its {0} signature does not match the list")]
     BadSignature(PqAlg),
@@ -171,14 +175,43 @@ fn parse_keys(text: &str) -> Option<Vec<Line>> {
         .then_some(keys)
 }
 
+/// Whether two post-quantum `.pub` texts are sound and hold no key in common; `None` when either
+/// is unusable.
+pub(crate) fn pq_keys_disjoint(a: &str, b: &str) -> Option<bool> {
+    let (a, b) = (parse_keys(a)?, parse_keys(b)?);
+    Some(!a.iter().any(|k| b.iter().any(|o| o.bytes == k.bytes)))
+}
+
+/// Whether `text` has a line as long as an ML-DSA-87 key line and one as long as an
+/// SLH-DSA-SHAKE-128f key line, each starting as its algorithm tag does in base64. Usable in a
+/// `const`; it tells keys from a placeholder, and only `verify_pq` tells sound keys.
+pub(crate) const fn has_pq_key_lines(text: &str) -> bool {
+    let text = text.as_bytes();
+    let (mut ml, mut slh) = (false, false);
+    let (mut start, mut i) = (0, 0);
+    while i <= text.len() {
+        if i == text.len() || text[i] == b'\n' {
+            match i - start {
+                3472 if text[start] == b'T' => ml = true,
+                56 if text[start] == b'U' => slh = true,
+                _ => {}
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    ml && slh
+}
+
 /// Accepts `pqsig` (the text of a `.pqsig` file) only when it carries `trusted_comment` and
-/// both an ML-DSA-87 and an SLH-DSA-SHAKE-128f signature over `bytes` and that comment, each by a
-/// key in one of `key_sets` (texts of post-quantum `.pub` files). A line with an unknown tag is
+/// both an ML-DSA-87 and an SLH-DSA-SHAKE-128f signature over `bytes` and that comment under
+/// `context`, each by a key in one of `key_sets` (texts of post-quantum `.pub` files). A line with an unknown tag is
 /// left for a later version to check, so an algorithm can be added without breaking this one.
 pub fn verify_pq(
     bytes: &[u8],
     pqsig: &str,
     trusted_comment: &str,
+    context: &[u8],
     key_sets: &[&str],
 ) -> Result<(), PqSigError> {
     let mut trusted = Vec::new();
@@ -223,7 +256,7 @@ pub fn verify_pq(
             .iter()
             .find(|k| k.alg == alg && k.key_id() == sig.key_id())
             .ok_or(PqSigError::WrongKey(alg))?;
-        if !alg.verifies(key.body(), &msg, sig.body()) {
+        if !alg.verifies(key.body(), &msg, context, sig.body()) {
             return Err(PqSigError::BadSignature(alg));
         }
     }

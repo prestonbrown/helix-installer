@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The three signatures of a HelixScreen release list, over files HelixScreen's own release
-//! tooling signed (`fixtures/release_signing/README.md`), so both sides are held to one format.
+//! tooling signed (`fixtures/release_signing/README.md`), so both sides are held to one format;
+//! and those of the installer's own printer list and database.
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use helix_installer_core::keys::{ReleaseKeys, RELEASE_KEYS};
+use helix_installer_core::keys::{
+    ListKeys, ReleaseKeys, PRINTER_LIST_KEYS, PRINTER_LIST_KEYS_SET, RELEASE_KEYS,
+};
+use helix_installer_core::manifest::Channel;
 use helix_installer_core::manifest_sig::{
-    verify_channel_signatures, ChannelSigError, ListSignatures,
+    channel_trusted_comment, list_keys_problem, verify_channel_signatures, verify_list_signatures,
+    ChannelSigError, ListSigError, ListSignatures, SignatureError, SignedList,
 };
 use helix_installer_core::pq_sig::{PqAlg, PqSigError};
+use helix_installer_core::steps::release::channel_releases;
+use helix_installer_core::transport::fake::{
+    FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSerial, FakeSsh,
+};
+use helix_installer_core::transport::Env;
+use std::sync::Arc;
+
+#[path = "support/printer_list.rs"]
+mod printer_list;
+#[path = "support/release_list.rs"]
+mod release_list;
+use printer_list::{list_keys, minisig, sign_db, sign_list, sign_with_comment, PQ_KEY, SIGNED_AT};
 
 fn text(name: &str) -> String {
     let dir = concat!(
@@ -226,4 +243,227 @@ fn unusable_built_in_keys_accept_nothing() {
         beta().verify("beta", &k),
         Err(ChannelSigError::BadSignature)
     );
+}
+
+/// Whether `channel_releases` reads the beta list served by `fetch`.
+async fn beta_list_read(fetch: FakeFetch) -> bool {
+    let env = Env {
+        moonraker: Arc::new(FakeMoonraker::new()),
+        ssh: Arc::new(FakeSsh::new()),
+        drives: Arc::new(FakeDrives::new()),
+        fetch: Arc::new(fetch),
+        clock: Arc::new(FakeClock::new()),
+        net: Arc::new(FakeNet::new()),
+        serial: Arc::new(FakeSerial::new()),
+    };
+    let read = channel_releases(&env, &release_list::release_keys(), &[Channel::Beta]).await;
+    !read.is_empty()
+}
+
+#[tokio::test]
+async fn a_release_list_or_minisig_over_its_size_limit_is_refused() {
+    let list = br#"{"version": "1.2.0", "tag": "v1.2.0", "assets": {}}"#.to_vec();
+    for (size, read) in [(4 << 20, true), ((4 << 20) + 1, false)] {
+        let mut list = list.clone();
+        list.resize(size, b' ');
+        let fetch = FakeFetch::new();
+        release_list::publish_release_list(&fetch, Channel::Beta, list);
+        assert_eq!(beta_list_read(fetch).await, read, "{size}-byte list");
+    }
+    // The untrusted comment is not signed, so padding it leaves a sound signature.
+    let sig = release_list::sign_with_comment(
+        "release_test_key.sec",
+        &list,
+        Some(&release_list::channel_comment(Channel::Beta)),
+    );
+    for (size, read) in [(1024, true), (1025, false)] {
+        let pad = "x".repeat(size - sig.len());
+        let sig = sig.replacen(
+            "untrusted comment: ",
+            &format!("untrusted comment: {pad}"),
+            1,
+        );
+        assert_eq!(sig.len(), size);
+        let fetch = FakeFetch::new();
+        release_list::publish_release_list(&fetch, Channel::Beta, list.clone());
+        fetch.add(
+            &release_list::signature_url(Channel::Beta),
+            sig.into_bytes(),
+        );
+        assert_eq!(beta_list_read(fetch).await, read, "{size}-byte .minisig");
+    }
+}
+
+#[test]
+fn the_built_in_dev_key_is_helixscreens() {
+    let published = text("release-minisign-dev.pub");
+    assert_eq!(published.lines().nth(1), Some(&*RELEASE_KEYS.dev));
+}
+
+const PRINTERS: SignedList = SignedList::Printers;
+const DATABASE: SignedList = SignedList::Database;
+
+fn check(sig: &str, list: SignedList, keys: &ListKeys) -> Result<u64, ListSigError> {
+    verify_list_signatures(LIST, sig, list, keys)
+}
+
+const LIST: &[u8] = b"{}";
+
+fn refused(e: PqSigError) -> Result<u64, ListSigError> {
+    Err(SignatureError::PostQuantum(e).into())
+}
+
+#[test]
+fn a_printer_list_needs_all_three_signatures() {
+    let k = list_keys();
+    let good = sign_list(LIST);
+    assert_eq!(check(&good, PRINTERS, &k), Ok(SIGNED_AT));
+    let no_ed25519 = Err(SignatureError::Ed25519.into());
+    // Lines 1 and 3 hold Ed25519 signatures, 6 ML-DSA's and 7 SLH-DSA's.
+    for line in [1, 3] {
+        let sig = flip_in_line(&good, line);
+        assert_eq!(check(&sig, PRINTERS, &k), no_ed25519);
+    }
+    for (line, alg) in [(6, ML), (7, SLH)] {
+        let sig = flip_in_line(&good, line);
+        assert_eq!(
+            check(&sig, PRINTERS, &k),
+            refused(PqSigError::BadSignature(alg))
+        );
+        let sig = with_line(&good, line, None);
+        assert_eq!(check(&sig, PRINTERS, &k), refused(PqSigError::Missing(alg)));
+    }
+    let minisig: String = good.split_inclusive('\n').take(4).collect();
+    assert_eq!(
+        check(&minisig, PRINTERS, &k),
+        refused(PqSigError::Malformed)
+    );
+    assert_eq!(check(&good[minisig.len()..], PRINTERS, &k), no_ed25519);
+    assert_eq!(check("", PRINTERS, &k), no_ed25519);
+    assert_eq!(
+        verify_list_signatures(b"{ }", &good, PRINTERS, &k),
+        no_ed25519
+    );
+}
+
+#[test]
+fn a_printer_list_and_a_database_never_pass_as_each_other() {
+    let k = list_keys();
+    assert_eq!(check(&sign_db(LIST), DATABASE, &k), Ok(SIGNED_AT));
+    for (sig, list) in [(sign_db(LIST), PRINTERS), (sign_list(LIST), DATABASE)] {
+        let read = check(&sig, list, &k);
+        assert!(
+            matches!(read, Err(ListSigError::WrongFile { .. })),
+            "{read:?}"
+        );
+    }
+    for comment in [
+        "file:installer/manifest.json",
+        "file:installer/manifest.json signed:",
+        "file:installer/manifest.json signed:+5",
+        "file:installer/manifest.json signed:5 ",
+        "file:manifest.json channel:5",
+    ] {
+        let read = check(&sign_with_comment(LIST, comment), PRINTERS, &k);
+        assert!(
+            matches!(read, Err(ListSigError::WrongFile { .. })),
+            "{comment:?}: {read:?}"
+        );
+    }
+}
+
+/// Even one key pair signing both kinds would not let either list pass as the other.
+#[test]
+fn a_release_list_and_a_printer_list_never_pass_as_each_other() {
+    let k = list_keys();
+    let as_release = ReleaseKeys {
+        release: k.minisign.clone(),
+        release_pq: k.pq.clone(),
+        ..keys("other", "other")
+    };
+    let printer_comment = format!("file:installer/manifest.json signed:{SIGNED_AT}");
+    for comment in [channel_trusted_comment("stable"), printer_comment] {
+        let minisig = minisig(LIST, &comment);
+        let pqsig = PQ_KEY.sign(LIST, &comment);
+        assert_eq!(
+            check(&format!("{minisig}{pqsig}"), PRINTERS, &k),
+            refused(PqSigError::BadSignature(ML))
+        );
+        let printer = sign_with_comment(LIST, &comment);
+        let sigs = ListSignatures {
+            minisig: &minisig,
+            pqsig: &printer[minisig.len()..],
+        };
+        assert_eq!(
+            verify_channel_signatures(LIST, sigs, "stable", &as_release),
+            pq(PqSigError::BadSignature(ML))
+        );
+    }
+}
+
+#[test]
+fn a_printer_list_by_other_keys_is_refused() {
+    let sig = sign_list(LIST);
+    let other = keys("other", "other");
+    let k = ListKeys {
+        minisign: other.release,
+        ..list_keys()
+    };
+    assert_eq!(
+        check(&sig, PRINTERS, &k),
+        Err(SignatureError::Ed25519.into())
+    );
+    let k = ListKeys {
+        pq: other.release_pq,
+        ..list_keys()
+    };
+    assert_eq!(check(&sig, PRINTERS, &k), refused(PqSigError::WrongKey(ML)));
+    let k = ListKeys {
+        pq: "untrusted comment: placeholder\n".into(),
+        ..list_keys()
+    };
+    assert_eq!(check(&sig, PRINTERS, &k), refused(PqSigError::BadKeys));
+}
+
+#[test]
+fn printer_list_keys_are_complete_and_never_release_keys() {
+    let release = keys("channels", "test");
+    let good = list_keys();
+    assert_eq!(list_keys_problem(&good, &release), None);
+    for used in ["channels", "test"] {
+        let used = keys(used, "other");
+        let minisign = ListKeys {
+            minisign: used.release,
+            ..good.clone()
+        };
+        assert!(list_keys_problem(&minisign, &release).is_some());
+        // One line of the pair shared is enough.
+        let slh = used.release_pq.lines().nth(2).unwrap();
+        let pq = ListKeys {
+            pq: with_line(&good.pq, 2, Some(slh)).into(),
+            ..good.clone()
+        };
+        assert!(list_keys_problem(&pq, &release).is_some());
+    }
+    for line in [1, 2] {
+        let half = ListKeys {
+            pq: with_line(&good.pq, line, None).into(),
+            ..good.clone()
+        };
+        assert!(list_keys_problem(&half, &release).is_some());
+    }
+}
+
+/// The compiled-in keys are either still the placeholder, which reads no list and which a
+/// release build refuses to compile with, or complete.
+#[test]
+fn the_built_in_printer_list_keys_are_a_placeholder_or_complete() {
+    let problem = list_keys_problem(&PRINTER_LIST_KEYS, &RELEASE_KEYS);
+    assert_eq!(problem.is_none(), PRINTER_LIST_KEYS_SET, "{problem:?}");
+    if !PRINTER_LIST_KEYS_SET {
+        assert!(PRINTER_LIST_KEYS
+            .pq
+            .starts_with("untrusted comment: placeholder"));
+        assert_eq!(PRINTER_LIST_KEYS.pq.lines().count(), 1);
+    }
 }

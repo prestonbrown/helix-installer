@@ -10,3 +10,6 @@ deleted after signing; that folder's README says how each file was made.
 
 `published_stable.json*` is the v1.1.5 stable list as releases.helixscreen.org serves it, signed
 with HelixScreen's real release keys. It holds the keys in `src/keys.rs` to the ones in use.
+
+`release-minisign-dev.pub` is HelixScreen's `.github/release-minisign-dev.pub`, unchanged: no
+published list is signed with the dev key, so this file is what holds the compiled one.

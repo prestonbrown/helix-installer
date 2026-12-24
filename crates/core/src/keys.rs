@@ -4,13 +4,33 @@
 
 use std::borrow::Cow;
 
-/// The public half of the production manifest key (the bare base64 line of its minisign `.pub`
-/// file). Changing it means every installed app stops trusting the published list, so it is
-/// permanent (`docs/SIGNING.md`). A debug build can be given another key in
-/// `HELIX_INSTALLER_PUBKEY`.
-pub const MANIFEST_PUBKEY: &str = "RWRxS2qC5t0QSNK4KA0dM6m9eHEejJyZrfK5tqqUL9U5+T8C8eXrHkyY";
+/// The keys the printer list and the printer database must be signed with, all of them. They
+/// sign nothing else, and no release key signs these files.
+#[derive(Debug, Clone)]
+pub struct ListKeys {
+    /// The text of a minisign `.pub` file, or its bare base64 key line.
+    pub minisign: Cow<'static, str>,
+    /// The text of a post-quantum `.pub` file: one key line per algorithm.
+    pub pq: Cow<'static, str>,
+}
 
-/// Where the signed printer list is fetched from; the signature is at `<url>.minisig`.
+const PRINTER_LIST_PQ: &str = include_str!("keys/printer-list-pq.pub");
+
+/// The production printer list keys: `keys/printer-list.pub` and `keys/printer-list-pq.pub`, the
+/// only place they are set. Changing one means every installed app stops trusting the published
+/// list, so they are permanent (`docs/SIGNING.md`). A debug build can be given others in
+/// `HELIX_INSTALLER_PUBKEY` and `HELIX_INSTALLER_PQ_PUBKEY`.
+pub static PRINTER_LIST_KEYS: ListKeys = ListKeys {
+    minisign: Cow::Borrowed(include_str!("keys/printer-list.pub")),
+    pq: Cow::Borrowed(PRINTER_LIST_PQ),
+};
+
+/// Whether `keys/printer-list-pq.pub` holds keys rather than its placeholder. Without them no
+/// published list verifies, so the app refuses to compile in release mode.
+pub const PRINTER_LIST_KEYS_SET: bool = crate::pq_sig::has_pq_key_lines(PRINTER_LIST_PQ);
+
+/// Where the signed printer list is fetched from; its signatures are at
+/// `manifest_sig::signatures_location`.
 pub const DEFAULT_MANIFEST_URL: &str = "https://releases.helixscreen.org/installer/manifest.json";
 
 /// The printer list location to use: `override_` when set and non-empty, else the published one.

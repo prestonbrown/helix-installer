@@ -7,7 +7,7 @@
 use crate::busy::{self, Busy, Live};
 use crate::facts::Facts;
 use crate::identify::{self, Identified, StartState, GENERIC_REFUSE_DOC};
-use crate::keys::ReleaseKeys;
+use crate::keys::{ListKeys, ReleaseKeys};
 use crate::manifest::{verify_and_parse, Channel, Choice, Login, Manifest, Probe, Secret, Step};
 use crate::run_state::{self, recipe_sha256, LogEntry, RunState, RunStatus, IDENTITY_KEYS};
 use crate::steps::{self, Session, StepCtx, StepHandler, StepOutcome};
@@ -188,7 +188,7 @@ impl Runner {
         self.live.clone()
     }
 
-    /// Starts a run in `dir`: verifies the manifest, keeps a copy of its bytes and signature
+    /// Starts a run in `dir`: verifies the manifest, keeps a copy of its bytes and signatures
     /// beside the run's state so a later resume runs against the same recipe even after a newer
     /// manifest is published, and saves the state after every step.
     pub fn start(
@@ -196,11 +196,11 @@ impl Runner {
         dir: &Path,
         manifest_bytes: &[u8],
         sig: &str,
-        pubkey: &str,
+        keys: &ListKeys,
         app_version: &str,
         state: RunState,
     ) -> io::Result<Runner> {
-        let manifest = verify_and_parse(manifest_bytes, sig, pubkey, app_version)
+        let manifest = verify_and_parse(manifest_bytes, sig, keys, app_version)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         run_state::save_manifest(dir, &state.run_id, manifest_bytes, sig)?;
         let runner = Runner::new(env, Arc::new(manifest), state).with_autosave(dir.to_path_buf());
@@ -215,11 +215,11 @@ impl Runner {
         env: Env,
         dir: &Path,
         run_id: &str,
-        pubkey: &str,
+        keys: &ListKeys,
         app_version: &str,
     ) -> io::Result<Runner> {
         let state = run_state::load(dir, run_id)?;
-        let (manifest, error) = match run_state::load_manifest(dir, run_id, pubkey, app_version) {
+        let (manifest, error) = match run_state::load_manifest(dir, run_id, keys, app_version) {
             Ok(m) => (m, None),
             Err(e) => (Manifest::default(), Some(e)),
         };

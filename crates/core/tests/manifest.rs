@@ -4,10 +4,14 @@ use helix_installer_core::manifest::{
     verify_and_parse, Cond, Manifest, ManifestCache, ManifestError, PlatformSel, Probe, Step,
     WaitTarget,
 };
+use helix_installer_core::manifest_sig::{ListSigError, SignatureError};
 use helix_installer_core::version::FwVersion;
-use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[path = "support/printer_list.rs"]
+mod printer_list;
+use printer_list::{list_keys, sign_list, sign_list_at, SIGNED_AT};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -15,21 +19,6 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
-}
-
-fn pubkey() -> String {
-    std::fs::read_to_string(fixture("test_key.pub")).unwrap()
-}
-
-fn sign(bytes: &[u8]) -> String {
-    let sk_text = std::fs::read_to_string(fixture("test_key.sec")).unwrap();
-    let sk = minisign::SecretKeyBox::from_string(&sk_text)
-        .unwrap()
-        .into_unencrypted_secret_key()
-        .unwrap();
-    minisign::sign(None, &sk, Cursor::new(bytes), None, None)
-        .unwrap()
-        .into_string()
 }
 
 fn manifest_bytes() -> Vec<u8> {
@@ -53,7 +42,7 @@ fn with_min_version(v: &str) -> Vec<u8> {
 #[test]
 fn good_signature_parses() {
     let bytes = manifest_bytes();
-    let m = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap();
+    let m = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap();
     assert_eq!(m.manifest_version, 1);
     assert_eq!(m.printers[0].id, "ad5m");
     assert_eq!(m.recipes["ad5m_forge_x"].len(), 9);
@@ -63,11 +52,11 @@ fn good_signature_parses() {
 #[test]
 fn flipped_byte_is_bad_signature() {
     let mut bytes = manifest_bytes();
-    let sig = sign(&bytes);
+    let sig = sign_list(&bytes);
     bytes[10] ^= 0x01;
     assert_eq!(
-        verify_and_parse(&bytes, &sig, &pubkey(), "0.1.0").unwrap_err(),
-        ManifestError::BadSignature
+        verify_and_parse(&bytes, &sig, &list_keys(), "0.1.0").unwrap_err(),
+        ManifestError::BadSignature(ListSigError::Signature(SignatureError::Ed25519))
     );
 }
 
@@ -75,22 +64,22 @@ fn flipped_byte_is_bad_signature() {
 fn garbage_signature_is_bad_signature() {
     let bytes = manifest_bytes();
     assert_eq!(
-        verify_and_parse(&bytes, "not a signature", &pubkey(), "0.1.0").unwrap_err(),
-        ManifestError::BadSignature
+        verify_and_parse(&bytes, "not a signature", &list_keys(), "0.1.0").unwrap_err(),
+        ManifestError::BadSignature(ListSigError::Signature(SignatureError::Ed25519))
     );
 }
 
 #[test]
 fn newer_min_app_version_is_too_new() {
     let bytes = with_min_version("0.2.0");
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.9").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.9").unwrap_err();
     assert_eq!(
         err,
         ManifestError::TooNew {
             min_app_version: "0.2.0".into()
         }
     );
-    let ok = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.2.0");
+    let ok = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.2.0");
     assert!(ok.is_ok());
 }
 
@@ -100,7 +89,7 @@ fn too_new_wins_over_unknown_step_types() {
         .unwrap()
         .replace("\"type\": \"info\"", "\"type\": \"from_the_future\"");
     let bytes = text.into_bytes();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap_err();
     assert!(matches!(err, ManifestError::TooNew { .. }));
 }
 
@@ -110,7 +99,7 @@ fn unknown_step_type_is_malformed() {
         .unwrap()
         .replace("\"type\": \"info\"", "\"type\": \"reformat_everything\"");
     let bytes = text.into_bytes();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap_err();
     assert!(matches!(err, ManifestError::Malformed(_)), "{err:?}");
 }
 
@@ -120,13 +109,13 @@ fn bad_version_range_is_malformed() {
         .unwrap()
         .replace(">=1.0 <2.0", "banana");
     let bytes = text.into_bytes();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap_err();
     assert!(matches!(err, ManifestError::Malformed(_)), "{err:?}");
 }
 
 fn parsed() -> Manifest {
     let bytes = manifest_bytes();
-    verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap()
+    verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap()
 }
 
 #[test]
@@ -195,7 +184,7 @@ fn tempdir() -> tempfile::TempDir {
 }
 
 fn cache(dir: &std::path::Path) -> ManifestCache {
-    ManifestCache::new(dir.to_path_buf(), &pubkey(), "0.1.0")
+    ManifestCache::new(dir.to_path_buf(), &list_keys(), "0.1.0")
 }
 
 #[test]
@@ -204,7 +193,7 @@ fn cache_honours_the_30_day_limit() {
     let dir = td.path().to_path_buf();
     let bytes = manifest_bytes();
     let c = cache(&dir);
-    c.store(&bytes, &sign(&bytes), at(1_000_000)).unwrap();
+    c.store(&bytes, &sign_list(&bytes), at(1_000_000)).unwrap();
     assert!(c.load(at(1_000_000 + 29 * DAY)).is_some());
     assert!(c.load(at(1_000_000 + 30 * DAY + 1)).is_none());
     assert!(c.load(at(1_000_000 + 30 * DAY)).is_none());
@@ -216,7 +205,7 @@ fn cache_rejects_a_time_in_the_future() {
     let dir = td.path().to_path_buf();
     let bytes = manifest_bytes();
     let c = cache(&dir);
-    c.store(&bytes, &sign(&bytes), at(2_000_000)).unwrap();
+    c.store(&bytes, &sign_list(&bytes), at(2_000_000)).unwrap();
     assert!(c.load(at(1_000_000)).is_none());
 }
 
@@ -226,11 +215,35 @@ fn cache_reverifies_the_signature() {
     let dir = td.path().to_path_buf();
     let bytes = manifest_bytes();
     let c = cache(&dir);
-    c.store(&bytes, &sign(&bytes), at(1_000_000)).unwrap();
+    c.store(&bytes, &sign_list(&bytes), at(1_000_000)).unwrap();
     let mut tampered = bytes.clone();
     tampered[10] ^= 0x01;
     std::fs::write(dir.join("manifest.json"), tampered).unwrap();
     assert!(c.load(at(1_000_000 + DAY)).is_none());
+}
+
+#[test]
+fn a_list_signed_before_the_cached_one_is_refused_however_old_the_cache_is() {
+    let td = tempdir();
+    let c = cache(td.path());
+    let bytes = manifest_bytes();
+    let accept = |signed, now| {
+        c.accept(bytes.clone(), sign_list_at(&bytes, signed), at(now))
+            .map(|m| m.manifest.signed_at)
+    };
+    assert_eq!(accept(SIGNED_AT, 1_000_000), Ok(SIGNED_AT));
+    let later = 1_000_000 + 90 * DAY;
+    assert_eq!(
+        accept(SIGNED_AT - 1, later),
+        Err(ManifestError::BadSignature(ListSigError::Older))
+    );
+    assert_eq!(accept(SIGNED_AT, later), Ok(SIGNED_AT));
+    assert_eq!(accept(SIGNED_AT + 1, later), Ok(SIGNED_AT + 1));
+    assert!(accept(SIGNED_AT, later).is_err());
+
+    // A saved copy whose signatures fail proves nothing about when a list was signed.
+    std::fs::write(td.path().join("manifest.json.sig"), "damaged").unwrap();
+    assert_eq!(accept(SIGNED_AT - 1, later), Ok(SIGNED_AT - 1));
 }
 
 #[test]
@@ -242,7 +255,7 @@ fn malformed_after(from: &str, to: &str) {
     let text = String::from_utf8(manifest_bytes()).unwrap();
     assert!(text.contains(from), "fixture lacks {from:?}");
     let bytes = text.replacen(from, to, 1).into_bytes();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "0.1.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "0.1.0").unwrap_err();
     assert!(
         matches!(err, ManifestError::Malformed(_)),
         "{to:?}: {err:?}"
@@ -300,7 +313,7 @@ fn failed_store_keeps_the_previous_cache() {
     let dir = td.path().to_path_buf();
     let bytes = manifest_bytes();
     let c = cache(&dir);
-    c.store(&bytes, &sign(&bytes), at(1_000_000)).unwrap();
+    c.store(&bytes, &sign_list(&bytes), at(1_000_000)).unwrap();
 
     let newer = with_min_version("0.1.0")
         .into_iter()
@@ -308,7 +321,7 @@ fn failed_store_keeps_the_previous_cache() {
         .collect::<Vec<u8>>();
     std::fs::remove_file(dir.join("manifest.fetched_at")).unwrap();
     std::fs::create_dir(dir.join("manifest.fetched_at")).unwrap();
-    assert!(c.store(&newer, &sign(&newer), at(1_000_100)).is_err());
+    assert!(c.store(&newer, &sign_list(&newer), at(1_000_100)).is_err());
     std::fs::remove_dir(dir.join("manifest.fetched_at")).unwrap();
     std::fs::write(dir.join("manifest.fetched_at"), "1000000").unwrap();
     // The signature file and manifest are replaced as a pair; the old pair would also verify.
@@ -337,7 +350,7 @@ fn cache_hands_back_the_signed_bytes_it_verified() {
     let td = tempdir();
     let dir = td.path().to_path_buf();
     let bytes = manifest_bytes();
-    let sig = sign(&bytes);
+    let sig = sign_list(&bytes);
     let c = cache(&dir);
     c.store(&bytes, &sig, at(1_000_000)).unwrap();
     let signed = c.load_signed(at(1_000_000 + DAY)).unwrap();
@@ -354,7 +367,7 @@ fn an_install_step_cannot_both_update_and_uninstall() {
         "recipes": { "r": [{ "type": "helix_install", "platform": "pi", "update": true, "uninstall": true }] }
     });
     let bytes = serde_json::to_vec(&m).unwrap();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "1.0.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "1.0.0").unwrap_err();
     assert!(
         matches!(&err, ManifestError::Malformed(m) if m.contains("both update and uninstall")),
         "{err:?}"
@@ -372,7 +385,7 @@ fn a_require_step_needs_exactly_one_of_range_and_equals() {
             "recipes": { "r": [step] }
         });
         let bytes = serde_json::to_vec(&m).unwrap();
-        let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "1.0.0").unwrap_err();
+        let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "1.0.0").unwrap_err();
         assert!(
             matches!(&err, ManifestError::Malformed(m) if m.contains("exactly one of range and equals")),
             "{err:?}"
@@ -387,7 +400,7 @@ fn a_dry_run_cannot_be_an_uninstall() {
         "recipes": { "r": [{ "type": "helix_install", "platform": "pi", "dry_run": true, "uninstall": true }] }
     });
     let bytes = serde_json::to_vec(&m).unwrap();
-    let err = verify_and_parse(&bytes, &sign(&bytes), &pubkey(), "1.0.0").unwrap_err();
+    let err = verify_and_parse(&bytes, &sign_list(&bytes), &list_keys(), "1.0.0").unwrap_err();
     assert!(
         matches!(&err, ManifestError::Malformed(m) if m.contains("dry run")),
         "{err:?}"

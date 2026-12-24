@@ -2,3 +2,5 @@
 node_modules
 ui/dist
 crates/app/gen/schemas
+# scripts/sign-printer-list.sh run by hand
+/manifest/*.sig

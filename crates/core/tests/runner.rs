@@ -1658,26 +1658,9 @@ async fn committing_without_a_model_or_serial_is_logged() {
     );
 }
 
-fn fixture(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn pubkey() -> String {
-    std::fs::read_to_string(fixture("test_key.pub")).unwrap()
-}
-
-fn sign(bytes: &[u8]) -> String {
-    let sk_text = std::fs::read_to_string(fixture("test_key.sec")).unwrap();
-    let sk = minisign::SecretKeyBox::from_string(&sk_text)
-        .unwrap()
-        .into_unencrypted_secret_key()
-        .unwrap();
-    minisign::sign(None, &sk, std::io::Cursor::new(bytes), None, None)
-        .unwrap()
-        .into_string()
-}
+#[path = "support/printer_list.rs"]
+mod printer_list;
+use printer_list::{list_keys, sign_list};
 
 const APP: &str = "0.1.0";
 
@@ -1709,8 +1692,8 @@ async fn started_run(f: &Fakes, dir: &std::path::Path, commit: bool) {
         f.env(),
         dir,
         &a,
-        &sign(&a),
-        &pubkey(),
+        &sign_list(&a),
+        &list_keys(),
         APP,
         state("run1", json!({})),
     )
@@ -1728,17 +1711,17 @@ async fn a_resumed_run_uses_its_own_manifest_copy_not_the_newest() {
     let dir = tempfile::tempdir().unwrap();
     started_run(&f, dir.path(), true).await;
     assert!(dir.path().join("run1.manifest.json").exists());
-    assert!(dir.path().join("run1.manifest.json.minisig").exists());
+    assert!(dir.path().join("run1.manifest.json.sig").exists());
 
     // A newer manifest is published to the shared cache.
     let cache_dir = tempfile::tempdir().unwrap();
     let b = signed_manifest("two, reworded", true);
     helix_installer_core::manifest::ManifestCache::new(
         cache_dir.path().to_path_buf(),
-        &pubkey(),
+        &list_keys(),
         APP,
     )
-    .store(&b, &sign(&b), std::time::SystemTime::now())
+    .store(&b, &sign_list(&b), std::time::SystemTime::now())
     .unwrap();
 
     let ids: Vec<_> = Runner::list_unfinished(dir.path())
@@ -1747,7 +1730,7 @@ async fn a_resumed_run_uses_its_own_manifest_copy_not_the_newest() {
         .collect();
     assert_eq!(ids, vec!["run1".to_string()]);
 
-    let mut r = Runner::resume(f.env(), dir.path(), "run1", &pubkey(), APP).unwrap();
+    let mut r = Runner::resume(f.env(), dir.path(), "run1", &list_keys(), APP).unwrap();
     match r.advance(None).await {
         Event::NeedInput(Prompt::Info { text, .. }) => assert_eq!(text, "two"),
         e => panic!("expected step two, got {e:?}"),
@@ -1774,10 +1757,10 @@ async fn resume_tampered(commit: bool, how: Tamper) -> Event {
         Tamper::SwapForAnotherSigned => {
             let b = signed_manifest("two, reworded", commit);
             std::fs::write(&copy, &b).unwrap();
-            std::fs::write(dir.path().join("run1.manifest.json.minisig"), sign(&b)).unwrap();
+            std::fs::write(dir.path().join("run1.manifest.json.sig"), sign_list(&b)).unwrap();
         }
     }
-    let mut r = Runner::resume(f.env(), dir.path(), "run1", &pubkey(), APP).unwrap();
+    let mut r = Runner::resume(f.env(), dir.path(), "run1", &list_keys(), APP).unwrap();
     r.advance(Some(Input::Next)).await
 }
 

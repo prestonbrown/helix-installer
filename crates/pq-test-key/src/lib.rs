@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Throwaway post-quantum release keys for tests, signing `.pqsig` files the way HelixScreen's
-//! release workflow does. A crate of its own so nothing that signs is in the app, and so the
+//! Throwaway post-quantum keys for tests, signing `.pqsig` files the way HelixScreen's release
+//! workflow and the installer's printer list workflow do. A crate of its own so nothing that signs is in the app, and so the
 //! workspace can optimize it in test builds, where one unoptimized SLH-DSA signature takes
 //! seconds. It spells out the file format itself rather than sharing the verifier's constants.
 
@@ -11,7 +11,7 @@ use ml_dsa::MlDsa87;
 use sha2::{Digest, Sha512};
 use slh_dsa::Shake128f;
 
-const CONTEXT: &[u8] = b"helixscreen-release-v1";
+const RELEASE_CONTEXT: &[u8] = b"helixscreen-release-v1";
 
 /// An ML-DSA-87 and an SLH-DSA-SHAKE-128f key.
 pub struct PqTestKey {
@@ -52,18 +52,23 @@ impl PqTestKey {
         )
     }
 
-    /// The text of the `.pqsig` file over `bytes` and `trusted_comment`.
+    /// The text of a release list's `.pqsig` file over `bytes` and `trusted_comment`.
     pub fn sign(&self, bytes: &[u8], trusted_comment: &str) -> String {
+        self.sign_under(RELEASE_CONTEXT, bytes, trusted_comment)
+    }
+
+    /// As `sign`, under another FIPS 204/205 context string.
+    pub fn sign_under(&self, context: &[u8], bytes: &[u8], trusted_comment: &str) -> String {
         let mut msg = Sha512::digest(bytes).to_vec();
         msg.extend_from_slice(trusted_comment.as_bytes());
         let ml = self
             .ml
             .expanded_key()
-            .sign_deterministic(&msg, CONTEXT)
+            .sign_deterministic(&msg, context)
             .expect("the context string is short");
         let slh = self
             .slh
-            .try_sign_with_context(&msg, CONTEXT, None)
+            .try_sign_with_context(&msg, context, None)
             .expect("the context string is short");
         let (ml_key, slh_key) = self.public();
         format!(

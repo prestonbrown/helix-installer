@@ -32,13 +32,14 @@ gh secret list -R $R                         # repository secrets
 gh secret list -R $R --env manifest-publish  # environment secrets
 gh variable list -R $R
 grep -n 'pub const .*PUBKEY' crates/core/src/keys.rs
+cargo run -q -p helix_installer_core --bin manifest-lint -- --check-keys
 ```
 
 Build this table and show it:
 
 | What | Needs | Effect when missing |
 |---|---|---|
-| Printer-list key | `MANIFEST_PUBKEY` non-empty in keys.rs; env secrets `MANIFEST_SIGNING_KEY`, `MANIFEST_SIGNING_KEY_PASSWORD`, `R2_*`; variable `MANIFEST_PUBLISH_ENABLED=true` | **Blocking.** The app trusts no printer list, so it can do nothing. Stop and walk Preston through `docs/SIGNING.md` steps 1-5. |
+| Printer-list keys | `--check-keys` passes; env secrets `MANIFEST_SIGNING_KEY`, `MANIFEST_SIGNING_KEY_PASSWORD`, `MANIFEST_MLDSA_KEY`, `MANIFEST_SLHDSA_KEY`, `R2_*`; variable `MANIFEST_PUBLISH_ENABLED=true` | **Blocking.** The app trusts no printer list, so it can do nothing. Stop and walk Preston through `docs/SIGNING.md` steps 1-5. |
 | In-app updater | `UPDATER_PUBKEY` non-empty in keys.rs; repo secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Installed copies never update themselves; users download each release by hand. |
 | macOS | repo secrets `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (sign), plus `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` (notarize) | Gatekeeper blocks the .dmg until the user uses Privacy & Security > Open Anyway. |
 | Windows | repo secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` | SmartScreen warns until the user picks More info > Run anyway. |
@@ -106,6 +107,11 @@ Give Preston the draft release URL (`gh release view vX.Y.Z --json url`) and thi
 Wait for his result. Any failure: stop and leave the release as a draft.
 
 ## 7. Publish
+
+The live printer list must verify for this build before anyone can download it: run
+`docs/SIGNING.md` § "Checking the live list by hand" from the release commit. When it does not (the
+first release with these keys, or a list waiting for this version), approve `publish-updater` first,
+then the printer list's own deployment, and check again.
 
 On his go:
 

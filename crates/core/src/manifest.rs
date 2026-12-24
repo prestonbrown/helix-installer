@@ -5,7 +5,8 @@
 use crate::backup::{safe_relative, ConfigLeaveOut, HelixFiles, Part, Service, Target};
 use crate::cache::sha256_hex;
 use crate::fs_atomic::write_atomic;
-use crate::manifest_sig::verify_signature;
+use crate::keys::ListKeys;
+use crate::manifest_sig::{verify_list_signatures, ListSigError, SignedList};
 use crate::version::{FwVersion, VersionRange};
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
@@ -20,7 +21,7 @@ pub const CACHE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
-    BadSignature,
+    BadSignature(ListSigError),
     TooNew { min_app_version: String },
     Malformed(String),
 }
@@ -28,7 +29,7 @@ pub enum ManifestError {
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ManifestError::BadSignature => f.write_str("manifest signature is not valid"),
+            ManifestError::BadSignature(e) => write!(f, "manifest signature is not valid: {e}"),
             ManifestError::TooNew { min_app_version } => {
                 write!(f, "manifest needs installer {min_app_version} or newer")
             }
@@ -46,6 +47,9 @@ pub struct Manifest {
     /// was not parsed by `verify_and_parse`. A run is pinned to it.
     #[serde(skip)]
     pub sha256: String,
+    /// When it was signed (Unix seconds); 0 when it was not parsed by `verify_and_parse`.
+    #[serde(skip)]
+    pub signed_at: u64,
     pub manifest_version: u32,
     pub min_app_version: String,
     pub printers: Vec<Printer>,
@@ -1134,15 +1138,16 @@ impl Printer {
     }
 }
 
-/// Verifies the signature over `bytes`, rejects a manifest that needs a newer app than
+/// Verifies the signatures over `bytes`, rejects a manifest that needs a newer app than
 /// `app_version`, then parses it. An unknown step type is an error, never skipped.
 pub fn verify_and_parse(
     bytes: &[u8],
     sig: &str,
-    pubkey: &str,
+    keys: &ListKeys,
     app_version: &str,
 ) -> Result<Manifest, ManifestError> {
-    verify_signature(bytes, sig, pubkey)?;
+    let signed_at = verify_list_signatures(bytes, sig, SignedList::Printers, keys)
+        .map_err(ManifestError::BadSignature)?;
 
     #[derive(Deserialize)]
     struct Header {
@@ -1164,6 +1169,7 @@ pub fn verify_and_parse(
     let mut manifest: Manifest =
         serde_json::from_slice(bytes).map_err(|e| ManifestError::Malformed(e.to_string()))?;
     manifest.sha256 = sha256_hex(bytes);
+    manifest.signed_at = signed_at;
     for (name, steps) in &manifest.recipes {
         for (i, step) in steps.iter().enumerate() {
             if matches!(step, Step::Probe { .. }) && step.probe().is_none() {
@@ -1201,23 +1207,30 @@ pub struct SignedManifest {
     pub manifest: Manifest,
 }
 
-/// A signed file kept on disk with its signature and the time it was fetched, as
-/// `<stem>.json`, `<stem>.json.minisig` and `<stem>.fetched_at`. Verifying it is the reader's job.
+/// A signed file kept on disk with its signatures and the time it was fetched, as
+/// `<stem>.json`, `<stem>.json.sig` and `<stem>.fetched_at`. Verifying it is the reader's job.
 pub struct SignedFileCache {
     dir: PathBuf,
-    stem: &'static str,
+    list: SignedList,
+    keys: ListKeys,
 }
 
 impl SignedFileCache {
-    pub fn new(dir: PathBuf, stem: &'static str) -> SignedFileCache {
-        SignedFileCache { dir, stem }
+    pub fn new(dir: PathBuf, list: SignedList, keys: &ListKeys) -> SignedFileCache {
+        SignedFileCache {
+            dir,
+            list,
+            keys: keys.clone(),
+        }
     }
 
     fn path(&self, suffix: &str) -> PathBuf {
-        self.dir.join(format!("{}{suffix}", self.stem))
+        let name = self.list.file_name();
+        let stem = name.strip_suffix(".json").unwrap_or(name);
+        self.dir.join(format!("{stem}{suffix}"))
     }
 
-    /// Saves the file, its signature and the fetch time.
+    /// Saves the file, its signatures and the fetch time.
     pub fn store(&self, bytes: &[u8], sig: &str, now: SystemTime) -> std::io::Result<()> {
         let secs = now
             .duration_since(UNIX_EPOCH)
@@ -1226,11 +1239,33 @@ impl SignedFileCache {
         std::fs::create_dir_all(&self.dir)?;
         // The sidecar goes last: until it is renamed, the previous cache is still complete.
         write_atomic(&self.path(".json"), bytes)?;
-        write_atomic(&self.path(".json.minisig"), sig.as_bytes())?;
+        write_atomic(&self.path(".json.sig"), sig.as_bytes())?;
         write_atomic(&self.path(".fetched_at"), secs.to_string().as_bytes())
     }
 
-    /// The saved bytes and signature, when they were fetched under `CACHE_MAX_AGE` before `now`.
+    fn read(&self) -> Option<(Vec<u8>, String)> {
+        let bytes = std::fs::read(self.path(".json")).ok()?;
+        let sig = std::fs::read_to_string(self.path(".json.sig")).ok()?;
+        Some((bytes, sig))
+    }
+
+    /// Refuses a copy signed at `signed_at` when the saved one, whatever its age, was signed
+    /// later: signatures never expire, so whoever controls the connection could otherwise serve
+    /// a withdrawn list. A saved copy that no longer verifies refuses nothing.
+    pub fn refuse_older(&self, signed_at: u64) -> Result<(), ListSigError> {
+        let saved = self
+            .read()
+            .and_then(|(bytes, sig)| {
+                verify_list_signatures(&bytes, &sig, self.list, &self.keys).ok()
+            })
+            .unwrap_or(0);
+        if signed_at < saved {
+            return Err(ListSigError::Older);
+        }
+        Ok(())
+    }
+
+    /// The saved bytes and signatures, when they were fetched under `CACHE_MAX_AGE` before `now`.
     pub fn load(&self, now: SystemTime) -> Option<(Vec<u8>, String)> {
         let fetched: u64 = std::fs::read_to_string(self.path(".fetched_at"))
             .ok()?
@@ -1243,29 +1278,45 @@ impl SignedFileCache {
         if age >= CACHE_MAX_AGE {
             return None;
         }
-        let bytes = std::fs::read(self.path(".json")).ok()?;
-        let sig = std::fs::read_to_string(self.path(".json.minisig")).ok()?;
-        Some((bytes, sig))
+        self.read()
     }
 }
 
 /// On-disk copy of the last good manifest, usable offline for `CACHE_MAX_AGE`.
 pub struct ManifestCache {
     files: SignedFileCache,
-    pubkey: String,
     app_version: String,
 }
 
 impl ManifestCache {
-    pub fn new(dir: PathBuf, pubkey: &str, app_version: &str) -> ManifestCache {
+    pub fn new(dir: PathBuf, keys: &ListKeys, app_version: &str) -> ManifestCache {
         ManifestCache {
-            files: SignedFileCache::new(dir, "manifest"),
-            pubkey: pubkey.to_string(),
+            files: SignedFileCache::new(dir, SignedList::Printers, keys),
             app_version: app_version.to_string(),
         }
     }
 
-    /// Saves the manifest, its signature and the fetch time. The signature is checked again on load.
+    /// Verifies a fetched manifest, refuses one signed before the saved copy, and saves it.
+    pub fn accept(
+        &self,
+        bytes: Vec<u8>,
+        sig: String,
+        now: SystemTime,
+    ) -> Result<SignedManifest, ManifestError> {
+        let manifest = verify_and_parse(&bytes, &sig, &self.files.keys, &self.app_version)?;
+        self.files
+            .refuse_older(manifest.signed_at)
+            .map_err(ManifestError::BadSignature)?;
+        // A manifest that cannot be saved still serves this session.
+        let _ = self.store(&bytes, &sig, now);
+        Ok(SignedManifest {
+            bytes,
+            sig,
+            manifest,
+        })
+    }
+
+    /// Saves the manifest, its signatures and the fetch time. They are checked again on load.
     pub fn store(&self, bytes: &[u8], sig: &str, now: SystemTime) -> std::io::Result<()> {
         self.files.store(bytes, sig, now)
     }
@@ -1279,7 +1330,7 @@ impl ManifestCache {
     /// As `load`, keeping the signed bytes, which a run needs to keep its own copy.
     pub fn load_signed(&self, now: SystemTime) -> Option<SignedManifest> {
         let (bytes, sig) = self.files.load(now)?;
-        let manifest = verify_and_parse(&bytes, &sig, &self.pubkey, &self.app_version).ok()?;
+        let manifest = verify_and_parse(&bytes, &sig, &self.files.keys, &self.app_version).ok()?;
         Some(SignedManifest {
             bytes,
             sig,
