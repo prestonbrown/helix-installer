@@ -149,9 +149,16 @@ its signatures file. The app fetches `https://releases.helixscreen.org/installer
 `HELIX_INSTALLER_MANIFEST` to point a development build elsewhere.
 
 **The first release with these keys.** Its app reads no list signed before they existed, so the draft
-cannot be tried until a new list is live: approve `publish-updater`, then the printer list, then
-check the live list (below), and only then run the smoke test. That is safe only while nobody has a
-public build. Later releases are tried first and approved after, as long as the live list still
+cannot be tried until a new list is live. The order is:
+
+1. Fast-forward `main` to the release commit and push. The `Manifest` run stops at `publish`, waiting
+   for approval. Leave it waiting: until step 3 `latest.json` offers no app that can read the list.
+2. Push the tag. The release run builds the draft and stops at `publish-updater`, waiting too.
+3. Approve `publish-updater` and wait until it is green.
+4. Approve `publish` in the waiting `Manifest` run and wait until it is green.
+5. Check the live list (below), and only then run the smoke test.
+
+Approving before the test is safe only while nobody has a public build. Later releases are tried first and approved after, as long as the live list still
 verifies for them (`.claude/commands/release.md` steps 5 to 7).
 
 A list that raises `min_app_version` above the live list's is refused until the app's
@@ -291,8 +298,11 @@ bytes in memory.
   64 KiB. The post-quantum context string is `helixscreen-installer-app-v1`, and the trusted comment is
   exactly `file:installer/app version:<version> target:<target> kind:<kind> signed:<Unix seconds>`.
 - The signed version must be the one offered and newer than the running copy, so a forged
-  `latest.json` cannot pass an old bundle off as a new version. Tauri's `requireSignedVersion` stays
-  off: this check covers it.
+  `latest.json` cannot pass an old bundle off as a new version. Tauri's own signature must name that
+  version as well, which the Tauri CLI writes.
+- Nothing hangs: a download that receives nothing for 30 seconds, or a startup check that takes more
+  than a minute, is given up and the app stays as it is. At most 256 MiB of a bundle (the largest
+  published is 88 MB) and 64 KiB of `latest.json` (about 3 KB) are read.
 - A copy installed from a `.deb`, `.rpm` or `.msi` has no bundle of its kind. It says so and points to
   the download page.
 - A refusal leaves the app as it is and says so, with the download page. The update stays on offer.
@@ -333,14 +343,18 @@ accept every one (`manifest-lint --verify-app`), and uploads the bundles and sig
 `installer/app/<version>/` in the release bucket, then `latest.json`. It runs after you approve the
 `manifest-publish` deployment (same environment and R2 secrets as the printer list above; the
 environment needs the `v*` tag policy from step 3). The version comes from `crates/app/tauri.conf.json`, and the job refuses a tag that does not name it
-(`v0.2.0` for `"version": "0.2.0"`). Bump the version before tagging. It runs only for a tag; a
-manual run of the workflow on a branch builds the bundles and publishes nothing.
+(`v0.2.0` for `"version": "0.2.0"`). Bump the version before tagging. A tag whose commit is not on
+`main` is refused before anything is built. The job runs only for a tag; a manual run of the
+workflow on a branch builds the bundles, leaves a draft release named `dispatch-<run id>` and
+publishes no update. A release without a signed bundle for all five platforms is refused too.
 
-**What the approval signs.** The bundles are the workflow artifacts of the same run, built from the
+**What the approval signs.** The bundles are the `updater-*` workflow artifacts of the same run, built from the
 tag's commit. Only that run's jobs can write those; the draft release's files are not read. The
 build uses no cache, so nothing stored by another run goes into it. Only an admin can push a `v*`
 tag. What nothing checks is the build itself: a bad commit, dependency or build tool inside the tag
-is signed like any other, so approve only a tag you made from a commit you know. The same
+is signed like any other, so approve only a tag you made from a commit you know. **Never approve a
+run for the old `v0.1.0` tag:** a tag's run uses that tag's own workflow and scripts, so it would run
+v0.1.0's code beside the keys, with none of the checks above. The same
 job also builds the verifier, on the machine that is then given the private keys. The signing script
 runs it after deleting the key files, but a hostile dependency could still read them from another
 process there.

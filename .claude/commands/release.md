@@ -19,8 +19,14 @@ Stop at the first failure. Never push to `main` or tag without Preston's go in t
   (`git merge-base --is-ancestor origin/engine origin/main`), or ask whether to merge engine first.
 - Latest tag: `git tag -l 'v*' --sort=-v:refname | head -1`. Version argument: `patch`, `minor`,
   `major` or an exact `X.Y.Z`; none means `patch`.
-- CI on the `origin/main` head must be green for both workflows:
-  `gh run list -b main -L 4 --json workflowName,headSha,conclusion`. Red or running: stop.
+- CI on the `origin/main` head must be green for `CI` and `Manifest`:
+  `gh run list -b main -L 6 --json databaseId,workflowName,headSha,status,conclusion`. Red or
+  running: stop. One exception: a `Manifest` run with status `waiting` is fine when its `lint` job
+  passed (`gh run view <id> --json jobs`) and only `publish` waits for approval. For the first
+  release with the printer list's keys it must be left waiting until step 5.
+- Never approve `manifest-publish` for a run of the old `v0.1.0` tag, or re-run one. A tag's run uses
+  the workflow and scripts of that tag, so it would run v0.1.0's code with the signing keys and
+  bucket credentials within its reach.
 
 ## 2. Signing check (ask about every missing piece)
 
@@ -67,9 +73,17 @@ does not match `crates/app/tauri.conf.json`):
 - `crates/app/Cargo.toml` and `crates/core/Cargo.toml` `version`, then `cargo update -w` so
   `Cargo.lock` follows
 
-Bump all of them on a branch `release/vX.Y.Z` from `origin/main`, commit
-`release: vX.Y.Z`, push the branch, wait for CI green (`gh run watch <id> --exit-status`), then
-fast-forward `main` to it (Preston's go) and push.
+Bump all of them on a branch `release/vX.Y.Z` from `origin/main` (when that branch already exists
+with the version set, use it as it is), commit
+`release: vX.Y.Z`, push the branch and wait until its `CI` and `Manifest` runs are green
+(`gh run list -b release/vX.Y.Z -L 2 --json workflowName,status,conclusion`, every 3 minutes). Then
+fast-forward `main` to it (Preston's go) and push. This comes before the tag: the release workflow
+refuses a tag whose commit is not on `main`.
+
+The push to `main` starts `CI` and `Manifest` again. `CI` must go green. When the list or its keys
+changed, `Manifest` stops at its `publish` job, waiting for approval: do not approve it here. Step 5
+says when for the first release with these keys, step 7 for a list that needs this version. A later
+push to `main` that also changes the list asks for an approval of its own, so push nothing in between.
 
 ## 4. Gates the workflow also runs (run them first, they are cheap)
 
@@ -88,7 +102,14 @@ git tag -a vX.Y.Z -m "HelixScreen Installer vX.Y.Z" <release commit> && git push
 ```
 
 `v*` tags are protected by a ruleset (admins only), so the tag must be pushed as Preston's account.
-Watch the run: `gh run list -w release.yml -L 1`, then `gh run watch <id> --exit-status`. Read the
+Find the run with `gh run list -w release.yml -L 1`, then look every 3 minutes:
+
+```bash
+gh run view <id> --json status,jobs --jq '.status, (.jobs[] | "\(.name): \(.status) \(.conclusion)")'
+```
+
+The builds are done when every job but `publish-updater` is `completed success` and the run says
+`waiting`: `publish-updater` waits for approval, so the run itself does not finish. Read the
 job summaries: each build job lists exactly what came out signed and what did not. It must match
 the step 2 answers; a mismatch (a secret thought set but reported missing) is a stop.
 
@@ -102,7 +123,8 @@ the live list by hand" from the release commit.
   draft (`gh release list`) and `https://releases.helixscreen.org/installer/app/latest.json` is 404.
   Otherwise stop and ask. Preston approves in this order, all before step 6:
   1. `publish-updater`, in the release run; wait until it is green.
-  2. The printer list's `publish` job, in the `Manifest` run on `main`; wait until it is green.
+  2. The printer list's `publish` job, in the `Manifest` run on `main` that has waited since step 3;
+     wait until it is green. GitHub fails a run that waits 30 days: then re-run it and approve that.
   3. Check the live list again. It must verify now.
 
 ## 6. Smoke test (Preston)

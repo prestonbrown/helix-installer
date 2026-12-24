@@ -129,6 +129,9 @@ impl Discovery for LanDiscovery {
     }
 }
 
+/// The largest update manifest read: with five platforms it is about 3 KB.
+const MAX_UPDATE_MANIFEST_BYTES: usize = 64 * 1024;
+
 /// How long a printer list fetch that found no connection waits before its one retry.
 const FETCH_RETRY_DELAY: Duration = Duration::from_secs(2);
 
@@ -847,6 +850,15 @@ impl AppCore {
                 String::from_utf8(b).map_err(|_| format!("{sig_location}: not a text file"))
             })
             .map_err(|e| format!("no signature file for {location}: {e}"))
+    }
+
+    /// The update manifest (`latest.json`) at `url`, unsigned and unchecked, when it can be read.
+    pub async fn fetch_update_manifest(&self, url: &str) -> Option<Value> {
+        let bytes = self
+            .fetch_bytes(url, MAX_UPDATE_MANIFEST_BYTES)
+            .await
+            .ok()?;
+        serde_json::from_slice(&bytes).ok()
     }
 
     /// `bytes`, downloaded from `url` as the update of this app to version `offered`, once the

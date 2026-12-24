@@ -347,18 +347,21 @@ async fn an_oversized_printer_list_or_signatures_file_is_refused() {
 }
 
 #[tokio::test]
-async fn an_app_update_is_refused_without_a_readable_signatures_file() {
+async fn an_app_update_needs_a_readable_signatures_file_and_a_version_newer_than_the_app() {
     let url = "https://releases.example.test/installer/app/9.0.0/app.AppImage";
     let bundle = AppBundle::LinuxX64AppImage;
     let bytes = b"an app bundle".to_vec();
-    let good = sign_app(&bytes, "9.0.0", bundle.target(), bundle.kind());
+    let signed = |version| sign_app(&bytes, version, bundle.target(), bundle.kind());
+    let good = signed("9.0.0");
     let room = (64 * 1024 - good.len()) / 4 * 4;
     let filled = |n| Some(format!("{good}{}", "A".repeat(n)));
-    for (sig, passes) in [
-        (Some(good.clone()), true),
-        (filled(room), true),
-        (filled(room + 4), false),
-        (None, false),
+    // The app these offers reach is 0.1.0.
+    for (offered, sig, passes) in [
+        ("9.0.0", Some(good.clone()), true),
+        ("9.0.0", filled(room), true),
+        ("9.0.0", filled(room + 4), false),
+        ("9.0.0", None, false),
+        ("0.1.0", Some(signed("0.1.0")), false),
     ] {
         let f = Fakes::new();
         if let Some(sig) = sig {
@@ -367,7 +370,7 @@ async fn an_app_update_is_refused_without_a_readable_signatures_file() {
         }
         let data = tempfile::tempdir().unwrap();
         let read = core(&f, data.path(), None)
-            .verify_app_update(url, bytes.clone(), "9.0.0", bundle)
+            .verify_app_update(url, bytes.clone(), offered, bundle)
             .await;
         match read {
             Ok(app) => assert!(passes && app.bytes() == bytes),

@@ -29,6 +29,18 @@ jobs:
           else
             echo "tag=dispatch-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
           fi
+      # A tag is released from main (.claude/commands/release.md). Anything else stops here, before
+      # it builds or asks for the environment that holds the signing keys.
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "::error::${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on main (compare says: ${status})."; exit 1 ;;
+          esac
       - id: flags
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -68,16 +80,20 @@ jobs:
           - os: windows-latest
             label: windows
             args: ""
+            update: target/release/bundle/nsis/*-setup.exe
           - os: macos-latest
             label: macos
             args: "--target universal-apple-darwin"
+            update: target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
           - os: ubuntu-22.04
             label: linux
             args: ""
+            update: target/release/bundle/appimage/*.AppImage
           # A free runner for this public repo; AppImage and .deb come out as aarch64/arm64.
           - os: ubuntu-22.04-arm
             label: linux-arm64
             args: ""
+            update: target/release/bundle/appimage/*.AppImage
     runs-on: ${{ matrix.os }}
     # The draft release and its assets.
     permissions:
@@ -208,11 +224,25 @@ jobs:
           releaseBody: Unsigned builds are listed in each build job's Signing summary. Review, then publish.
           releaseDraft: true
           uploadUpdaterJson: false
-          # The .sig files still go to the workflow artifacts publish-updater reads; only the
-          # release page goes without them. trim-release drops the macOS updater tarball.
+          # The action's workflow artifacts leave out the .sig files and the macOS updater tarball,
+          # so the next step uploads what publish-updater reads. trim-release drops the tarball from
+          # the release page.
           uploadUpdaterSignatures: false
           uploadWorkflowArtifacts: true
           args: --config ci-config.json ${{ matrix.args }}
+
+      # scripts/updater_manifest.py refuses a release where any of these files is missing.
+      - name: Keep the update bundle and its signature for publish-updater
+        if: env.SIGN_UPDATER == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: updater-${{ matrix.label }}
+          path: |
+            ${{ matrix.update }}
+            ${{ matrix.update }}.sig
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
       - name: Signing
         if: always()
@@ -320,6 +350,7 @@ jobs:
           sudo apt-get install -y minisign
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
+          pattern: updater-*
           path: bundles
       - name: Write latest.json
         run: |

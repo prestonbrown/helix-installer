@@ -7,6 +7,7 @@
   import { ApiError } from "./lib/api";
   import { openGuide } from "./lib/open";
   import { session } from "./lib/session.svelte";
+  import { installUpdate, update } from "./lib/update.svelte";
   import type { RunSummary } from "./lib/types";
   import Picker from "./routes/Picker.svelte";
   import Resume from "./routes/Resume.svelte";
@@ -20,21 +21,7 @@
   let unfinished = $state<RunSummary[]>([]);
   let resumeHidden = $state(false);
   let versionClicks = 0;
-  let newVersion = $state<string | null>(null);
-  let updating = $state(false);
-  let updateError = $state<ApiError | null>(null);
   const tooOld = $derived(screen === "no_list" && listError?.kind === "too_new");
-
-  async function installUpdate() {
-    updating = true;
-    updateError = null;
-    try {
-      await api.installUpdate();
-    } catch (e) {
-      updateError = e as ApiError;
-      updating = false;
-    }
-  }
 
   async function load() {
     screen = "loading";
@@ -85,12 +72,12 @@
 
   onMount(async () => {
     // Fired only when a release is newer; absent in a build without an updater key.
-    listen<string>("update-available", (e) => (newVersion = e.payload)).catch(() => {});
+    listen<string>("update-available", (e) => (update.version = e.payload)).catch(() => {});
     // The check may have finished before the listener was registered.
     api
       .pendingUpdate()
       .then((v) => {
-        if (v) newVersion = v;
+        if (v) update.version = v;
       })
       .catch(() => {});
     try {
@@ -106,11 +93,11 @@
 </script>
 
 {#snippet updateFailure()}
-  {#if updateError}
+  {#if update.error}
     <div class="update-error" role="alert">
-      <p>{updateError.message}</p>
+      <p>{update.error.message}</p>
       <button onclick={() => openGuide(INSTALLER_PAGE)}>Open the download page</button>
-      {#if updateError.detail}<p class="muted small">Technical detail: {updateError.detail}</p>{/if}
+      {#if update.error.detail}<p class="muted small">Technical detail: {update.error.detail}</p>{/if}
     </div>
   {/if}
 {/snippet}
@@ -119,11 +106,11 @@
   <header class="top">
     <span class="logo"><img class="logo-mark" src={helixMark} alt="HelixScreen logo" />HelixScreen Installer</span>
   <!-- The too-old screen offers the update itself, so the banner would say it twice. -->
-  {#if newVersion && !tooOld}
+  {#if update.version && !tooOld}
     <div class="update" role="status">
-      Version {newVersion} is available.
-      <button class="primary" onclick={installUpdate} disabled={updating}>
-        {updating ? "Updating…" : "Update and restart"}
+      Version {update.version} is available.
+      <button class="primary" onclick={installUpdate} disabled={update.running}>
+        {update.running ? "Updating…" : "Update and restart"}
       </button>
     </div>
     {@render updateFailure()}
@@ -138,9 +125,9 @@
         <h1>Update the installer</h1>
         <p class="lead">{listError?.message}</p>
         <div class="actions">
-          {#if newVersion}
-            <button class="primary" onclick={installUpdate} disabled={updating}>
-              {updating ? "Updating…" : `Update to ${newVersion} and restart`}
+          {#if update.version}
+            <button class="primary" onclick={installUpdate} disabled={update.running}>
+              {update.running ? "Updating…" : `Update to ${update.version} and restart`}
             </button>
           {:else}
             <button class="primary" onclick={() => openGuide(INSTALLER_PAGE)}>Download the new installer</button>

@@ -4,6 +4,7 @@
 
 usage: updater_manifest.py <bundles-dir> <base-url> <out-dir> <version>
 
+All five platforms must be there: a copy whose platform is left out never hears of the update.
 Every updater bundle found under <bundles-dir> (with its .sig) is copied flat into <out-dir>
 under its published name, and <out-dir>/latest.json points each platform at
 <base-url>/<version>/<published name>. <version> is the app's (crates/app/tauri.conf.json):
@@ -12,6 +13,7 @@ the bundler leaves it out of the macOS tarball's name.
 Prints "<version> <target> <kind> <path in out-dir>" for each bundle copied: what
 scripts/sign-printer-list.sh --app-bundles signs it as.
 """
+import base64
 import json
 import re
 import shutil
@@ -44,6 +46,16 @@ def find_bundle(files, suffix, name_re):
     return hits[0] if hits else None
 
 
+def signed_fields(sig: str):
+    """The tab-separated fields of the trusted comment in `sig`, a signature the Tauri CLI wrote.
+    The app refuses an update whose comment does not name its version."""
+    try:
+        lines = base64.b64decode(sig, validate=True).decode().splitlines()
+        return lines[2].removeprefix("trusted comment: ").split("\t")
+    except (ValueError, IndexError):
+        return []
+
+
 def published_name(bundle: Path, suffix: str, version: str) -> str:
     """The bundle's name in the bucket: no spaces, and always carrying the version, so one
     release's files never overwrite another's in a cache."""
@@ -74,14 +86,14 @@ def build(bundles: Path, base_url: str, out: Path, version: str):
     for key, (suffix, name_re, _, _) in PLATFORMS.items():
         bundle = find_bundle(files, suffix, name_re)
         if bundle is None:
-            continue
+            raise SystemExit(f"no signed update bundle for {key}")
         m = re.search(r"_(\d+\.\d+\.\d+[^_]*?)_", bundle.name)
         if m is not None and m.group(1) != version:
             raise SystemExit(f"{bundle.name} is not version {version}")
         sig = Path(str(bundle) + ".sig").read_text().strip()
+        if f"version:{version}" not in signed_fields(sig):
+            raise SystemExit(f"{bundle.name}.sig does not say it signs version {version}")
         platforms[key] = (bundle, published_name(bundle, suffix, version), sig)
-    if not platforms:
-        raise SystemExit("no signed updater bundles found")
     out.mkdir(parents=True, exist_ok=True)
     manifest = {
         "version": version,

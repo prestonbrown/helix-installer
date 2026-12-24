@@ -2194,6 +2194,7 @@ dependencies = [
  "helix_installer_core",
  "minisign",
  "pq_test_key",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
