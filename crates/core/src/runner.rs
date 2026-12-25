@@ -376,6 +376,14 @@ impl Runner {
                 return ev;
             }
         }
+        if self.state.helix_stopped.is_some() && !self.session.restore_holds_helix() {
+            if let Some(ev) = self
+                .restart_held_helix(&manifest, steps.len(), input.take())
+                .await
+            {
+                return ev;
+            }
+        }
 
         loop {
             let index = self.state.step_index;
@@ -775,6 +783,7 @@ impl Runner {
                 .map_or(&[], Vec::as_slice),
             session: &mut self.session,
             moonraker_stopped: &mut self.state.moonraker_stopped,
+            helix_stopped: &mut self.state.helix_stopped,
             kept_db: &mut self.state.kept_db,
             live: &self.live,
         }
@@ -788,9 +797,32 @@ impl Runner {
         total: usize,
         input: Option<Input>,
     ) -> Option<Event> {
-        let index = self.state.step_index;
         let mut ctx = self.step_ctx(manifest);
-        match steps::backup::restart_held_moonraker(&mut ctx, input).await? {
+        let outcome = steps::backup::restart_held_moonraker(&mut ctx, input).await?;
+        if matches!(
+            outcome,
+            StepOutcome::Failed { .. } | StepOutcome::Refused { .. }
+        ) {
+            self.restart_failed();
+        }
+        self.restarted(total, outcome)
+    }
+
+    /// Starts HelixScreen that a restore left stopped, as `restart_held_moonraker` does.
+    async fn restart_held_helix(
+        &mut self,
+        manifest: &Manifest,
+        total: usize,
+        input: Option<Input>,
+    ) -> Option<Event> {
+        let mut ctx = self.step_ctx(manifest);
+        let outcome = steps::backup::restart_held_helix(&mut ctx, input).await?;
+        self.restarted(total, outcome)
+    }
+
+    fn restarted(&mut self, total: usize, outcome: StepOutcome) -> Option<Event> {
+        let index = self.state.step_index;
+        match outcome {
             StepOutcome::NeedInput(prompt) => Some(self.persist(Event::NeedInput(prompt))),
             StepOutcome::Progress { title, detail, .. } => {
                 if let Err(e) = self.autosave() {
@@ -805,14 +837,8 @@ impl Runner {
                     busy: None,
                 }))
             }
-            StepOutcome::Failed { reason, help } => {
-                self.restart_failed();
-                Some(self.fail(reason, help))
-            }
-            StepOutcome::Refused { doc, reason } => {
-                self.restart_failed();
-                Some(self.fail(reason, Some(doc)))
-            }
+            StepOutcome::Failed { reason, help } => Some(self.fail(reason, help)),
+            StepOutcome::Refused { doc, reason } => Some(self.fail(reason, Some(doc))),
             StepOutcome::Done | StepOutcome::Complete { .. } => None,
         }
     }

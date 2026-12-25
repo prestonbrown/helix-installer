@@ -207,11 +207,12 @@ pub trait PrinterFs: Send {
         Ok(())
     }
 
-    /// Stops HelixScreen by the recipe's own command and waits until it is gone. False, with
-    /// nothing sent, when it is not running or the recipe has no command.
-    async fn stop_helix(&mut self) -> Result<bool, String>;
-    /// Starts HelixScreen again after `stop_helix`.
-    async fn start_helix(&mut self) -> Result<(), String>;
+    /// Whether HelixScreen runs and the recipe has the commands to stop and start it.
+    async fn helix_runs(&mut self) -> Result<bool, String>;
+    /// Stops HelixScreen by the recipe's own command and waits until it is gone.
+    async fn stop_helix(&mut self) -> Result<(), String>;
+    /// Starts HelixScreen again. False when it was told to start and is not seen running.
+    async fn start_helix(&mut self) -> Result<bool, String>;
 }
 
 /// Free space in a folder on this computer.
@@ -731,6 +732,10 @@ pub struct BackupJob {
     left_partial: bool,
     moonraker: Hold,
 }
+
+/// Shown when HelixScreen was started and is not seen running.
+pub const HELIX_NOT_BACK: &str =
+    "HelixScreen has not come back on yet. If the screen stays dark, restart the printer";
 
 /// Where a job stands with Moonraker. A job says it is about to stop Moonraker one tick before
 /// it does, so the run saves that before the stop runs.
@@ -1553,11 +1558,13 @@ pub async fn undo_db(fs: &mut dyn PrinterFs, undo: &DbUndo) -> Result<(), String
     Ok(())
 }
 
-/// HelixScreen during a restore: stopped before the first config file is written, so it cannot
-/// write its settings from memory over the restored ones, and started after the last.
+/// HelixScreen during a restore: stopped before anything is written, so it cannot write what it
+/// has in memory over the restored settings and database, and started at the end. As with
+/// `Hold`, a job says it is about to stop it one tick before it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HelixHold {
     Untouched,
+    Stopping,
     Stopped,
     /// It was not running, or runs again: nothing to start.
     Released,
@@ -1577,7 +1584,8 @@ pub struct RestoreJob {
     db_checked: usize,
     /// The database was put back as it was after the restore failed.
     rolled_back: bool,
-    /// Moonraker could not be stopped, so the restore ended before it changed anything.
+    /// HelixScreen or Moonraker could not be stopped, so the restore ended before it changed
+    /// anything.
     stop_failed: bool,
     /// HelixScreen, while the config is written.
     helix: HelixHold,
@@ -1630,6 +1638,11 @@ impl RestoreJob {
         self.moonraker.held()
     }
 
+    /// HelixScreen is stopped for this restore, or about to be.
+    pub fn holds_helix(&self) -> bool {
+        matches!(self.helix, HelixHold::Stopping | HelixHold::Stopped)
+    }
+
     /// The restore touches the database: files to write there, or files there to keep aside.
     fn touches_db(&self) -> bool {
         !self.plan.db_moves.is_empty() || self.plan.writes.iter().any(|w| w.part == Part::Database)
@@ -1680,7 +1693,8 @@ impl RestoreJob {
         files > 0 && self.db_checked == files
     }
 
-    /// The restore failed before it changed anything: Moonraker could not be stopped.
+    /// The restore failed before it changed anything: HelixScreen or Moonraker could not be
+    /// stopped.
     pub fn stop_failed(&self) -> bool {
         self.stop_failed
     }
@@ -1718,10 +1732,14 @@ impl RestoreJob {
 
     async fn release_helix(&mut self, fs: &mut dyn PrinterFs) -> Result<(), String> {
         if self.helix == HelixHold::Stopped {
-            fs.start_helix()
+            let runs = fs
+                .start_helix()
                 .await
                 .map_err(|e| format!("HelixScreen could not be started again: {e}"))?;
             self.helix = HelixHold::Released;
+            if !runs {
+                self.plan.left_out.push(HELIX_NOT_BACK.into());
+            }
         }
         Ok(())
     }
@@ -1756,6 +1774,22 @@ impl RestoreJob {
         &mut self,
         fs: &mut dyn PrinterFs,
     ) -> Result<Option<(f32, String)>, String> {
+        match self.helix {
+            HelixHold::Untouched if fs.helix_runs().await? => {
+                self.helix = HelixHold::Stopping;
+                return Ok(Some(self.progress()));
+            }
+            HelixHold::Untouched => self.helix = HelixHold::Released,
+            HelixHold::Stopping => {
+                // From here the stop may take effect even when it reports an error.
+                self.helix = HelixHold::Stopped;
+                if let Err(e) = fs.stop_helix().await {
+                    self.stop_failed = true;
+                    return Err(format!("HelixScreen could not be stopped: {e}"));
+                }
+            }
+            HelixHold::Stopped | HelixHold::Released => {}
+        }
         if !self.moved_db && self.touches_db() {
             let stopped = stop_moonraker(fs, &mut self.moonraker).await;
             self.stop_failed = stopped.is_err();
@@ -1776,17 +1810,6 @@ impl RestoreJob {
         let mut files = 0usize;
         while self.next < self.plan.writes.len() && moved < TICK_BYTES && files < TICK_FILES {
             let w = self.plan.writes[self.next].clone();
-            if w.part == Part::Config && self.helix == HelixHold::Untouched {
-                // From here the stop may take effect even when it reports an error.
-                self.helix = HelixHold::Stopped;
-                let was_running = fs
-                    .stop_helix()
-                    .await
-                    .map_err(|e| format!("HelixScreen could not be stopped: {e}"))?;
-                if !was_running {
-                    self.helix = HelixHold::Released;
-                }
-            }
             if self.keep_newer && self.plan.conflicts.iter().any(|c| c.path == w.to) {
                 self.kept += 1;
             } else {

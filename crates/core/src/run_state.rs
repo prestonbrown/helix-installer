@@ -104,6 +104,10 @@ pub struct RunState {
     /// reopened with this set starts Moonraker again before anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moonraker_stopped: Option<MoonrakerHold>,
+    /// Set while a restore has HelixScreen stopped, or is about to stop it: the command that
+    /// starts it again, run before anything else when the run is retried or reopened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helix_stopped: Option<String>,
     /// The names this run's restores moved the printer's database files aside under, the first
     /// attempt's first: the user is pointed at those, since a retry moves aside only what the
     /// earlier attempt wrote. A restore that finishes deletes them all.
@@ -207,6 +211,7 @@ impl RunState {
             finish_notes: Vec::new(),
             done_kind: None,
             moonraker_stopped: None,
+            helix_stopped: None,
             kept_db: Vec::new(),
             models: Vec::new(),
             model: None,

@@ -288,20 +288,21 @@ impl PrinterFs for MemPrinter {
         m.log.push(if run { "start" } else { "stop" }.into());
         Ok(())
     }
-    async fn stop_helix(&mut self) -> Result<bool, String> {
+    async fn helix_runs(&mut self) -> Result<bool, String> {
+        let m = self.m();
+        Ok(m.helix.is_some() && !m.helix_stopped)
+    }
+    async fn stop_helix(&mut self) -> Result<(), String> {
         let mut m = self.m();
-        if m.helix.is_none() {
-            return Ok(false);
-        }
         m.helix_stopped = true;
         m.log.push("stop helix".into());
-        Ok(true)
+        Ok(())
     }
-    async fn start_helix(&mut self) -> Result<(), String> {
+    async fn start_helix(&mut self) -> Result<bool, String> {
         let mut m = self.m();
         m.helix_stopped = false;
         m.log.push("start helix".into());
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -965,7 +966,9 @@ async fn restored_settings_are_not_overwritten_by_the_running_helixscreen() {
     let (mut p, found, settings) = helix_with_newer_settings(t.path()).await;
     restore_all(&mut p, &found, false).await.unwrap();
     assert_eq!(p.read(&settings).unwrap(), b"dim 600");
-    assert_eq!(p.m().log.last().unwrap(), "start helix");
+    let m = p.m();
+    assert_eq!(m.log.first().unwrap(), "stop helix", "before Moonraker");
+    assert_eq!(m.log.last().unwrap(), "start helix");
 }
 
 #[tokio::test]
@@ -1653,7 +1656,12 @@ mod local_shell {
                 std::env::var("PATH").unwrap_or_default()
             );
             let cmd = match &self.0.proc {
-                Some(p) => cmd.replace("'/proc'", &format!("'{}'", p.display())),
+                Some(p) => cmd
+                    .replace("'/proc'", &format!("'{}'", p.display()))
+                    .replace(
+                        " /proc/[0-9]*/comm",
+                        &format!(" {}/[0-9]*/comm", p.display()),
+                    ),
                 None => cmd.into(),
             };
             let mut child = std::process::Command::new("sh")
@@ -2916,6 +2924,62 @@ mod local_shell {
             .join(format!("moonraker-sql.db{BEFORE_RESTORE}"))
             .exists());
         assert!(r.state().moonraker_stopped.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_restore_reopened_after_a_crash_starts_helixscreen_and_leaves_a_running_one_alone() {
+        for stopped in [true, false] {
+            let lab = Lab::new();
+            let proc = lab.ssh.proc.as_ref().unwrap().join("900");
+            let away = proc.with_file_name("helix-stopped");
+            std::fs::create_dir(&proc).unwrap();
+            std::fs::write(proc.join("comm"), "helix-screen\n").unwrap();
+            let log = lab.printer.join("helix.log");
+            let mv = |from: &Path, to: &Path| format!("mv '{}' '{}'", from.display(), to.display());
+            let restore = json!([
+                {"type": "ssh_login", "logins": [{"user": "root", "password": "pw"}]},
+                {"type": "restore_backup", "moonraker": lab.service(), "commits": true, "helix": {
+                    "installed": [lab.printer.join("config/printer.cfg")],
+                    "service": {
+                        "stop": mv(&proc, &away),
+                        "start": format!("echo start >> '{}'; {}", log.display(), mv(&away, &proc)),
+                    },
+                }},
+            ]);
+            let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));
+            backup_prompt(&settle(&mut r, None).await);
+            settle(&mut r, Some(answer("computer", "all", None, false))).await;
+            let mut r = lab.runner(restore.clone(), Disk(vec![]));
+            let ev = settle(&mut r, None).await;
+            let Event::NeedInput(Prompt::ChooseBackup { backups }) = &ev else {
+                panic!("{ev:?}")
+            };
+            let mut input = Some(Input::Choice(backups[0].value.clone()));
+            for _ in 0..10 {
+                if r.state().helix_stopped.is_some() && proc.exists() != stopped {
+                    break;
+                }
+                r.advance(input.take()).await;
+            }
+            assert_eq!(proc.exists(), !stopped, "the crash is at the wrong moment");
+            let saved = serde_json::to_string(r.state()).unwrap();
+            drop(r);
+
+            let state: RunState = serde_json::from_str(&saved).unwrap();
+            let mut r = lab.runner_from(restore, Disk(vec![]), state);
+            for _ in 0..3 {
+                if r.state().helix_stopped.is_none() {
+                    break;
+                }
+                r.advance(None).await;
+            }
+            assert!(proc.exists(), "HelixScreen stayed stopped");
+            assert_eq!(
+                log.exists(),
+                stopped,
+                "a running HelixScreen is not started twice"
+            );
+        }
     }
 
     #[tokio::test]

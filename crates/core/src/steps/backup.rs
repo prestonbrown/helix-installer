@@ -115,9 +115,13 @@ async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
 const MOONRAKER_START_TRIES: u32 = 45;
 const MOONRAKER_START_POLL: Duration = Duration::from_secs(2);
 const HELIX_STOP_TRIES: u32 = 10;
-const HELIX_STOP_POLL: Duration = Duration::from_secs(1);
-/// Prints `yes` while HelixScreen runs, in a mod's chroot or not.
-const HELIX_RUNS: &str = "grep -qsx helix-screen /proc/[0-9]*/comm && echo yes || echo no";
+/// On some printers the start waits up to two minutes for Moonraker first.
+const HELIX_START_TRIES: u32 = 130;
+const HELIX_POLL: Duration = Duration::from_secs(1);
+/// Prints `yes` while HelixScreen runs, in a mod's chroot or not. HelixScreen 1.0 also runs as
+/// helix-screen-fbdev or helix-screen-egl; the kernel keeps 15 characters of a name.
+const HELIX_RUNS: &str = "grep -qsx -e helix-screen -e helix-screen-fb -e helix-screen-eg \
+                          /proc/[0-9]*/comm && echo yes || echo no";
 
 /// The answer to `Prompt::Backup`.
 #[derive(Debug, Clone, Deserialize)]
@@ -885,21 +889,24 @@ impl PrinterFs for SshFs<'_, '_> {
         Err("Moonraker did not answer after it was started".into())
     }
 
-    async fn stop_helix(&mut self) -> Result<bool, String> {
-        let Some(service) = self.helix.clone() else {
-            return Ok(false);
-        };
-        if !self.helix_runs().await? {
+    async fn helix_runs(&mut self) -> Result<bool, String> {
+        if self.helix.is_none() {
             return Ok(false);
         }
+        self.sh(HELIX_RUNS, SHORT).await.map(|o| o.trim() == "yes")
+    }
+
+    async fn stop_helix(&mut self) -> Result<(), String> {
+        let Some(service) = self.helix.clone() else {
+            return Ok(());
+        };
         let out = self.exec_as_root(&service.stop, SHORT).await?;
         for _ in 0..HELIX_STOP_TRIES {
             if !self.helix_runs().await? {
-                self.ctx
-                    .log("HelixScreen is stopped while its settings are written back");
-                return Ok(true);
+                self.ctx.log("HelixScreen is stopped for the restore");
+                return Ok(());
             }
-            self.ctx.env.clock.sleep(HELIX_STOP_POLL).await;
+            self.ctx.env.clock.sleep(HELIX_POLL).await;
         }
         Err(format!(
             "it still runs after its stop command (exit {}: {})",
@@ -908,26 +915,31 @@ impl PrinterFs for SshFs<'_, '_> {
         ))
     }
 
-    async fn start_helix(&mut self) -> Result<(), String> {
+    async fn start_helix(&mut self) -> Result<bool, String> {
         let Some(service) = self.helix.clone() else {
-            return Ok(());
+            return Ok(true);
         };
-        // Its screen keeps running, so it must not hold this command's output open.
+        // HelixScreen keeps running, so it must not hold this command's output open.
         let cmd = format!("({}) >/dev/null 2>&1 </dev/null", service.start);
         let out = self.exec_as_root(&cmd, SHORT).await?;
-        if out.exit != 0 {
-            return Err(format!("exit {}", out.exit));
+        // The exit code proves nothing either way: an init script exits 0 with nothing to
+        // start, and nonzero over a pid file it cannot write.
+        for _ in 0..HELIX_START_TRIES {
+            if self.helix_runs().await? {
+                self.ctx.log("HelixScreen was started again");
+                return Ok(true);
+            }
+            self.ctx.env.clock.sleep(HELIX_POLL).await;
         }
-        self.ctx.log("HelixScreen was started again");
-        Ok(())
+        self.ctx.log(format!(
+            "HelixScreen was started (exit {}) and is not running",
+            out.exit
+        ));
+        Ok(false)
     }
 }
 
 impl SshFs<'_, '_> {
-    async fn helix_runs(&mut self) -> Result<bool, String> {
-        self.sh(HELIX_RUNS, SHORT).await.map(|o| o.trim() == "yes")
-    }
-
     /// Runs `cmd` as root: as it is for a root login, else through sudo.
     async fn exec_as_root(&mut self, cmd: &str, wait: Duration) -> Result<ExecOutput, String> {
         // With no password to give, sudo needs none; a login that is not root still needs it.
@@ -1078,6 +1090,58 @@ fn hold_moonraker(
         }),
         _ => None,
     };
+}
+
+/// Starts HelixScreen that a restore no longer under way left stopped (the app closed, or the
+/// connection dropped): signs in if needed, then starts it. `None` when nothing was held.
+pub(crate) async fn restart_held_helix(
+    ctx: &mut StepCtx<'_>,
+    input: Option<Input>,
+) -> Option<StepOutcome> {
+    let start = ctx.helix_stopped.clone()?;
+    if let Some(ask) = ctx.need_login(input).await {
+        return Some(ask);
+    }
+    let sudo_password = match sudo_for(ctx).await {
+        Ok(pw) => pw,
+        Err(stop) => return Some(stop),
+    };
+    let spec = Spec {
+        parts: &[],
+        targets: &[],
+        printer_dir: None,
+        moonraker: None,
+        db_dir: None,
+        firmware: None,
+        helix: None,
+        leave_out: None,
+    };
+    let mut fs = SshFs::new(ctx, &spec, sudo_password);
+    fs.helix = Some(Service {
+        stop: String::new(),
+        start,
+    });
+    // The run may have ended between saving the hold and sending the stop.
+    let started = match fs.helix_runs().await {
+        Ok(true) => Ok(true),
+        Ok(false) => fs.start_helix().await,
+        Err(e) => Err(e),
+    };
+    drop(fs);
+    match started {
+        Ok(runs) => {
+            *ctx.helix_stopped = None;
+            Some(StepOutcome::Progress {
+                title: "HelixScreen was left stopped; it was started again".into(),
+                detail: (!runs).then(|| backup::HELIX_NOT_BACK.into()),
+                fraction: None,
+            })
+        }
+        Err(e) => Some(StepOutcome::Failed {
+            reason: format!("HelixScreen is stopped on the printer and was not started again: {e}"),
+            help: Some("Try again, or restart the printer: HelixScreen starts with it.".into()),
+        }),
+    }
 }
 
 /// Starts Moonraker that a backup or restore no longer under way left stopped (the app closed,
@@ -2183,6 +2247,11 @@ async fn write_back(
         kept_db.clone(),
         job.db_undo(),
     );
+    *ctx.helix_stopped = spec
+        .helix
+        .and_then(|h| h.service.as_ref())
+        .filter(|_| job.holds_helix())
+        .map(|s| s.start.clone());
     match ticked {
         Ok(Some((fraction, detail))) => {
             ctx.live.amount(Some(job.amount()));

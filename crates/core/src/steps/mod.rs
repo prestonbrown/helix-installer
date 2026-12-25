@@ -166,6 +166,11 @@ impl Session {
         }
     }
 
+    /// A restore under way has HelixScreen stopped, or is about to stop it.
+    pub(crate) fn restore_holds_helix(&self) -> bool {
+        matches!(&self.backup, Some(backup::State::Restoring(job)) if job.holds_helix())
+    }
+
     /// A flash is erasing or writing the panel in the background.
     pub(crate) fn flash_running(&self) -> bool {
         self.flash.as_ref().is_some_and(serial_flash::Task::running)
@@ -220,6 +225,8 @@ pub struct StepCtx<'a> {
     pub(crate) session: &'a mut Session,
     /// Moonraker as a backup or restore left it (`RunState::moonraker_stopped`).
     pub(crate) moonraker_stopped: &'a mut Option<crate::run_state::MoonrakerHold>,
+    /// HelixScreen as a restore left it (`RunState::helix_stopped`).
+    pub(crate) helix_stopped: &'a mut Option<String>,
     /// The database names this run's first restore kept (`RunState::kept_db`).
     pub(crate) kept_db: &'a mut Vec<String>,
     /// What the run screen shows while this step runs; a long transfer reports into it.
@@ -478,6 +485,7 @@ pub(crate) struct Detached {
     finish_notes: Vec<FinishNote>,
     session: Session,
     moonraker_stopped: Option<crate::run_state::MoonrakerHold>,
+    helix_stopped: Option<String>,
     kept_db: Vec<String>,
     live: crate::busy::Live,
 }
@@ -515,6 +523,7 @@ impl Detached {
             finish_notes: &mut self.finish_notes,
             session: &mut self.session,
             moonraker_stopped: &mut self.moonraker_stopped,
+            helix_stopped: &mut self.helix_stopped,
             kept_db: &mut self.kept_db,
             live: &self.live,
         }
