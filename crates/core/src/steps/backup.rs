@@ -114,6 +114,10 @@ async fn check_not_printing(ctx: &mut StepCtx<'_>) -> Result<(), String> {
 /// How long Moonraker may take to answer after it is started.
 const MOONRAKER_START_TRIES: u32 = 45;
 const MOONRAKER_START_POLL: Duration = Duration::from_secs(2);
+const HELIX_STOP_TRIES: u32 = 10;
+const HELIX_STOP_POLL: Duration = Duration::from_secs(1);
+/// Prints `yes` while HelixScreen runs, in a mod's chroot or not.
+const HELIX_RUNS: &str = "grep -qsx helix-screen /proc/[0-9]*/comm && echo yes || echo no";
 
 /// The answer to `Prompt::Backup`.
 #[derive(Debug, Clone, Deserialize)]
@@ -202,6 +206,7 @@ pub struct Spec<'s> {
 pub(crate) struct SshFs<'c, 'a> {
     ctx: &'c mut StepCtx<'a>,
     service: Option<Service>,
+    helix: Option<Service>,
     /// The recipe's word on where the database is.
     db_dir: Option<String>,
     /// The database folder as the printer answered (`part_dir`).
@@ -215,6 +220,7 @@ impl<'c, 'a> SshFs<'c, 'a> {
         SshFs {
             ctx,
             service: spec.moonraker.cloned(),
+            helix: spec.helix.and_then(|h| h.service.clone()),
             db_dir: spec.db_dir.map(str::to_string),
             found_db: None,
             sudo_password,
@@ -878,9 +884,50 @@ impl PrinterFs for SshFs<'_, '_> {
         }
         Err("Moonraker did not answer after it was started".into())
     }
+
+    async fn stop_helix(&mut self) -> Result<bool, String> {
+        let Some(service) = self.helix.clone() else {
+            return Ok(false);
+        };
+        if !self.helix_runs().await? {
+            return Ok(false);
+        }
+        let out = self.exec_as_root(&service.stop, SHORT).await?;
+        for _ in 0..HELIX_STOP_TRIES {
+            if !self.helix_runs().await? {
+                self.ctx
+                    .log("HelixScreen is stopped while its settings are written back");
+                return Ok(true);
+            }
+            self.ctx.env.clock.sleep(HELIX_STOP_POLL).await;
+        }
+        Err(format!(
+            "it still runs after its stop command (exit {}: {})",
+            out.exit,
+            out.stderr.trim()
+        ))
+    }
+
+    async fn start_helix(&mut self) -> Result<(), String> {
+        let Some(service) = self.helix.clone() else {
+            return Ok(());
+        };
+        // Its screen keeps running, so it must not hold this command's output open.
+        let cmd = format!("({}) >/dev/null 2>&1 </dev/null", service.start);
+        let out = self.exec_as_root(&cmd, SHORT).await?;
+        if out.exit != 0 {
+            return Err(format!("exit {}", out.exit));
+        }
+        self.ctx.log("HelixScreen was started again");
+        Ok(())
+    }
 }
 
 impl SshFs<'_, '_> {
+    async fn helix_runs(&mut self) -> Result<bool, String> {
+        self.sh(HELIX_RUNS, SHORT).await.map(|o| o.trim() == "yes")
+    }
+
     /// Runs `cmd` as root: as it is for a root login, else through sudo.
     async fn exec_as_root(&mut self, cmd: &str, wait: Duration) -> Result<ExecOutput, String> {
         // With no password to give, sudo needs none; a login that is not root still needs it.

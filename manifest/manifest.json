@@ -1565,7 +1565,11 @@
         "helix": {
           "installed": [
             "/etc/systemd/system/helixscreen.service"
-          ]
+          ],
+          "service": {
+            "stop": "systemctl stop helixscreen",
+            "start": "systemctl start helixscreen"
+          }
         }
       }
     ],
@@ -1718,6 +1722,10 @@
             "mod_data/helixscreen/config/sounds",
             "mod_data/helixscreen/config/icons"
           ],
+          "service": {
+            "stop": "cd /data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /data/.mod/.forge-x \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
+            "start": "cd /data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /data/.mod/.forge-x \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
+          },
           "screen": {
             "file": "mod_data/variables.cfg",
             "line": "display = 'HEADLESS'",
@@ -1783,7 +1791,11 @@
         "helix": {
           "installed": [
             "/etc/init.d/helixscreen"
-          ]
+          ],
+          "service": {
+            "stop": "/etc/init.d/helixscreen stop",
+            "start": "/etc/init.d/helixscreen start"
+          }
         }
       }
     ],
@@ -1810,6 +1822,10 @@
           "installed": [
             "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
           ],
+          "service": {
+            "stop": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
+            "start": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
+          },
           "screen": {
             "file": "mod_data/variables.cfg",
             "line": "helix = 1",

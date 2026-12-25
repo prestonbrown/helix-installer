@@ -252,6 +252,15 @@ fn lint_restore_knows_helix(m: &Manifest, err: &mut impl FnMut(&str, String)) {
                     .into(),
             );
         }
+        let unheld = |s: &Step| matches!(s, Step::RestoreBackup { helix: Some(h), .. } if h.service.is_none());
+        if steps.iter().any(unheld) {
+            err(
+                name,
+                "restore_backup has no helix.service, so a running HelixScreen would write its \
+                 settings over the restored ones"
+                    .into(),
+            );
+        }
     }
 }
 

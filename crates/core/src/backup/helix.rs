@@ -2,7 +2,7 @@
 
 use super::{
     join, left_out_of, sha256_bytes, tempfile_path, FileRecord, Found, Part, Place, PrinterFs,
-    Write,
+    Service, Write,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,10 @@ pub struct HelixFiles {
     /// while HelixScreen is installed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<String>,
+    /// How to stop and start HelixScreen. A running HelixScreen writes its settings from memory,
+    /// over any that are put back beneath it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSetting>,
 }

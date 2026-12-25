@@ -206,6 +206,12 @@ pub trait PrinterFs: Send {
     async fn may_stop_moonraker(&mut self) -> Result<(), String> {
         Ok(())
     }
+
+    /// Stops HelixScreen by the recipe's own command and waits until it is gone. False, with
+    /// nothing sent, when it is not running or the recipe has no command.
+    async fn stop_helix(&mut self) -> Result<bool, String>;
+    /// Starts HelixScreen again after `stop_helix`.
+    async fn start_helix(&mut self) -> Result<(), String>;
 }
 
 /// Free space in a folder on this computer.
@@ -1547,6 +1553,16 @@ pub async fn undo_db(fs: &mut dyn PrinterFs, undo: &DbUndo) -> Result<(), String
     Ok(())
 }
 
+/// HelixScreen during a restore: stopped before the first config file is written, so it cannot
+/// write its settings from memory over the restored ones, and started after the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HelixHold {
+    Untouched,
+    Stopped,
+    /// It was not running, or runs again: nothing to start.
+    Released,
+}
+
 /// A restore being written, one batch of files per `tick`. The database goes first, with
 /// Moonraker stopped only until it is written and checked; a restore that stops before then
 /// puts the database back as it was before Moonraker starts again.
@@ -1563,6 +1579,8 @@ pub struct RestoreJob {
     rolled_back: bool,
     /// Moonraker could not be stopped, so the restore ended before it changed anything.
     stop_failed: bool,
+    /// HelixScreen, while the config is written.
+    helix: HelixHold,
     next: usize,
     pub bytes_done: u64,
     pub bytes_total: u64,
@@ -1583,6 +1601,7 @@ impl RestoreJob {
             db_checked: 0,
             rolled_back: false,
             stop_failed: false,
+            helix: HelixHold::Untouched,
             next: 0,
             bytes_done: 0,
             bytes_total,
@@ -1690,7 +1709,21 @@ impl RestoreJob {
                 self.rolled_back = true;
             }
         }
-        Err(release_after_error(fs, &mut self.moonraker, e).await)
+        let e = release_after_error(fs, &mut self.moonraker, e).await;
+        Err(match self.release_helix(fs).await {
+            Ok(()) => e,
+            Err(again) => format!("{e}; {again}"),
+        })
+    }
+
+    async fn release_helix(&mut self, fs: &mut dyn PrinterFs) -> Result<(), String> {
+        if self.helix == HelixHold::Stopped {
+            fs.start_helix()
+                .await
+                .map_err(|e| format!("HelixScreen could not be started again: {e}"))?;
+            self.helix = HelixHold::Released;
+        }
+        Ok(())
     }
 
     /// How far the restore has got: bytes, or files when the files hold none.
@@ -1743,6 +1776,17 @@ impl RestoreJob {
         let mut files = 0usize;
         while self.next < self.plan.writes.len() && moved < TICK_BYTES && files < TICK_FILES {
             let w = self.plan.writes[self.next].clone();
+            if w.part == Part::Config && self.helix == HelixHold::Untouched {
+                // From here the stop may take effect even when it reports an error.
+                self.helix = HelixHold::Stopped;
+                let was_running = fs
+                    .stop_helix()
+                    .await
+                    .map_err(|e| format!("HelixScreen could not be stopped: {e}"))?;
+                if !was_running {
+                    self.helix = HelixHold::Released;
+                }
+            }
             if self.keep_newer && self.plan.conflicts.iter().any(|c| c.path == w.to) {
                 self.kept += 1;
             } else {
@@ -1776,6 +1820,7 @@ impl RestoreJob {
         if self.next < self.plan.writes.len() {
             return Ok(Some(self.progress()));
         }
+        self.release_helix(fs).await?;
         Ok(None)
     }
 }

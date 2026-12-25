@@ -44,6 +44,9 @@ struct Mem {
     /// A path prefix that resolves to another (a symlink).
     links: Vec<(String, String)>,
     running: bool,
+    /// The settings a running HelixScreen has in memory, by the file it keeps them in.
+    helix: Option<(String, Vec<u8>)>,
+    helix_stopped: bool,
     /// What happened, in order: "stop", "start", "read <path>", "write <path>".
     log: Vec<String>,
     /// Reads fail from this many onwards.
@@ -212,6 +215,10 @@ impl PrinterFs for MemPrinter {
             "write {path}{}",
             if running { " (moonraker running)" } else { "" }
         ));
+        let bytes = match &m.helix {
+            Some((settings, memory)) if settings == path && !m.helix_stopped => memory.clone(),
+            _ => bytes,
+        };
         m.files.insert(path.into(), (bytes, 1_000));
         Ok(())
     }
@@ -279,6 +286,21 @@ impl PrinterFs for MemPrinter {
         }
         m.running = run;
         m.log.push(if run { "start" } else { "stop" }.into());
+        Ok(())
+    }
+    async fn stop_helix(&mut self) -> Result<bool, String> {
+        let mut m = self.m();
+        if m.helix.is_none() {
+            return Ok(false);
+        }
+        m.helix_stopped = true;
+        m.log.push("stop helix".into());
+        Ok(true)
+    }
+    async fn start_helix(&mut self) -> Result<(), String> {
+        let mut m = self.m();
+        m.helix_stopped = false;
+        m.log.push("start helix".into());
         Ok(())
     }
 }
@@ -920,6 +942,40 @@ async fn a_restore_puts_back_helixscreens_settings_and_never_its_program() {
             assert_eq!(now(&record), "of 1.1.5");
         }
     }
+}
+
+/// A printer whose running HelixScreen has other settings in memory than its backup holds.
+async fn helix_with_newer_settings(dir: &std::path::Path) -> (MemPrinter, Found, String) {
+    let settings = format!("{CFG}/helixscreen/settings.json");
+    let mut p = MemPrinter::new();
+    p.put(&settings, b"dim 600", 100);
+    let found = back_up(&mut p, Place::Host(dir.into()), Scope::All)
+        .await
+        .unwrap();
+    p.put(&settings, b"dim 601", 200);
+    p.put(&format!("{CFG}/printer.cfg"), b"changed", 200);
+    p.m().helix = Some((settings.clone(), b"dim 601".to_vec()));
+    p.m().log.clear();
+    (p, found, settings)
+}
+
+#[tokio::test]
+async fn restored_settings_are_not_overwritten_by_the_running_helixscreen() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, found, settings) = helix_with_newer_settings(t.path()).await;
+    restore_all(&mut p, &found, false).await.unwrap();
+    assert_eq!(p.read(&settings).unwrap(), b"dim 600");
+    assert_eq!(p.m().log.last().unwrap(), "start helix");
+}
+
+#[tokio::test]
+async fn a_restore_that_fails_in_the_config_starts_helixscreen_again() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, found, settings) = helix_with_newer_settings(t.path()).await;
+    p.m().fail_write = Some(settings);
+    restore_all(&mut p, &found, false).await.unwrap_err();
+    assert!(!p.m().helix_stopped);
+    assert_eq!(p.m().log.last().unwrap(), "start helix");
 }
 
 /// Without HelixScreen its update entry stays out of the Moonraker config, in whichever file
