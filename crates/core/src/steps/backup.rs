@@ -1742,6 +1742,11 @@ fn choose_prompt(list: &[Found], ctx: &StepCtx<'_>, firmware: Option<&str>) -> P
     }
 }
 
+/// "1 file", "3 newer files".
+fn files(n: u64, kind: &str) -> String {
+    format!("{n} {kind}file{}", if n == 1 { "" } else { "s" })
+}
+
 fn conflict_prompt(plan: &RestorePlan) -> Prompt {
     let n = plan.conflicts.len();
     let names: Vec<&str> = plan
@@ -1755,11 +1760,7 @@ fn conflict_prompt(plan: &RestorePlan) -> Prompt {
     } else {
         String::new()
     };
-    let (files, are) = if n == 1 {
-        ("1 file".to_string(), "is")
-    } else {
-        (format!("{n} files"), "are")
-    };
+    let (files, are) = (files(n as u64, ""), if n == 1 { "is" } else { "are" });
     Prompt::Ask {
         question: format!(
             "{files} on the printer {are} newer than in the backup: {}{more}. Keep the \
@@ -2211,11 +2212,11 @@ async fn write_back(
                     on_printer: false,
                 });
             }
-            let mut text = format!("The backup was written back: {} files", job.written);
+            let mut text = format!("The backup was written back: {}", files(job.written, ""));
             if job.kept > 0 {
                 text.push_str(&format!(
-                    ", {} newer files on the printer kept as they were",
-                    job.kept
+                    ", {} on the printer kept unchanged",
+                    files(job.kept, "newer ")
                 ));
             }
             if let Some(first) = ctx.kept_db.first() {
