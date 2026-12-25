@@ -275,7 +275,10 @@ async function startFrom(text) {
 }
 
 async function signIn() {
-  await type((await find("//label[span='User name']/input"))[0], USER);
+  // The screen's text can outlive its form for a moment while the app signs in.
+  const user = await find("//label[span='User name']/input");
+  if (user.length === 0) return sleep(250);
+  await type(user[0], USER);
   if (USE_KEY) {
     const box = await find("//label[contains(.,'Use my SSH key')]/input");
     if (box.length !== 1) fail("the sign-in screen offers no SSH key");
@@ -283,8 +286,10 @@ async function signIn() {
     await shot("login");
     const phrase = await find("//label[span='Key passphrase']/input");
     if (phrase.length) await type(phrase[0], "");
+    const submit = await find("//button[@type='submit']");
+    if (submit.length === 0) return;
     log(`signing in as ${USER} with the SSH key`);
-    await click((await find("//button[@type='submit']"))[0]);
+    await click(submit[0]);
     return;
   }
   await shot("login");
