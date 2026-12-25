@@ -3,11 +3,12 @@
     "generic_klipper": {
       "recipes": [
         "generic_update_board",
-        "generic_update"
+        "generic_update",
+        "generic_install_board"
       ],
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-20",
+        "date": "2026-12-25",
         "firmware": "",
         "runs": [
           {
@@ -41,9 +42,22 @@
             "helixscreen": "dev build reporting v1.0.0 -> v1.1.0-beta.10",
             "recipe": "generic_update_board",
             "behavior_sha256": "ed54c7dce086cdcb3533d6e233955c87487895dce9785553e2e1ed2bba91fd4b"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Voron 2.4, BTT CB1, user login with SSH key",
+            "firmware": "Kalico on Armbian 26.8.1 trixie, bigtreetech-cb1",
+            "helixscreen": "none (after generic_remove) -> v1.2.0-beta.3 (installer 9929a45, staging list)",
+            "recipe": "generic_install_board",
+            "behavior_sha256": "fef3b02b89047b864097ff2a11bcfa9899d23d5643bae9455f11a2bd455f3c66"
           }
         ]
-      }
+      },
+      "tasks": [
+        "remove",
+        "restore_backup",
+        "backup"
+      ]
     },
     "qidi": {
       "recipes": [

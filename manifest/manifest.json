@@ -60,6 +60,22 @@
         },
         {
           "when": {
+            "state": "modded:moonraker",
+            "cpu_arch": "aarch64",
+            "cpu_model": ""
+          },
+          "recipe": "generic_install_board"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "cpu_arch": "armv7l",
+            "cpu_model": ""
+          },
+          "recipe": "generic_install_board"
+        },
+        {
+          "when": {
             "state": "helix",
             "cpu_arch": "aarch64"
           },
@@ -79,9 +95,15 @@
         "doc": "https://helixscreen.org/guide/install-generic/"
       },
       "last_resort": true,
+      "remove": "generic_remove",
+      "restores_to": {
+        "generic_remove": "the screen it had before HelixScreen"
+      },
+      "restore_backup": "generic_restore_backup",
+      "backup": "generic_backup",
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-20",
+        "date": "2026-12-25",
         "firmware": "",
         "runs": [
           {
@@ -115,6 +137,14 @@
             "helixscreen": "dev build reporting v1.0.0 -> v1.1.0-beta.10",
             "recipe": "generic_update_board",
             "behavior_sha256": "ed54c7dce086cdcb3533d6e233955c87487895dce9785553e2e1ed2bba91fd4b"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Voron 2.4, BTT CB1, user login with SSH key",
+            "firmware": "Kalico on Armbian 26.8.1 trixie, bigtreetech-cb1",
+            "helixscreen": "none (after generic_remove) -> v1.2.0-beta.3 (installer 9929a45, staging list)",
+            "recipe": "generic_install_board",
+            "behavior_sha256": "fef3b02b89047b864097ff2a11bcfa9899d23d5643bae9455f11a2bd455f3c66"
           }
         ]
       }
@@ -1333,6 +1363,52 @@
         "commits": true
       }
     ],
+    "generic_install_board": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "b=$(. /etc/armbian-release 2>/dev/null; echo \"$BOARD\"); [ -n \"$b\" ] || b=$(timeout 5 tr -d '\\0' < /proc/device-tree/model 2>/dev/null); case \"$b\" in bigtreetech-cb1|bigtreetech-cb2|orangepi*|rock*|radxa*|\"Raspberry Pi\"*|BigTreeTech*|\"Xunlong Orange Pi\"*|Radxa*) echo yes;; *) echo no;; esac",
+        "fact": "board_ok"
+      },
+      {
+        "type": "require",
+        "fact": "board_ok",
+        "equals": "true",
+        "reason": "The installer does not recognize this computer's board, so it will not guess which HelixScreen build it needs. The manual install guide covers other boards.",
+        "doc": "https://helixscreen.org/installation/"
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-generic/"
+      }
+    ],
     "generic_update_board": [
       {
         "type": "ssh_login",
@@ -1783,6 +1859,40 @@
         "commits": true
       }
     ],
+    "generic_remove": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "uninstall": true,
+        "commits": true
+      }
+    ],
     "k1_remove": [
       {
         "type": "info",
@@ -1928,6 +2038,31 @@
         "message": "The printer is restarting so its screen starts. Do not power off the printer.",
         "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5m/",
         "expected_s": 240
+      }
+    ],
+    "generic_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        },
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/systemd/system/helixscreen.service"
+          ],
+          "service": {
+            "stop": "systemctl stop helixscreen",
+            "start": "systemctl start helixscreen"
+          }
+        }
       }
     ],
     "qidi_restore_backup": [
@@ -2331,6 +2466,29 @@
           "paths": [
             "mod"
           ]
+        }
+      }
+    ],
+    "generic_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
         }
       }
     ],
