@@ -549,16 +549,6 @@
           "recipe": "ad5m_remove"
         }
       ],
-      "restore_backup": [
-        {
-          "when": {
-            "os_distribution": {
-              "prefix": "Forge-X"
-            }
-          },
-          "recipe": "ad5m_restore_backup"
-        }
-      ],
       "backup": [
         {
           "when": {
@@ -707,7 +697,6 @@
       },
       "restore": "cc1_restore",
       "remove": "cc1_remove",
-      "restore_backup": "cc1_restore_backup",
       "backup": "cc1_backup",
       "restores_to": {
         "cc1_remove": "the screen COSMOS chooses"
@@ -2186,133 +2175,6 @@
         "type": "moonraker_gcode",
         "script": "DISPLAY_ON",
         "commits": true
-      }
-    ],
-    "ad5m_restore_backup": [
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "restore_backup",
-        "moonraker": {
-          "stop": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
-          "start": "chroot /data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        },
-        "db_dir": "/opt/config/mod_data/database",
-        "commits": true,
-        "firmware": "Forge-X",
-        "helix": {
-          "installed": [
-            "/etc/init.d/S80helixscreen",
-            "/etc/init.d/S90helixscreen",
-            "/etc/init.d/S99helixscreen",
-            "/etc/init.d/helixscreen",
-            "/opt/config/mod_data/helixscreen_payload_root"
-          ],
-          "payload": [
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "settings": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
-          ],
-          "service": {
-            "stop": "cd /data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /data/.mod/.forge-x \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
-            "start": "cd /data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /data/.mod/.forge-x \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
-          },
-          "screen": {
-            "file": "mod_data/variables.cfg",
-            "line": "display = 'HEADLESS'",
-            "lines": [
-              {
-                "file": "mod_data/variables.cfg",
-                "starts": [
-                  "display =",
-                  "display_off ="
-                ]
-              },
-              {
-                "file": "printer.cfg",
-                "starts": [
-                  "[include ./mod/config/stock.cfg]",
-                  "[include ./mod/config/feather.cfg]",
-                  "[include ./mod/config/guppy.cfg]",
-                  "[include ./mod/config/headless.cfg]",
-                  "[include ./mod/mod.cfg]",
-                  "[include ./mod/display_off.cfg]"
-                ]
-              }
-            ]
-          }
-        },
-        "leave_out": {
-          "paths": [
-            "mod",
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "keep": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
-          ]
-        }
-      }
-    ],
-    "cc1_restore_backup": [
-      {
-        "type": "ssh_login",
-        "logins": [],
-        "ask_if_failed": true,
-        "password_hint": "the password your COSMOS image uses for root"
-      },
-      {
-        "type": "restore_backup",
-        "moonraker": {
-          "stop": "/etc/init.d/moonraker stop",
-          "start": "/etc/init.d/moonraker start"
-        },
-        "commits": true,
-        "helix": {
-          "installed": [
-            "/etc/init.d/helixscreen"
-          ],
-          "service": {
-            "stop": "/etc/init.d/helixscreen stop",
-            "start": "/etc/init.d/helixscreen start"
-          }
-        }
       }
     ],
     "ad5x_forgex_restore_backup": [

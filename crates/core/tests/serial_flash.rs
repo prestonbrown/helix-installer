@@ -1031,20 +1031,13 @@ async fn the_published_list_updates_a_k_touch_that_runs_helixscreen() {
 }
 
 #[tokio::test]
-async fn the_published_list_refuses_a_k_touch_on_btt_firmware_without_writing() {
+async fn the_published_list_installs_on_a_k_touch_on_btt_firmware() {
     let rig = Rig::new();
     let mut r = published_runner(&rig);
     let t = drive(&mut r).await;
-    match &t.end {
-        Event::Refused { reason, doc, .. } => {
-            assert!(reason.contains("not installed"), "{reason}");
-            assert_eq!(doc, DOC);
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-    assert!(rig.serial.writes().is_empty());
-    assert_eq!(rig.serial.erases(), 0);
-    assert!(!r.state().committed);
+    assert!(matches!(t.end, Event::Done), "{:?}", t.end);
+    assert_eq!(r.state().recipe_id, "ktouch_install");
+    assert!(!rig.serial.writes().is_empty());
 }
 
 #[tokio::test]

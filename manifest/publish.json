@@ -244,9 +244,6 @@
         "remove": [
           "ad5m_remove"
         ],
-        "restore_backup": [
-          "ad5m_restore_backup"
-        ],
         "backup": [
           "ad5m_backup"
         ]
@@ -265,7 +262,6 @@
       ],
       "tasks": [
         "remove",
-        "restore_backup",
         "backup"
       ],
       "verified": {
@@ -370,6 +366,7 @@
     "Each verified run records the behavior_sha256 (manifest-lint --digests) of the recipe as it ran, at the installer commit the run used. A recipe whose behavior changed since is listed in awaiting_rerun: CI lints it, the signing lint refuses it.",
     "Restore recipes are published unverified: the lint requires one per printer, and no app path reaches them yet.",
     "An AD5M Pro identifies as ad5m: the identify rules and the update recipe are the same, so ad5m_pro is not published.",
-    "Tasks (remove, restore_backup, backup) are published only where a hardware run covers the recipe at its current digest; those runs are recorded in the installer lab reports, since a verified run names only an offered recipe."
+    "Tasks (remove, restore_backup, backup) are published only where a hardware run covers the recipe at its current digest; those runs are recorded in the installer lab reports, since a verified run names only an offered recipe.",
+    "The restore recipes now stop and start HelixScreen, and no hardware run covers that on elegoo_cc1, ad5m or qidi yet. It is withheld for elegoo_cc1 and ad5m; qidi keeps it, because its update leaves backups on the printer that need a way back, and awaits a rerun."
   ]
 }
