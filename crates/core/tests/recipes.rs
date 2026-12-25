@@ -3521,15 +3521,14 @@ fn every_fleet_printer_gets_its_verified_route_or_its_refusal_from_the_published
             "ad5m_forgex",
             recipe("ad5m", modded(), "ad5m_forgex_update"),
         ),
+        (
+            "ad5x_forgex",
+            recipe("ad5x_forgex", helix("v1.0.0"), "ad5x_forgex_update"),
+        ),
         ("qidi_box", recipe("qidi", modded(), "qidi_update")),
     ] {
         assert_eq!(identify(&m, &fleet(host)), want, "{host}");
     }
-    refused_with(
-        &identify(&m, &fleet("ad5x_forgex")),
-        "ad5x_forgex",
-        "https://helixscreen.org/guide/install-ad5x/",
-    );
 }
 
 #[test]

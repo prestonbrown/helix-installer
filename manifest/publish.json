@@ -176,7 +176,38 @@
       "refuse": true
     },
     "ad5x_forgex": {
-      "refuse": true
+      "recipes": [
+        "ad5x_forgex_update",
+        "ad5x_forgex_install"
+      ],
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-25",
+        "firmware": "Forge-X 1.4.2",
+        "runs": [
+          {
+            "date": "2026-12-25",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "Forge-X 1.4.2",
+            "helixscreen": "v1.1.0-rc.3 -> v1.2.0-beta.3 (installer 45879ca, staging list)",
+            "recipe": "ad5x_forgex_update",
+            "behavior_sha256": "308bc97ad365e1320befc28e66813ff26001d6ba70485ed4f8afa6fb6a71c4e3"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "Forge-X 1.4.2",
+            "helixscreen": "none (after ad5x_forgex_remove) -> v1.1.6 (installer 45879ca, staging list)",
+            "recipe": "ad5x_forgex_install",
+            "behavior_sha256": "1169c041ef137eef6a1b2746bc0a7215fee232507b695fdec65e1f5378cc4fcf"
+          }
+        ]
+      },
+      "tasks": [
+        "remove",
+        "restore_backup",
+        "backup"
+      ]
     },
     "ad5x_forgex_no_ifs": {},
     "ad5m": {
