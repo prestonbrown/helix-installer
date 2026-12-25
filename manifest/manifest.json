@@ -176,7 +176,7 @@
           "when": {
             "state": "modded:moonraker"
           },
-          "recipe": "qidi_update"
+          "recipe": "qidi_install"
         }
       ],
       "restore": "qidi_restore",
@@ -184,11 +184,15 @@
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-qidi/"
       },
+      "remove": "qidi_remove",
+      "restores_to": {
+        "qidi_remove": "QIDI's own screen"
+      },
       "restore_backup": "qidi_restore_backup",
       "backup": "qidi_backup",
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-20",
+        "date": "2026-12-25",
         "firmware": "01.01.02.01",
         "runs": [
           {
@@ -206,6 +210,14 @@
             "helixscreen": "v1.1.0-beta.9 -> v1.1.0-beta.10 (installer f6e5e19, published list)",
             "recipe": "qidi_update",
             "behavior_sha256": "e67346f3724214fd25ff4bc37d2a508755708bfe0cef32b1e1f9d91013251a4c"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "QIDI Q2, factory login",
+            "firmware": "QD_Q2_01.01.02.01",
+            "helixscreen": "none (after qidi_remove) -> v1.2.0-beta.3 (installer edefb79, staging list)",
+            "recipe": "qidi_install",
+            "behavior_sha256": "3c72c4a6c4a4a9c4ea3b403c5fc33fb0384bdbecf5e27bfe9e06fd344f219fe4"
           }
         ]
       }
@@ -964,6 +976,48 @@
         },
         "uninstall": true,
         "commits": true
+      }
+    ],
+    "qidi_install": [
+      {
+        "type": "info",
+        "text": "HelixScreen replaces QIDI's own screen program. While HelixScreen runs, QIDI Studio cannot see the QIDI Box or send prints to this printer, QIDI cloud is unavailable, and filament changes made for the Box do not stick. Prints can still be sent through Moonraker (Fluidd, Mainsail or a slicer's Klipper connection). Removing HelixScreen later brings all of this back."
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "probe",
+        "ssh": "test -e /etc/systemd/system/helixscreen.service && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
+        "type": "helix_install",
+        "platform": "pi",
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": "pi",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-qidi/"
       }
     ],
     "qidi_update": [
@@ -1889,6 +1943,44 @@
             "armv7l": "pi32"
           }
         },
+        "uninstall": true,
+        "commits": true
+      }
+    ],
+    "qidi_remove": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "qidi",
+            "password": "qiditech"
+          },
+          {
+            "user": "mks",
+            "password": "makerbase"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer",
+          "printer"
+        ],
+        "printer_dir": ".helix_backups",
+        "moonraker": {
+          "stop": "systemctl stop moonraker",
+          "start": "systemctl start moonraker"
+        }
+      },
+      {
+        "type": "helix_install",
+        "platform": "pi",
         "uninstall": true,
         "commits": true
       }

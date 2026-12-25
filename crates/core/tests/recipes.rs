@@ -495,6 +495,7 @@ async fn qidi_install_warns_about_studio_then_falls_back_to_mks_with_sudo() {
     rig.ssh.set_fallback(|cmd| match cmd {
         "pidof helix-screen" => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
+        QIDI_HELIX_PROBE => out("no\n", 0),
         "sudo -n true" => out("", 1),
         _ => out("", 127),
     });
@@ -526,6 +527,7 @@ async fn qidi_install_tries_qidi_first() {
     rig.ssh.set_fallback(|cmd| match cmd {
         "pidof helix-screen" => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
+        QIDI_HELIX_PROBE => out("no\n", 0),
         "sudo -n true" => out("", 0),
         _ => out("", 127),
     });
@@ -543,6 +545,7 @@ async fn qidi_install_tries_qidi_first() {
 async fn a_qidi_refusing_both_logins_asks_for_one() {
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "root", "secret");
+    rig.ssh.on_command(QIDI_HELIX_PROBE, out("no\n", 0));
     rig.installer_succeeds("pi");
     let m = staging();
     let picked = identify(&m, &fleet("qidi_box"));
@@ -3514,8 +3517,8 @@ fn every_fleet_printer_gets_its_verified_route_or_its_refusal_from_the_published
             "cb1_voron",
             recipe("generic_klipper", helix("v1.0.0"), "generic_update_board"),
         ),
-        // Moonraker does not always see HelixScreen on the K2, the Forge-X AD5M or a QIDI: the
-        // update recipe finds it over SSH, or refuses.
+        // Moonraker does not always see HelixScreen on the K2 or the Forge-X AD5M: the update
+        // recipe finds it over SSH, or refuses. A QIDI's install finds it and becomes the update.
         ("k2_plus", recipe("k2", modded(), "k2_update")),
         (
             "ad5m_forgex",
@@ -3525,7 +3528,7 @@ fn every_fleet_printer_gets_its_verified_route_or_its_refusal_from_the_published
             "ad5x_forgex",
             recipe("ad5x_forgex", helix("v1.0.0"), "ad5x_forgex_update"),
         ),
-        ("qidi_box", recipe("qidi", modded(), "qidi_update")),
+        ("qidi_box", recipe("qidi", modded(), "qidi_install")),
     ] {
         assert_eq!(identify(&m, &fleet(host)), want, "{host}");
     }
@@ -3673,7 +3676,7 @@ fn qidi_rig(helix_there: bool) -> Rig {
 }
 
 #[tokio::test]
-async fn a_published_qidi_update_finds_helixscreen_over_ssh_or_refuses_before_any_change() {
+async fn a_published_qidi_install_becomes_the_update_when_helixscreen_is_there() {
     let m = published();
     let picked = identify(&m, &fleet("qidi_box"));
 
@@ -3683,20 +3686,15 @@ async fn a_published_qidi_update_finds_helixscreen_over_ssh_or_refuses_before_an
     let mut r = rig.runner(&m, &picked, fleet("qidi_box"));
     let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(r.state().recipe_id, "qidi_update");
     assert!(rig.installs()[0].0.ends_with("--progress --update"));
 
     let rig = qidi_rig(false);
     let mut r = rig.runner(&m, &picked, fleet("qidi_box"));
     let trace = drive(&mut r, next_only).await;
-    match &trace.end {
-        Event::Refused { reason, doc, .. } => {
-            assert!(reason.contains("not installed"), "{reason}");
-            assert_eq!(doc, "https://helixscreen.org/guide/install-qidi/");
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-    assert!(rig.installer_runs().is_empty());
-    assert!(!r.state().committed);
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(r.state().recipe_id, "qidi_install");
+    assert!(!rig.installs()[0].0.contains("--update"));
 }
 
 #[tokio::test]

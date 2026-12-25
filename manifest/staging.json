@@ -1120,6 +1120,11 @@
         "ask_if_failed": true
       },
       {
+        "type": "probe",
+        "ssh": "test -e /etc/systemd/system/helixscreen.service && echo yes || echo no",
+        "fact": "helix_installed"
+      },
+      {
         "type": "helix_install",
         "platform": "pi",
         "dry_run": true

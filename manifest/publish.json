@@ -61,11 +61,12 @@
     },
     "qidi": {
       "recipes": [
-        "qidi_update"
+        "qidi_update",
+        "qidi_install"
       ],
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-20",
+        "date": "2026-12-25",
         "firmware": "01.01.02.01",
         "runs": [
           {
@@ -83,15 +84,21 @@
             "helixscreen": "v1.1.0-beta.9 -> v1.1.0-beta.10 (installer f6e5e19, published list)",
             "recipe": "qidi_update",
             "behavior_sha256": "e67346f3724214fd25ff4bc37d2a508755708bfe0cef32b1e1f9d91013251a4c"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "QIDI Q2, factory login",
+            "firmware": "QD_Q2_01.01.02.01",
+            "helixscreen": "none (after qidi_remove) -> v1.2.0-beta.3 (installer edefb79, staging list)",
+            "recipe": "qidi_install",
+            "behavior_sha256": "3c72c4a6c4a4a9c4ea3b403c5fc33fb0384bdbecf5e27bfe9e06fd344f219fe4"
           }
         ]
       },
-      "route": {
-        "qidi_install": "qidi_update"
-      },
       "tasks": [
         "restore_backup",
-        "backup"
+        "backup",
+        "remove"
       ]
     },
     "k2_systemd_image": {
@@ -381,6 +388,6 @@
     "Restore recipes are published unverified: the lint requires one per printer, and no app path reaches them yet.",
     "An AD5M Pro identifies as ad5m: the identify rules and the update recipe are the same, so ad5m_pro is not published.",
     "Tasks (remove, restore_backup, backup) are published only where a hardware run covers the recipe at its current digest; those runs are recorded in the installer lab reports, since a verified run names only an offered recipe.",
-    "The restore recipes now stop and start HelixScreen, and no hardware run covers that on elegoo_cc1, ad5m or qidi yet. It is withheld for elegoo_cc1 and ad5m; qidi keeps it, because its update leaves backups on the printer that need a way back, and awaits a rerun."
+    "The restore recipes now stop and start HelixScreen. No hardware run covers that on elegoo_cc1 or ad5m yet, so restore_backup is withheld for both."
   ]
 }
