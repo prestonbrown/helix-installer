@@ -187,7 +187,7 @@ async function waitForPrinterBack(text) {
 
 async function pickPrinter() {
   let text = await waitFor("the printer search to finish", SEARCH_DONE, 90_000);
-  if (TASK !== "install") text = await waitForPrinterBack(text);
+  if (TASK !== "install" && !NETWORK) text = await waitForPrinterBack(text);
   if (!text.includes(HOST) && NETWORK) {
     await searchNetwork();
     text = await waitFor(
@@ -475,8 +475,9 @@ async function main() {
       const screen = await runScreen();
       if (!screen) fail(`the run screen closed; the screen shows:\n${await mainText()}`);
       const { text, heading } = screen;
-      if (text !== last && text.trim()) {
-        last = text;
+      const steady = text.replace(/\d+:\d\d so far|[\d.]+ [KMG]?B of [\d.]+ [KMG]?B/g, "");
+      if (steady !== last && text.trim()) {
+        last = steady;
         log(`screen:\n${text.replace(/^/gm, "  | ")}`);
         if (await find("//main//section[contains(@class,'done')]").then((d) => d.length > 0)) {
           await shot(`done-${slug(heading)}`);
@@ -528,6 +529,8 @@ async function main() {
           await pressPrimary("confirm", text);
         } else if (prompt === "ask") {
           await answer(heading, text);
+        } else if (/\d+:\d\d so far/.test(text)) {
+          await shot(`running-${slug(text)}`);
         } else if (/Getting (the install )?ready|\nWaiting \d/.test(text)) {
           await shot("getting-ready");
         } else if (await find("//section//div[contains(@class,'bar')]").then((b) => b.length > 0)) {
