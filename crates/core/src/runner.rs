@@ -698,7 +698,8 @@ impl Runner {
         let name = manifest.run_printer_name(&self.state.printer_id, &self.state.models);
         let reason = format!(
             "This printer reported HelixScreen as installed when it was found, but the update \
-             couldn't find it where it looks on {}. The guide shows how to update it by hand.",
+             couldn't find it where it looks on {}. If you just removed HelixScreen, restart the \
+             printer and try again. Otherwise the guide shows how to update it by hand.",
             identify::a_or_an(&name)
         );
         let doc = self.printer_doc();
