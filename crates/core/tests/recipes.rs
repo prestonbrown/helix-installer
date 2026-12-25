@@ -3533,14 +3533,18 @@ fn every_fleet_printer_gets_its_verified_route_or_its_refusal_from_the_published
 }
 
 #[test]
-fn a_stock_or_modded_k1_is_refused_with_the_k1_guide_on_the_published_list() {
+fn the_published_list_installs_on_a_modded_k1_and_refuses_a_stock_one() {
     let m = published();
     let doc = "https://helixscreen.org/guide/install-k1/";
     refused_with(&identify_as(&m, "k1", &Facts::new()), "k1", doc);
     let mut f = fleet("k1c_helper_script");
     f.remove("helix_installed");
     f.remove("helix_version");
-    refused_with(&identify(&m, &f), "k1", doc);
+    let got = identify(&m, &f);
+    assert!(
+        matches!(&got, Identified::Recipe { recipe_id, .. } if recipe_id == "k1_modded"),
+        "{got:?}"
+    );
 }
 
 #[test]

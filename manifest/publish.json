@@ -116,11 +116,12 @@
     },
     "k1": {
       "recipes": [
-        "k1_update"
+        "k1_update",
+        "k1_modded"
       ],
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-22",
+        "date": "2026-12-25",
         "firmware": "1.3.3.46",
         "runs": [
           {
@@ -146,9 +147,30 @@
             "helixscreen": "v1.1.0-beta.10 -> v1.1.0-beta.11 (installer af16904)",
             "recipe": "k1_update",
             "behavior_sha256": "14be83245c4af00c44d1f610c44d70586a14defecb1bee672f14abc43aacf6a2"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Creality K1C, root login",
+            "firmware": "Simple AF (Kalico)",
+            "helixscreen": "none (after k1_remove) -> v1.1.6 (installer 3008baa, staging list)",
+            "recipe": "k1_modded",
+            "behavior_sha256": "69034fcc4b872222492a5a9a4c0cfc49acd187489c127f32bfb8d69ccb8751fe"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Creality K1C, root login",
+            "firmware": "Simple AF (Kalico)",
+            "helixscreen": "v1.1.6 -> v1.2.0-beta.3 (installer 45879ca, staging list)",
+            "recipe": "k1_update",
+            "behavior_sha256": "14be83245c4af00c44d1f610c44d70586a14defecb1bee672f14abc43aacf6a2"
           }
         ]
-      }
+      },
+      "tasks": [
+        "remove",
+        "restore_backup",
+        "backup"
+      ]
     },
     "ad5x": {
       "refuse": true
@@ -268,14 +290,12 @@
     "anycubic_kobra": {},
     "ktouch": {
       "recipes": [
-        "ktouch_update"
+        "ktouch_update",
+        "ktouch_install"
       ],
-      "route": {
-        "ktouch_install": "ktouch_update"
-      },
       "verified": {
         "by": "helixscreen",
-        "date": "2026-10-20",
+        "date": "2026-12-25",
         "firmware": "",
         "runs": [
           {
@@ -291,6 +311,22 @@
             "printer": "BTT K-Touch over USB (CH340)",
             "firmware": "ESP32-S3 16 MB",
             "helixscreen": "v1.1.0-beta.9 -> v1.1.0-beta.10 (installer f6e5e19, published list)",
+            "recipe": "ktouch_update",
+            "behavior_sha256": "d2947c21107789964250c5850c9ee568dbc46f4bd4948bed6f61170a6a19af80"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "BTT K-Touch over USB (CH340)",
+            "firmware": "BIGTREETECH K-Touch_B1_0_0_Beta",
+            "helixscreen": "none (stock firmware) -> v1.1.6 (installer 3008baa, staging list)",
+            "recipe": "ktouch_install",
+            "behavior_sha256": "d24ce593d9edb64c4c52f318afaf13e38b0c4851acab3740e5ce64e37c825d48"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "BTT K-Touch over USB (CH340)",
+            "firmware": "ESP32-S3 16 MB",
+            "helixscreen": "v1.1.6 -> v1.2.0-beta.3, new partition layout, WiFi and settings kept (installer 3008baa, staging list)",
             "recipe": "ktouch_update",
             "behavior_sha256": "d2947c21107789964250c5850c9ee568dbc46f4bd4948bed6f61170a6a19af80"
           }
