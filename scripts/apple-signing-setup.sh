@@ -6,7 +6,7 @@
 #   scripts/apple-signing-setup.sh                  makes the key and the request file for Apple
 #   scripts/apple-signing-setup.sh FILE.cer         takes Apple's certificate and sets the secrets
 #
-# The certificate lasts a year. To renew, move the folder below aside and run both steps again.
+# The certificate has an end date, printed at the end. To renew, move the folder below aside and run both steps again.
 set -euo pipefail
 
 dir=${APPLE_SIGNING_DIR:-$HOME/.config/helix-installer-mac-signing}
@@ -48,7 +48,8 @@ if [ "$(field issuer organizationalUnitName)" != G2 ]; then
 fi
 curl -fsS -o "$work/ca.cer" "${APPLE_CA_URL:-https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer}"
 openssl x509 -inform DER -in "$work/ca.cer" -out "$work/ca.pem"
-openssl verify -partial_chain -trusted "$work/ca.pem" "$work/cert.pem" >/dev/null
+# -ignore_critical: OpenSSL does not know Apple's own certificate extensions.
+openssl verify -ignore_critical -partial_chain -trusted "$work/ca.pem" "$work/cert.pem" >/dev/null
 
 [ -s "$dir/p12.password" ] || openssl rand -hex 24 > "$dir/p12.password"
 # -legacy: macOS cannot import the encryption OpenSSL 3 uses by default.

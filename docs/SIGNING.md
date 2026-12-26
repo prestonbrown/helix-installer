@@ -390,7 +390,8 @@ secrets; it needs no Mac.
 4. `scripts/apple-signing-setup.sh <file>.cer` asks for the Apple account email and that password.
 
 The secrets are `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-`APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. The certificate lasts a year.
+`APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. The certificate has an end date, which the script
+prints; renew it before then.
 
 The first three sign the `.dmg`; the last three also notarize it. Without all of them the
 `.dmg` is unsigned and Gatekeeper blocks it.
