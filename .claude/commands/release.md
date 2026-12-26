@@ -90,7 +90,7 @@ push to `main` that also changes the list asks for an approval of its own, so pu
 ```bash
 python3 scripts/check_help_links.py                       # every help page live; no pending list
 python3 scripts/publish_manifest.py --check               # published list matches staging
-cargo run -q -p helix_installer_core --bin manifest-lint -- manifest/manifest.json manifest --signing
+cargo run -q -p helix_installer_core --bin manifest-lint -- manifest/manifest.json manifest/img --signing
 ```
 
 Any failure: stop. A non-empty `scripts/pending-help-pages.txt` means a linked page is not live yet.

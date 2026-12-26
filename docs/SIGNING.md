@@ -376,19 +376,22 @@ Before approving that deployment, know that:
 `TAURI_SIGNING_PRIVATE_KEY` is a repository secret, so any run of the release workflow, on any branch,
 can use it. That is not enough to update anyone: the other three signatures need the environment.
 
-## Apple (on hold)
+## Apple
 
-Needs the Apple Developer Program membership and a "Developer ID Application" certificate
-exported from Keychain as a `.p12`.
+Needs the Apple Developer Program membership (its Account Holder) and a "Developer ID Application"
+certificate. `scripts/apple-signing-setup.sh` makes the key, packs the certificate and sets the six
+secrets; it needs no Mac.
 
-```sh
-base64 -i DeveloperID.p12 | gh secret set APPLE_CERTIFICATE -R $R
-gh secret set APPLE_CERTIFICATE_PASSWORD -R $R   # the .p12 export password
-gh secret set APPLE_SIGNING_IDENTITY -R $R       # "Developer ID Application: Name (TEAMID)"
-gh secret set APPLE_ID -R $R                     # Apple ID email, for notarization
-gh secret set APPLE_PASSWORD -R $R               # an app-specific password from appleid.apple.com
-gh secret set APPLE_TEAM_ID -R $R
-```
+1. `scripts/apple-signing-setup.sh` makes the request file.
+2. https://developer.apple.com/account/resources/certificates/add: Developer ID Application, "G2
+   Sub-CA", upload the request, download the `.cer`.
+3. https://account.apple.com, Sign-In and Security, App-Specific Passwords: make one. Changing the
+   Apple account password cancels it.
+4. `scripts/apple-signing-setup.sh <file>.cer` asks for the Apple account email and that password.
+
+The secrets are `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+`APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. The certificate has an end date, which the script
+prints; renew it before then.
 
 The first three sign the `.dmg`; the last three also notarize it. Without all of them the
 `.dmg` is unsigned and Gatekeeper blocks it.
