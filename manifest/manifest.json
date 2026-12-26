@@ -425,7 +425,7 @@
         },
         {
           "klipper_objects": {
-            "contains": "zmod_ifs"
+            "contains": "zmod_ifs_switch_sensor head_switch_sensor"
           }
         }
       ],

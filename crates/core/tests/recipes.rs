@@ -1441,9 +1441,12 @@ fn with_test_firmware(rig: &Rig, artifact: &str) -> Manifest {
     m
 }
 
-/// Objects a ZMOD AD5X lists. Not recorded from a printer: our AD5X was unplugged.
+/// Objects an AD5X on ZMOD 1.7.8 lists while its stock screen is on. `zmod_ifs` joins them only
+/// once DISPLAY_OFF turns that screen off, so nothing may identify the printer by it.
 fn zmod_ad5x_objects() -> serde_json::Value {
-    json!({ "objects": ["webhooks", "configfile", "mcu", "mcu eboard", "zmod", "zmod_ifs", "zmod_color", "extruder"] })
+    json!({ "objects": ["webhooks", "configfile", "mcu", "mcu eboard", "zmod", "zmod_color",
+        "filament_switch_sensor head_switch_sensor", "zmod_ifs_switch_sensor head_switch_sensor",
+        "extruder"] })
 }
 
 fn moonraker_answers(rig: &Rig, objects: serde_json::Value) {
@@ -1451,7 +1454,7 @@ fn moonraker_answers(rig: &Rig, objects: serde_json::Value) {
 }
 
 /// Restarts the Moonraker inside the AD5X's ZMOD chroot.
-const AD5X_MOONRAKER_RESTART: &str = "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start";
+const AD5X_MOONRAKER_RESTART: &str = "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start";
 
 /// What an AD5X is sent to get HelixScreen: its ZMOD plugin manager adds the update manager entry,
 /// with `helix` cleared first because the plugin button turns an active plugin off.
@@ -3517,8 +3520,8 @@ fn a_stock_ad5m_and_zmod_are_refused_with_their_guides_on_the_published_list() {
         "ad5m",
         "https://helixscreen.org/guide/install-ad5m/",
     );
-    // ZMOD declares [zmod_ifs] only in its AD5X configs (ad5x_generic.cfg, ad5x_display_off.cfg),
-    // so a ZMOD AD5M lists zmod and no zmod_ifs.
+    // ZMOD declares the IFS switch sensor only in its AD5X configs, so a ZMOD AD5M lists zmod
+    // without it.
     let zmod_ad5m = Facts::from([
         ("has_moonraker".to_string(), json!(true)),
         ("cpu_arch".to_string(), json!("armv7l")),

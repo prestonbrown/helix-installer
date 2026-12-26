@@ -287,7 +287,7 @@
         },
         {
           "klipper_objects": {
-            "contains": "zmod_ifs"
+            "contains": "zmod_ifs_switch_sensor head_switch_sensor"
           }
         }
       ],
@@ -1780,7 +1780,7 @@
       },
       {
         "type": "ssh_run",
-        "command": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start",
         "timeout_s": 120,
         "label": "Restarting Moonraker"
       },
@@ -1844,7 +1844,7 @@
       },
       {
         "type": "ssh_run",
-        "command": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start",
         "timeout_s": 120,
         "label": "Restarting Moonraker"
       },
