@@ -239,8 +239,11 @@ const withPhotos: CandidateView[] = [
   { ...found[1], photo: "printers/qidi-q2.png", photos: ["printers/qidi-q2.png"] },
   {
     ...forgex,
-    photo: "printers/flashforge-adventurer-5x.png",
-    photos: ["printers/flashforge-adventurer-5x.png"],
+    name: "FlashForge Adventurer 5M",
+    printer_id: "ad5m",
+    host_name: "ad5m",
+    photo: "printers/flashforge-adventurer-5m.png",
+    photos: ["printers/flashforge-adventurer-5m.png"],
     status: "ready",
     helix_version: "1.2.0-alpha.11",
     helix_offer: null,
@@ -752,10 +755,10 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
   removed_blank: {
     event: { event: "done" },
     run: run({
-      printer_name: "FlashForge Adventurer 5X with Forge-X",
-      model: "FlashForge Adventurer 5X",
+      printer_name: "FlashForge Adventurer 5M",
+      model: "FlashForge Adventurer 5M",
       host_name: null,
-      photos: ["printers/flashforge-adventurer-5x.png"],
+      photos: ["printers/flashforge-adventurer-5m.png"],
       step: 8,
       total_steps: 8,
       step_kind: null,
