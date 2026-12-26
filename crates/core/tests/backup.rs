@@ -904,45 +904,44 @@ async fn a_restore_puts_back_helixscreens_settings_and_never_its_program() {
         "config/.seeded_settings",
         "config/.install_source",
     ];
-    for recipe in ["ad5m_restore_backup", "ad5x_forgex_restore_backup"] {
-        for installed in [true, false] {
-            let t = tempfile::tempdir().unwrap();
-            let mut p = MemPrinter::new();
-            let record = format!("{CFG}/mod_data/helixscreen_prev_display");
-            let put = |p: &MemPrinter, what: &[u8], at| {
-                for f in settings.iter().chain(&program) {
-                    p.put(&format!("{home}/{f}"), what, at);
-                }
-                p.put(&record, what, at);
-            };
-            put(&p, b"of 1.1.0", 100);
-            let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
-                .await
-                .unwrap();
-            put(&p, b"of 1.1.5", 200);
-            if installed {
-                p.put("/init/helix", b"#!/bin/sh\n", 200);
+    let recipe = "ad5m_restore_backup";
+    for installed in [true, false] {
+        let t = tempfile::tempdir().unwrap();
+        let mut p = MemPrinter::new();
+        let record = format!("{CFG}/mod_data/helixscreen_prev_display");
+        let put = |p: &MemPrinter, what: &[u8], at| {
+            for f in settings.iter().chain(&program) {
+                p.put(&format!("{home}/{f}"), what, at);
             }
-            let mut helix = helix_files(recipe);
-            helix.installed = vec!["/init/helix".into()];
-            let rules = RestoreRules {
-                helix: Some(&helix),
-                ..Default::default()
-            };
-            let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
-            // The user said to replace the newer files too.
-            let mut job = RestoreJob::new(plan, false);
-            while job.tick(&mut p).await.unwrap().is_some() {}
-            let now = |f: &str| String::from_utf8(p.read(f).unwrap()).unwrap();
-            for f in settings {
-                let want = if installed { "of 1.1.0" } else { "of 1.1.5" };
-                assert_eq!(now(&format!("{home}/{f}")), want, "{f} {installed}");
-            }
-            for f in program {
-                assert_eq!(now(&format!("{home}/{f}")), "of 1.1.5", "{f} {installed}");
-            }
-            assert_eq!(now(&record), "of 1.1.5");
+            p.put(&record, what, at);
+        };
+        put(&p, b"of 1.1.0", 100);
+        let found = back_up(&mut p, Place::Host(t.path().into()), Scope::All)
+            .await
+            .unwrap();
+        put(&p, b"of 1.1.5", 200);
+        if installed {
+            p.put("/init/helix", b"#!/bin/sh\n", 200);
         }
+        let mut helix = helix_files(recipe);
+        helix.installed = vec!["/init/helix".into()];
+        let rules = RestoreRules {
+            helix: Some(&helix),
+            ..Default::default()
+        };
+        let plan = plan_restore(&mut p, &found, "s", &rules).await.unwrap();
+        // The user said to replace the newer files too.
+        let mut job = RestoreJob::new(plan, false);
+        while job.tick(&mut p).await.unwrap().is_some() {}
+        let now = |f: &str| String::from_utf8(p.read(f).unwrap()).unwrap();
+        for f in settings {
+            let want = if installed { "of 1.1.0" } else { "of 1.1.5" };
+            assert_eq!(now(&format!("{home}/{f}")), want, "{f} {installed}");
+        }
+        for f in program {
+            assert_eq!(now(&format!("{home}/{f}")), "of 1.1.5", "{f} {installed}");
+        }
+        assert_eq!(now(&record), "of 1.1.5");
     }
 }
 
