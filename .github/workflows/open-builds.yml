@@ -12,25 +12,60 @@ permissions:
 
 env:
   # The release.yml run whose installers are opened.
-  RELEASE_RUN: "51885115992"
+  RELEASE_RUN: "51896816986"
 
 jobs:
-  # The debug app a full guard run built (fa6081c, f81de16), driven again without a build.
-  guard-again:
-    runs-on: windows-latest
-    timeout-minutes: 10
+  downloads:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, files: darwin-universal-dmg}
+          - {os: macos-15-intel, files: darwin-universal-dmg}
+          - {os: windows-latest, files: windows-x64-nsis}
+          - {os: windows-latest, files: windows-x64-msi}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Close it mid-change
-        shell: pwsh
+      - name: Fetch the installer
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 51887445187 -n guard-exe -D app
-          powershell -File e2e/open/windows.ps1 guard "$pwd\app\helix_installer_app.exe"
+          gh run download "$RELEASE_RUN" -n ${{ matrix.files }} -D dl
+          find dl -type f
+      - name: Open the disk image (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dmg=$(find dl -name '*.dmg')
+          # What a browser marks a download with: Gatekeeper judges only marked files.
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$dmg"
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$dmg"
+          cp -R /tmp/dmg/*.app /Applications/
+          hdiutil detach /tmp/dmg
+          app=$(ls -d /Applications/HelixScreen*.app)
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl -a -vv -t exec "$app"
+          bash e2e/open/mac.sh real "$app"
+      - name: Install and open (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem dl -Recurse -File | Where-Object Extension -in '.exe','.msi' | Select-Object -First 1
+          if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn' -Wait -PassThru }
+          else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
+          "installer exit code $($p.ExitCode)"
+          (Get-AuthenticodeSignature $f.FullName).Status
+          $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Depth 3 -Filter '*.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'HelixScreen' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          $app.FullName
+          powershell -File e2e/open/windows.ps1 real $app.FullName real-${{ matrix.files }}
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: guard-windows
+          name: real-${{ matrix.files }}-${{ matrix.os }}
           path: out

@@ -43,7 +43,12 @@ if [ "$mode" = guard ]; then
   pkill -f "$bin"; kill "$fake"
 else
   codesign -dv "$app" 2>&1 | grep -E 'Signature|Authority|Identifier'; spctl -a -vv "$app" 2>&1 | head -3
-  open "$app"; sleep 12; expect "opens" yes; shot open; ui text
+  open "$app"; sleep 12; shot first
+  # A marked app asks once whether to open something from the internet.
+  asks='tell application "System Events" to tell process "CoreServicesUIAgent"'
+  osascript -e "$asks to return value of static texts of window 1" 2>/dev/null
+  osascript -e "$asks to click button \"Open\" of window 1" 2>/dev/null && sleep 12
+  expect "opens" yes; shot open; ui text
   key '"q" using command down'; gone; expect "Cmd+Q with nothing under way" no
 fi
 exit $bad
