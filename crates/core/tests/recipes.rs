@@ -1805,10 +1805,7 @@ async fn a_forgex_printer_that_does_not_restart_fails_at_the_restart() {
 
 /// The Forge-X installs that check for a pending reboot, each with its printer's config folder.
 #[cfg(target_os = "linux")]
-const FORGEX_INSTALLS: [(&str, &str); 2] = [
-    ("ad5m_forgex_install", "/opt/config"),
-    ("ad5x_forgex_install", "/usr/data/config"),
-];
+const FORGEX_INSTALLS: [(&str, &str); 1] = [("ad5m_forgex_install", "/opt/config")];
 
 /// A Forge-X install's check that the printer is not waiting on a reboot to switch its screen.
 fn forgex_reboot_probe(recipe: &str) -> String {
@@ -1913,45 +1910,40 @@ fn a_forgex_removal_names_the_screen_its_display_setting_starts() {
         (Some("z_offset = 0.2"), "the printer's own screen"),
         (None, "the printer's own screen"),
     ];
-    for (recipe, config) in [
-        ("ad5m_remove", "/opt/config"),
-        ("ad5x_forgex_remove", "/usr/data/config"),
-    ] {
-        let steps = &staging().recipes[recipe];
-        let at = |want: fn(&Step) -> bool| steps.iter().position(want).unwrap();
-        let read = at(|s| matches!(s, Step::Probe { fact: Some(f), .. } if f == RESTORES_TO_FACT));
-        let uninstall = at(|s| {
-            matches!(
-                s,
-                Step::HelixInstall {
-                    uninstall: true,
-                    ..
-                }
-            )
-        });
-        let reboot =
-            at(|s| matches!(s, Step::SshRun { command, .. } if command.contains("reboot")));
-        assert!(
-            uninstall < read && read < reboot,
-            "{recipe}: read after the uninstall, before the restart"
-        );
-        let probe = forgex_screen_probe(recipe);
-        for (line, want) in cases {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            std::fs::create_dir_all(root.join("mod_data")).unwrap();
-            if let Some(l) = line {
-                let text = format!("[Variables]\n{l}\n");
-                std::fs::write(root.join("mod_data/variables.cfg"), text).unwrap();
+    let (recipe, config) = ("ad5m_remove", "/opt/config");
+    let steps = &staging().recipes[recipe];
+    let at = |want: fn(&Step) -> bool| steps.iter().position(want).unwrap();
+    let read = at(|s| matches!(s, Step::Probe { fact: Some(f), .. } if f == RESTORES_TO_FACT));
+    let uninstall = at(|s| {
+        matches!(
+            s,
+            Step::HelixInstall {
+                uninstall: true,
+                ..
             }
-            let o = std::process::Command::new("sh")
-                .args(["-c", &probe.replace(config, root.to_str().unwrap())])
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "{recipe}: {o:?}");
-            let got = String::from_utf8(o.stdout).unwrap();
-            assert_eq!(got.trim(), want, "{recipe}: {line:?}");
+        )
+    });
+    let reboot = at(|s| matches!(s, Step::SshRun { command, .. } if command.contains("reboot")));
+    assert!(
+        uninstall < read && read < reboot,
+        "{recipe}: read after the uninstall, before the restart"
+    );
+    let probe = forgex_screen_probe(recipe);
+    for (line, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("mod_data")).unwrap();
+        if let Some(l) = line {
+            let text = format!("[Variables]\n{l}\n");
+            std::fs::write(root.join("mod_data/variables.cfg"), text).unwrap();
         }
+        let o = std::process::Command::new("sh")
+            .args(["-c", &probe.replace(config, root.to_str().unwrap())])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{recipe}: {o:?}");
+        let got = String::from_utf8(o.stdout).unwrap();
+        assert_eq!(got.trim(), want, "{recipe}: {line:?}");
     }
 }
 
@@ -1988,12 +1980,7 @@ async fn an_ad5m_install_waiting_on_a_reboot_is_refused_before_it_changes_anythi
 #[test]
 fn removals_whose_screen_starts_only_at_boot_end_by_restarting_the_printer() {
     let m = staging();
-    for id in [
-        "k1_remove",
-        "ad5m_remove",
-        "ad5x_forgex_remove",
-        "cc1_remove",
-    ] {
+    for id in ["k1_remove", "ad5m_remove", "cc1_remove"] {
         let steps = &m.recipes[id];
         let uninstall = steps
             .iter()
@@ -2033,9 +2020,6 @@ fn the_forgex_reboot_names_its_binary_and_fails_when_it_is_missing() {
         "ad5m_pro_forgex",
         "ad5m_forgex_install",
         "ad5m_forgex_update",
-        "ad5x_forgex_install",
-        "ad5x_forgex_update",
-        "ad5x_forgex_remove",
         "k1_remove",
         "ad5m_remove",
         "cc1_remove",
@@ -2900,12 +2884,6 @@ fn a_backup_a_removal_made_is_restored_by_the_recipe_for_the_same_mod() {
         ),
         ("elegoo_cc1", &zmod, "cc1_remove", "cc1_restore_backup"),
         (
-            "ad5x_forgex",
-            &zmod,
-            "ad5x_forgex_remove",
-            "ad5x_forgex_restore_backup",
-        ),
-        (
             "flashforge_creator5",
             &zmod,
             "creator5_remove",
@@ -2998,40 +2976,9 @@ fn an_ad5m_is_removed_by_the_mod_it_runs_and_every_removal_backs_up_first() {
 }
 
 #[test]
-fn an_ad5x_on_forge_x_never_gets_the_zmod_removal() {
-    let m = staging();
-    let forgex = fleet("ad5x_forgex");
-    let printer = |f: &Facts| match identify(&m, f) {
-        Identified::Recipe { printer_id, .. } => Some(printer_id),
-        Identified::Refuse { printer_id, .. } => printer_id,
-        Identified::Ambiguous { .. } => None,
-    };
-    assert_eq!(printer(&forgex).as_deref(), Some("ad5x_forgex"));
-    assert_eq!(
-        remove_for(&m, "ad5x_forgex", &forgex).as_deref(),
-        Some("ad5x_forgex_remove")
-    );
-    // Klipper's object list unread: only the FlashForge reply says AD5X, and the zmod rule
-    // takes it. Picked by hand as the zmod AD5X, likewise.
-    let mut unread = forgex.clone();
-    unread.remove("klipper_objects");
-    unread.insert("flashforge_udp.model".into(), json!("AD5X"));
-    assert_eq!(printer(&unread).as_deref(), Some("ad5x"));
-    for f in [&unread, &forgex] {
-        assert_eq!(remove_for(&m, "ad5x", f), None, "{f:?}");
-    }
-    let zmod = facts(json!({ "cpu_arch": "mips", "klipper_objects": ["zmod", "zmod_ifs"] }));
-    assert_eq!(
-        remove_for(&m, "ad5x", &zmod).as_deref(),
-        Some("ad5x_remove")
-    );
-}
-
-#[test]
 fn the_printers_the_recipes_lane_added_offer_a_removal_that_backs_up_to_this_computer() {
     let m = staging();
     for (printer, removal) in [
-        ("ad5x_forgex", "ad5x_forgex_remove"),
         ("elegoo_cc1", "cc1_remove"),
         ("flashforge_creator5", "creator5_remove"),
         ("snapmaker_u1", "u1_remove"),
@@ -3122,34 +3069,6 @@ fn a_picked_generic_host_cannot_be_a_qidi() {
     ));
 }
 
-/// Forge-X officially runs only on the AD5M and 5M Pro; this AD5X runs it with a port of
-/// ZMOD's IFS support, and answers with Forge-X's macros on a MIPS board. It gets its own
-/// recipes and never an AD5M or ZMOD one.
-#[test]
-fn an_ad5x_running_forgex_gets_its_own_recipe_and_never_an_ad5m_one() {
-    let m = staging();
-    let f = fleet("ad5x_forgex");
-    let own = recipe(
-        "ad5x_forgex",
-        StartState::Helix("v1.0.0".into()),
-        "ad5x_forgex_update",
-    );
-    assert_eq!(identify(&m, &f), own);
-    let mut without_helix = f.clone();
-    without_helix.insert("helix_installed".into(), json!(false));
-    without_helix.remove("helix_version");
-    assert_eq!(
-        identify(&m, &without_helix),
-        recipe("ad5x_forgex", modded(), "ad5x_forgex_install")
-    );
-    for picked in ["ad5m", "ad5m_pro", "ad5x"] {
-        assert!(
-            matches!(identify_as(&m, picked, &f), Identified::Refuse { .. }),
-            "{picked}"
-        );
-    }
-}
-
 #[test]
 fn the_forgex_ad5m_still_installs_as_an_ad5m() {
     let m = staging();
@@ -3157,22 +3076,6 @@ fn the_forgex_ad5m_still_installs_as_an_ad5m() {
     assert_eq!(
         identify_as(&m, "ad5m", &f),
         recipe("ad5m", modded(), "ad5m_forgex_install")
-    );
-}
-
-#[test]
-fn a_zmod_ad5x_keeps_its_route() {
-    let m = staging();
-    let mut f = fleet("ad5x_forgex");
-    f.insert("helix_installed".into(), json!(false));
-    f.insert("os_distribution".into(), json!("Buildroot 2020.02.1"));
-    f.insert(
-        "klipper_objects".into(),
-        zmod_ad5x_objects()["objects"].clone(),
-    );
-    assert_eq!(
-        identify(&m, &f),
-        recipe("ad5x", modded(), "ad5x_enable_helix")
     );
 }
 
@@ -3194,44 +3097,56 @@ fn ad5x_forgex_without(drop: &[&str]) -> Facts {
 
 const AD5X_IFS_OBJECTS: [&str; 3] = ["ifs", "ifs_materials", "ifs_toolhead_sensor toolhead"];
 
-fn not_told_apart() -> Identified {
-    Identified::Refuse {
-        printer_id: Some("ad5x_forgex_no_ifs".into()),
-        doc: "https://helixscreen.org/guide/install-ad5x/".into(),
-        reason: "the printer did not report enough to tell it apart from a FlashForge Adventurer 5X with Forge-X and no IFS module, which this installer cannot put HelixScreen on".into(),
+const AD5X_GUIDE: &str = "https://helixscreen.org/guide/install-ad5x/";
+
+/// The AD5X is supported on ZMOD only: on Forge-X it is turned away with its guide, installed
+/// or not, whichever model was picked, on the staging list and the published one.
+#[test]
+fn an_ad5x_running_forgex_is_refused_and_never_taken_for_anything_else() {
+    let installed = fleet("ad5x_forgex");
+    let mut bare = installed.clone();
+    bare.insert("helix_installed".into(), json!(false));
+    bare.remove("helix_version");
+    let mut udp = bare.clone();
+    udp.insert("flashforge_udp.model".into(), json!("AD5X"));
+    udp.insert("model".into(), json!("AD5X"));
+    let mut without_ifs = ad5x_forgex_without(&AD5X_IFS_OBJECTS);
+    without_ifs.insert("cpu_arch".into(), json!("mips"));
+    for m in [staging(), published()] {
+        for f in [&installed, &bare, &udp, &without_ifs] {
+            refused_with(&identify(&m, f), "ad5x_forgex", AD5X_GUIDE);
+            for picked in ["ad5m", "ad5x", "generic_klipper"] {
+                if m.printers.iter().any(|p| p.id == picked) {
+                    refused_with(&identify_as(&m, picked, f), "ad5x_forgex", AD5X_GUIDE);
+                }
+            }
+        }
     }
 }
 
 #[test]
 fn a_forgex_printer_that_does_not_report_its_cpu_is_refused_not_offered_an_ad5m_recipe() {
     let m = staging();
-    let f = ad5x_forgex_without(&AD5X_IFS_OBJECTS);
-    assert_eq!(identify(&m, &f), not_told_apart());
-    for picked in ["ad5m", "ad5m_pro"] {
-        assert_eq!(identify_as(&m, picked, &f), not_told_apart(), "{picked}");
-    }
-    // The same holds for a real AD5M whose cpu went unreported: it cannot be told apart either.
+    // A real AD5M whose cpu went unreported cannot be told apart from an AD5X either.
     let mut ad5m = fleet("ad5m_forgex");
     ad5m.remove("cpu_arch");
-    assert_eq!(identify_as(&m, "ad5m", &ad5m), not_told_apart());
+    let mut named_ad5m = fleet("ad5x_forgex");
+    named_ad5m.remove("cpu_arch");
+    named_ad5m.insert("flashforge_udp.model".into(), json!("Adventurer5M"));
+    for f in [
+        ad5x_forgex_without(&AD5X_IFS_OBJECTS),
+        ad5x_forgex_without(&[]),
+        ad5m,
+        named_ad5m,
+    ] {
+        for picked in ["ad5m", "ad5m_pro"] {
+            refused_with(&identify_as(&m, picked, &f), "ad5x_forgex", AD5X_GUIDE);
+        }
+    }
 }
 
 #[test]
-fn forgex_with_the_ad5x_ifs_objects_is_never_offered_an_ad5m_recipe() {
-    // The FlashForge reply names an AD5M, which rules out the cpu-and-model rule.
-    let m = staging();
-    let mut f = fleet("ad5x_forgex");
-    f.remove("cpu_arch");
-    f.insert("flashforge_udp.model".into(), json!("Adventurer5M"));
-    assert!(
-        matches!(identify_as(&m, "ad5m", &f), Identified::Refuse { .. }),
-        "{:?}",
-        identify_as(&m, "ad5m", &f)
-    );
-}
-
-#[test]
-fn a_zmod_ad5x_with_the_ifs_module_is_not_refused() {
+fn a_zmod_ad5x_keeps_its_route_with_or_without_its_cpu() {
     let m = staging();
     let mut f = fleet("ad5x_forgex");
     f.insert("helix_installed".into(), json!(false));
@@ -3239,15 +3154,23 @@ fn a_zmod_ad5x_with_the_ifs_module_is_not_refused() {
     let mut objects = zmod_ad5x_objects()["objects"].as_array().unwrap().clone();
     objects.extend(AD5X_IFS_OBJECTS.iter().map(|o| json!(o)));
     f.insert("klipper_objects".into(), json!(objects));
-    assert_eq!(
-        identify(&m, &f),
-        recipe("ad5x", modded(), "ad5x_enable_helix")
-    );
+    let want = recipe("ad5x", modded(), "ad5x_enable_helix");
+    assert_eq!(identify(&m, &f), want);
     f.remove("cpu_arch");
-    assert_eq!(
-        identify(&m, &f),
-        recipe("ad5x", modded(), "ad5x_enable_helix")
-    );
+    assert_eq!(identify(&m, &f), want);
+}
+
+/// With Klipper's object list unread, nothing says which mod an AD5X with Moonraker runs.
+#[test]
+fn a_running_ad5x_whose_objects_are_unread_gets_no_zmod_recipe() {
+    let m = staging();
+    let mut f = fleet("ad5x_forgex");
+    f.remove("klipper_objects");
+    f.insert("flashforge_udp.model".into(), json!("AD5X"));
+    refused_with(&identify(&m, &f), "ad5x", AD5X_GUIDE);
+    f.insert("helix_installed".into(), json!(false));
+    refused_with(&identify(&m, &f), "ad5x", AD5X_GUIDE);
+    assert_eq!(remove_for(&m, "ad5x", &f), None);
 }
 
 #[test]
@@ -3288,22 +3211,6 @@ fn facts_that_name_nothing_a_refused_rule_needs_refuse_nothing() {
     let mut f = Facts::new();
     f.insert("has_moonraker".into(), json!(true));
     assert_eq!(identify(&m, &f), not_recognized());
-}
-
-#[test]
-fn a_forgex_ad5x_that_answers_flashforge_udp_is_not_taken_for_a_zmod_ad5x() {
-    let m = staging();
-    let mut f = fleet("ad5x_forgex");
-    f.insert("flashforge_udp.model".into(), json!("AD5X"));
-    f.insert("model".into(), json!("AD5X"));
-    assert_eq!(
-        identify(&m, &f),
-        recipe(
-            "ad5x_forgex",
-            StartState::Helix("v1.0.0".into()),
-            "ad5x_forgex_update"
-        )
-    );
 }
 
 // ---------------------------------------------------------------- stock K1 texts and probes
@@ -3523,10 +3430,6 @@ fn every_fleet_printer_gets_its_verified_route_or_its_refusal_from_the_published
         (
             "ad5m_forgex",
             recipe("ad5m", modded(), "ad5m_forgex_update"),
-        ),
-        (
-            "ad5x_forgex",
-            recipe("ad5x_forgex", helix("v1.0.0"), "ad5x_forgex_update"),
         ),
         ("qidi_box", recipe("qidi", modded(), "qidi_install")),
     ] {
@@ -3748,110 +3651,7 @@ async fn a_stable_install_is_refused_before_any_change_until_helixscreen_1_1() {
     assert_eq!(r.state().recipe_id, "generic_update");
 }
 
-// ---------------------------------------------------------------- AD5X Forge-X, CC1, Creator 5, U1
-
-fn ad5x_forgex_without_helix() -> Facts {
-    let mut f = fleet("ad5x_forgex");
-    f.insert("helix_installed".into(), json!(false));
-    f.remove("helix_version");
-    f
-}
-
-const AD5X_INIT_SCRIPTS_PROBE: &str = "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no";
-
-fn ad5x_forgex_rig(installed: bool) -> Rig {
-    let rig = Rig::new();
-    rig.ssh.accept(ADDR, "root", "root");
-    rig.ssh.on_command(
-        AD5X_INIT_SCRIPTS_PROBE,
-        out(if installed { "yes\n" } else { "no\n" }, 0),
-    );
-    rig.ssh
-        .on_command(INSTALLED_VERSION_PROBE, out("v1.0.4\n", 0));
-    rig.installer_succeeds("ad5x");
-    rig.ssh.script_job(vec![("", Some(0))]);
-    moonraker_answers_on(
-        &rig,
-        json!({ "objects": fleet("ad5x_forgex")["klipper_objects"].clone() }),
-        "mips",
-    );
-    let moonraker = rig.moonraker.clone();
-    rig.ssh
-        .on_command(&forgex_reboot_probe("ad5x_forgex_install"), out("no\n", 0));
-    rig.ssh.on_spawn(move |cmd| {
-        if cmd.contains("/sbin/reboot") {
-            moonraker.restart(ADDR, 3);
-        }
-    });
-    rig
-}
-
-#[tokio::test]
-async fn an_ad5x_install_waiting_on_a_reboot_is_refused_before_it_changes_anything() {
-    let rig = ad5x_forgex_rig(false);
-    rig.ssh
-        .on_command(&forgex_reboot_probe("ad5x_forgex_install"), out("yes\n", 0));
-    let m = staging();
-    let picked = identify(&m, &ad5x_forgex_without_helix());
-    let mut r = rig.runner(&m, &picked, ad5x_forgex_without_helix());
-    let trace = drive(&mut r, next_only).await;
-    assert!(
-        matches!(&trace.end, Event::Refused { reason, .. }
-            if reason.contains("Reboot the printer, then try again")),
-        "{:?}",
-        trace.end
-    );
-    assert!(!r.state().committed);
-    assert!(rig.installer_runs().is_empty());
-}
-
-#[tokio::test]
-async fn ad5x_forgex_install_and_update_install_into_usr_data_then_restart() {
-    for (recipe_id, installed, flag) in [
-        ("ad5x_forgex_install", false, "--progress"),
-        ("ad5x_forgex_update", true, "--progress --update"),
-    ] {
-        let rig = ad5x_forgex_rig(installed);
-        let m = staging();
-        let f = if installed {
-            fleet("ad5x_forgex")
-        } else {
-            ad5x_forgex_without_helix()
-        };
-        let picked = identify(&m, &f);
-        let mut r = rig.runner(&m, &picked, f);
-        let trace = drive(&mut r, next_only).await;
-        assert!(trace.done(), "{recipe_id}: {:?}", trace.end);
-        assert_eq!(r.state().recipe_id, recipe_id);
-        let install = &rig.installs()[0].0;
-        assert!(
-            install.starts_with(
-                "sh '/usr/data/install.sh' --local '/usr/data/helixscreen-ad5x-v1.1.0.tar.gz'"
-            ),
-            "{install}"
-        );
-        assert!(install.ends_with(flag), "{install}");
-        assert_eq!(other_jobs(&rig).len(), 1, "{:?}", other_jobs(&rig));
-    }
-}
-
-#[tokio::test]
-async fn ad5x_forgex_restore_runs_the_uninstaller() {
-    let rig = ad5x_forgex_rig(true);
-    let m = staging();
-    let picked = recipe(
-        "ad5x_forgex",
-        StartState::Helix(String::new()),
-        "ad5x_forgex_restore",
-    );
-    let mut r = rig.runner(&m, &picked, fleet("ad5x_forgex"));
-    let trace = drive(&mut r, next_only).await;
-    assert!(trace.done(), "{:?}", trace.end);
-    assert_eq!(
-        rig.installs()[0].0,
-        "sh '/usr/data/install.sh' --uninstall --progress"
-    );
-}
+// ---------------------------------------------------------------- CC1, Creator 5, U1
 
 fn cosmos_facts(helix: bool) -> Facts {
     let mut f = facts(json!({
@@ -4348,10 +4148,6 @@ fn each_removal_backs_up_the_database_folder_its_printer_uses() {
         ("ad5m_zmod_remove", Some("/opt/config/mod_data/database")),
         ("ad5x_remove", Some("/usr/data/config/mod_data/database")),
         (
-            "ad5x_forgex_remove",
-            Some("/usr/data/config/mod_data/database"),
-        ),
-        (
             "creator5_remove",
             Some("/usr/data/config/mod_data/database"),
         ),
@@ -4388,7 +4184,7 @@ fn mod_printers_back_up_config_without_the_software_in_it() {
             continue;
         };
         let want = match id.as_str() {
-            "ad5m_remove" | "ad5x_forgex_remove" => {
+            "ad5m_remove" => {
                 let h = restore_helix(&id.replace("_remove", "_restore_backup"));
                 let mut paths = vec!["mod".to_string()];
                 paths.extend(h.payload);
@@ -4406,7 +4202,7 @@ fn mod_printers_back_up_config_without_the_software_in_it() {
         seen += usize::from(want.is_some());
         assert_eq!(leave_out, want, "{id}");
     }
-    assert_eq!(seen, 5);
+    assert_eq!(seen, 4);
 }
 
 /// "Back up this printer" takes the backup the printer's removal takes (parts, targets, space
@@ -4595,7 +4391,6 @@ fn each_flashforge_restore_knows_helixscreens_own_settings() {
     let m = staging();
     for (id, installed) in [
         ("ad5m_restore_backup", "/etc/init.d/S90helixscreen"),
-        ("ad5x_forgex_restore_backup", "/etc/init.d/S80helixscreen"),
         (
             "ad5m_zmod_restore_backup",
             "/data/.mod/.zmod/srv/helixscreen/bin/helix-screen",
@@ -4783,7 +4578,6 @@ fn a_restore_leaves_out_what_its_backup_leaves_out() {
     };
     for (restore, backup) in [
         ("ad5m_restore_backup", "ad5m_remove"),
-        ("ad5x_forgex_restore_backup", "ad5x_forgex_remove"),
         ("ad5m_zmod_restore_backup", "ad5m_zmod_remove"),
         ("creator5_restore_backup", "creator5_remove"),
     ] {

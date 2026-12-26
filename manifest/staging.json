@@ -295,19 +295,28 @@
         {
           "when": {
             "state": "helix",
-            "helix_version": "=0.0.1"
+            "helix_version": "=0.0.1",
+            "klipper_objects": {
+              "contains": "zmod"
+            }
           },
           "recipe": "ad5x_switch_screen"
         },
         {
           "when": {
-            "state": "helix"
+            "state": "helix",
+            "klipper_objects": {
+              "contains": "zmod"
+            }
           },
           "recipe": "ad5x_helix_update"
         },
         {
           "when": {
-            "state": "modded:moonraker"
+            "state": "modded:moonraker",
+            "klipper_objects": {
+              "contains": "zmod"
+            }
           },
           "recipe": "ad5x_enable_helix"
         },
@@ -352,10 +361,13 @@
       "id": "ad5x_forgex",
       "name": "FlashForge Adventurer 5X with Forge-X",
       "photo": "printers/flashforge-adventurer-5x.png",
+      "refused": true,
       "identify": [
         {
           "cpu_arch": "mips",
-          "flashforge_udp.model": "AD5X",
+          "flashforge_udp.model": {
+            "lacks": "Adventurer5M"
+          },
           "klipper_objects": {
             "contains": "gcode_macro SUPPORT_FORGE_X"
           }
@@ -367,48 +379,6 @@
               "ifs",
               "ifs_materials",
               "ifs_toolhead_sensor toolhead"
-            ]
-          }
-        }
-      ],
-      "recipes": [
-        {
-          "when": {
-            "state": "helix"
-          },
-          "recipe": "ad5x_forgex_update"
-        },
-        {
-          "when": {
-            "state": "modded:moonraker"
-          },
-          "recipe": "ad5x_forgex_install"
-        }
-      ],
-      "fallback": {
-        "refuse": true,
-        "doc": "https://helixscreen.org/guide/install-ad5x/"
-      },
-      "restore": "ad5x_forgex_restore",
-      "remove": "ad5x_forgex_remove",
-      "restore_backup": "ad5x_forgex_restore_backup",
-      "backup": "ad5x_forgex_backup",
-      "restores_to": {
-        "ad5x_forgex_remove": "the screen Forge-X is set to show"
-      }
-    },
-    {
-      "id": "ad5x_forgex_no_ifs",
-      "name": "FlashForge Adventurer 5X with Forge-X and no IFS module",
-      "refused": true,
-      "identify": [
-        {
-          "cpu_arch": "mips",
-          "flashforge_udp.model": "AD5X",
-          "klipper_objects": {
-            "contains": "gcode_macro SUPPORT_FORGE_X",
-            "without": [
-              "ifs"
             ]
           }
         }
@@ -2663,169 +2633,6 @@
         "commits": true
       }
     ],
-    "ad5x_forgex_install": [
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "probe",
-        "ssh": "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no",
-        "fact": "helix_installed"
-      },
-      {
-        "type": "probe",
-        "ssh": "v=/usr/data/config/mod_data/variables.cfg ; p=/usr/data/config/printer.cfg ; k='^[[:space:]]*display[[:space:]]*=' ; run= ; for i in stock:STOCK feather:FEATHER guppy:GUPPY headless:HEADLESS ; do grep -q \"^[[:space:]]*\\[include[[:space:]][^]]*/${i%%:*}\\.cfg\\]\" \"$p\" 2>/dev/null && { run=${i#*:} ; break ; } ; done ; if [ ! -f \"$v\" ] || [ -z \"$run\" ] ; then echo no ; elif ! grep -q \"$k\" \"$v\" ; then [ \"$run\" = HEADLESS ] && echo yes || echo no ; elif [ ! -s /usr/data/config/mod_data/helixscreen_prev_display ] && grep -Eq \"$k[[:space:]]*'(STOCK|FEATHER|GUPPY|HEADLESS)'\" \"$v\" && ! grep -q \"$k[[:space:]]*'$run'\" \"$v\" ; then echo yes ; else echo no ; fi",
-        "fact": "forgex_reboot_pending"
-      },
-      {
-        "type": "require",
-        "fact": "forgex_reboot_pending",
-        "equals": "false",
-        "reason": "Forge-X switches the printer's screen only when it starts, and it has not restarted since its screen last changed. Reboot the printer, then try again.",
-        "doc": "https://helixscreen.org/guide/install-ad5x/",
-        "fixable": true
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "dir": "/usr/data",
-        "dry_run": true
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "commits": true,
-        "dir": "/usr/data"
-      },
-      {
-        "type": "probe",
-        "moonraker": "objects_list"
-      },
-      {
-        "type": "ssh_run",
-        "label": "Restarting the printer",
-        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
-        "timeout_s": 60
-      },
-      {
-        "type": "wait_for",
-        "target": "klipper_restart",
-        "timeout_s": 900,
-        "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5X guide: https://helixscreen.org/guide/install-ad5x/"
-      },
-      {
-        "type": "wait_for",
-        "target": "helix_service",
-        "timeout_s": 300,
-        "message": "Waiting for HelixScreen to start on the printer.",
-        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-ad5x/"
-      }
-    ],
-    "ad5x_forgex_update": [
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "probe",
-        "ssh": "for f in /etc/init.d/S80helixscreen /etc/init.d/S90helixscreen /etc/init.d/S99helixscreen /etc/init.d/helixscreen /usr/data/config/mod_data/helixscreen_payload_root; do [ -e \"$f\" ] && { echo yes; exit 0; }; done; echo no",
-        "fact": "helix_installed"
-      },
-      {
-        "type": "require",
-        "fact": "helix_installed",
-        "equals": "true",
-        "reason": "HelixScreen is not installed on this printer, so there is nothing to update. The guide shows how to install it.",
-        "doc": "https://helixscreen.org/guide/install-ad5x/"
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "update": true,
-        "dir": "/usr/data",
-        "dry_run": true
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "update": true,
-        "commits": true,
-        "dir": "/usr/data"
-      },
-      {
-        "type": "probe",
-        "moonraker": "objects_list"
-      },
-      {
-        "type": "ssh_run",
-        "label": "Restarting the printer",
-        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
-        "timeout_s": 60
-      },
-      {
-        "type": "wait_for",
-        "target": "klipper_restart",
-        "timeout_s": 900,
-        "message": "Forge-X starts HelixScreen when the printer boots, so the printer is restarting now. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the AD5X guide: https://helixscreen.org/guide/install-ad5x/"
-      },
-      {
-        "type": "wait_for",
-        "target": "helix_service",
-        "timeout_s": 300,
-        "message": "Waiting for HelixScreen to start on the printer.",
-        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-ad5x/"
-      }
-    ],
-    "ad5x_forgex_restore": [
-      {
-        "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
-      },
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "uninstall": true,
-        "commits": true,
-        "dir": "/usr/data"
-      }
-    ],
     "cc1_install": [
       {
         "type": "ssh_login",
@@ -3621,91 +3428,6 @@
         }
       }
     ],
-    "ad5x_forgex_remove": [
-      {
-        "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/\n\nIf Forge-X was set to show no screen (its headless mode) before HelixScreen, the printer's screen stays blank after this, and you use the printer from a browser."
-      },
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "backup",
-        "parts": [
-          "database",
-          "config"
-        ],
-        "targets": [
-          "computer"
-        ],
-        "db_dir": "/usr/data/config/mod_data/database",
-        "moonraker": {
-          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        },
-        "leave_out": {
-          "paths": [
-            "mod",
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "keep": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
-          ]
-        }
-      },
-      {
-        "type": "helix_install",
-        "platform": "ad5x",
-        "uninstall": true,
-        "commits": true,
-        "dir": "/usr/data"
-      },
-      {
-        "type": "probe",
-        "moonraker": "objects_list"
-      },
-      {
-        "type": "probe",
-        "ssh": "v=/usr/data/config/mod_data/variables.cfg ; d=$(sed -n \"s/^[[:space:]]*display[[:space:]]*=[[:space:]]*'\\{0,1\\}\\([A-Z]*\\).*/\\1/p\" \"$v\" 2>/dev/null | tail -n 1) ; case \"$d\" in STOCK) echo \"FlashForge's own screen\" ;; FEATHER) echo \"Forge-X's Feather screen\" ;; GUPPY) echo \"GuppyScreen\" ;; HEADLESS) echo \"Forge-X's headless mode, with no screen\" ;; *) echo \"the printer's own screen\" ;; esac",
-        "fact": "restores_to"
-      },
-      {
-        "type": "ssh_run",
-        "label": "Restarting the printer",
-        "command": "[ -x /sbin/reboot ] || { echo 'FATAL: /sbin/reboot is missing on this printer' ; exit 1 ; } ; ( sleep 5 ; /sbin/reboot ) > /dev/null 2>&1 &",
-        "timeout_s": 60
-      },
-      {
-        "type": "wait_for",
-        "target": "klipper_restart",
-        "timeout_s": 900,
-        "message": "The printer is restarting so its screen starts. Do not power off the printer.",
-        "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5x/"
-      }
-    ],
     "cc1_remove": [
       {
         "type": "info",
@@ -4035,107 +3757,6 @@
         }
       }
     ],
-    "ad5x_forgex_restore_backup": [
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "restore_backup",
-        "moonraker": {
-          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        },
-        "db_dir": "/usr/data/config/mod_data/database",
-        "commits": true,
-        "helix": {
-          "installed": [
-            "/etc/init.d/S80helixscreen",
-            "/etc/init.d/S90helixscreen",
-            "/etc/init.d/S99helixscreen",
-            "/etc/init.d/helixscreen",
-            "/usr/data/config/mod_data/helixscreen_payload_root"
-          ],
-          "payload": [
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "settings": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
-          ],
-          "service": {
-            "stop": "cd /usr/data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.forge-x \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
-            "start": "cd /usr/data/.mod/.forge-x/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.forge-x \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
-          },
-          "screen": {
-            "file": "mod_data/variables.cfg",
-            "line": "display = 'HEADLESS'",
-            "lines": [
-              {
-                "file": "mod_data/variables.cfg",
-                "starts": [
-                  "display =",
-                  "display_off ="
-                ]
-              },
-              {
-                "file": "printer.cfg",
-                "starts": [
-                  "[include ./mod/config/stock.cfg]",
-                  "[include ./mod/config/feather.cfg]",
-                  "[include ./mod/config/guppy.cfg]",
-                  "[include ./mod/config/headless.cfg]",
-                  "[include ./mod/mod.cfg]",
-                  "[include ./mod/display_off.cfg]"
-                ]
-              }
-            ]
-          }
-        },
-        "leave_out": {
-          "paths": [
-            "mod",
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "keep": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
-          ]
-        }
-      }
-    ],
     "creator5_restore_backup": [
       {
         "type": "ssh_login",
@@ -4340,58 +3961,6 @@
         "leave_out": {
           "paths": [
             "mod"
-          ]
-        }
-      }
-    ],
-    "ad5x_forgex_backup": [
-      {
-        "type": "ssh_login",
-        "logins": [
-          {
-            "user": "root",
-            "password": "root"
-          },
-          {
-            "user": "root",
-            "password": "klipper"
-          }
-        ],
-        "ask_if_failed": true
-      },
-      {
-        "type": "backup",
-        "parts": [
-          "database",
-          "config"
-        ],
-        "targets": [
-          "computer"
-        ],
-        "db_dir": "/usr/data/config/mod_data/database",
-        "moonraker": {
-          "stop": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker stop",
-          "start": "chroot /usr/data/.mod/.forge-x /opt/config/mod/.root/S65moonraker start"
-        },
-        "leave_out": {
-          "paths": [
-            "mod",
-            "mod_data/helixscreen",
-            "mod_data/helixscreen_prev_display",
-            "mod_data/helixscreen_payload_root"
-          ],
-          "keep": [
-            "mod_data/helixscreen/config/settings.json",
-            "mod_data/helixscreen/config/helixscreen.env",
-            "mod_data/helixscreen/config/tool_spools.json",
-            "mod_data/helixscreen/config/pending_remap.json",
-            "mod_data/helixscreen/config/crash_history.json",
-            "mod_data/helixscreen/config/user_filaments.json",
-            "mod_data/helixscreen/config/custom_images",
-            "mod_data/helixscreen/config/themes",
-            "mod_data/helixscreen/config/printer_database.d",
-            "mod_data/helixscreen/config/sounds",
-            "mod_data/helixscreen/config/icons"
           ]
         }
       }
