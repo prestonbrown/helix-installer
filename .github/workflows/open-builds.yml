@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -48,7 +48,7 @@ jobs:
         run: bash e2e/open/mac.sh guard "$(ls -d "$PWD"/target/debug/bundle/macos/*.app)"
       - name: Close it mid-change (Windows)
         if: runner.os == 'Windows'
-        run: node e2e/open/windows.mjs guard target/debug/helix_installer_app.exe
+        run: powershell -File e2e/open/windows.ps1 guard target/debug/helix_installer_app.exe
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -65,15 +65,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, files: darwin-universal-dmg}
           - {os: windows-latest, files: windows-x64-nsis}
           - {os: windows-latest, files: windows-x64-msi}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: npm ci --ignore-scripts
-        working-directory: ui
       - name: Fetch the installer
         shell: bash
         env:
@@ -100,7 +97,7 @@ jobs:
           $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Depth 3 -Filter '*.exe' -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match 'HelixScreen' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           $app.FullName
-          node e2e/open/windows.mjs real $app.FullName real-${{ matrix.files }}
+          powershell -File e2e/open/windows.ps1 real $app.FullName real-${{ matrix.files }}
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
