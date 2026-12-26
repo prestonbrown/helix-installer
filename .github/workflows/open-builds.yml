@@ -1,0 +1,55 @@
+name: Open the builds
+
+# Opens the app on real macOS and Windows desktops: a debug build to check what closing does while
+# a printer is part-way changed, and the installers a release run built.
+on:
+  push:
+    branches: [ci/open-builds]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The release.yml run whose installers are opened.
+  RELEASE_RUN: ""
+
+jobs:
+  guard:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - name: Build the debug app
+        shell: bash
+        working-directory: crates/app
+        run: |
+          echo '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}' > ci-config.json
+          node ../../scripts/tauri-signed.cjs build --debug --config ci-config.json \
+            ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }}
+      - name: Close it mid-change (macOS)
+        if: runner.os == 'macOS'
+        run: bash e2e/open/mac.sh guard "$(ls -d "$PWD"/target/debug/bundle/macos/*.app)"
+      - name: Close it mid-change (Windows)
+        if: runner.os == 'Windows'
+        run: node e2e/open/windows.mjs guard target/debug/helix_installer_app.exe
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: guard-${{ matrix.os }}
+          path: out

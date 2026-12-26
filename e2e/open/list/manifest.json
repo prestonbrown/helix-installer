@@ -1,0 +1,46 @@
+{
+ "manifest_version": 1,
+ "min_app_version": "0.2.0",
+ "artifacts": {},
+ "printers": [
+  {
+   "id": "fake",
+   "name": "Test printer",
+   "identify": [
+    {
+     "cpu_model": {
+      "prefix": "Raspberry Pi"
+     }
+    }
+   ],
+   "recipes": [
+    {
+     "when": {
+      "state": "modded:moonraker"
+     },
+     "recipe": "slow"
+    }
+   ],
+   "restore": "slow",
+   "fallback": {
+    "refuse": true,
+    "doc": "https://helixscreen.org/guide/"
+   }
+  }
+ ],
+ "recipes": {
+  "slow": [
+   {
+    "type": "moonraker_gcode",
+    "script": "SHOW_HELIXSCREEN",
+    "commits": true
+   },
+   {
+    "type": "wait_for",
+    "target": "klipper_restart",
+    "timeout_s": 600,
+    "message": "Waiting for the test printer."
+   }
+  ]
+ }
+}
