@@ -660,6 +660,10 @@ pub enum Step {
         /// `doc`, and continues or stops.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         warn: bool,
+        /// `reason` says what the user can do about it, so the refusal is not final: the app
+        /// offers to try again. Words only; the check is the same.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixable: bool,
         #[serde(default)]
         commits: bool,
     },
@@ -971,11 +975,24 @@ impl Step {
                 heading: Some(_), ..
             }
             | Step::Info { finish: true, .. }
+            | Step::Require { fixable: true, .. }
             | Step::SshLogin {
                 login_help: Some(_),
                 ..
             } => FIELDS_0_2_APP_VERSION,
+            Step::Ask { choices, .. } if choices.iter().any(|c| c.detail.is_some()) => {
+                FIELDS_0_2_APP_VERSION
+            }
             _ => "0.1.0",
+        }
+    }
+
+    /// The step puts HelixScreen on the printer, changes it there, or takes it off.
+    pub fn changes_helixscreen(&self) -> bool {
+        match self {
+            Step::HelixInstall { dry_run, check, .. } => !dry_run && !check,
+            Step::SerialFlash { .. } | Step::MoonrakerUpdate { .. } => true,
+            _ => false,
         }
     }
 

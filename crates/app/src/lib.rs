@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
+use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::{Emitter, Manager};
 
 #[cfg(not(debug_assertions))]
@@ -35,6 +36,8 @@ const PUBKEY_ENV: &str = "HELIX_INSTALLER_PUBKEY";
 const PQ_PUBKEY_ENV: &str = "HELIX_INSTALLER_PQ_PUBKEY";
 /// Sent to the window when the user closes it while a printer is part-way changed.
 const CLOSE_ASKED: &str = "close-asked";
+/// The Quit item of the macOS app menu.
+const QUIT_ID: &str = "quit-when-safe";
 /// `stable` or `beta`: the HelixScreen release channel every install reads, over the recipes'.
 const CHANNEL_ENV: &str = "HELIX_INSTALLER_CHANNEL";
 
@@ -111,6 +114,38 @@ fn open_log(dir: std::io::Result<PathBuf>) -> Option<Arc<AppLog>> {
     }
 }
 
+/// Work under way that would leave a printer part-way changed holds the app open; the window
+/// then asks the user.
+fn held_open(app: &tauri::AppHandle) -> bool {
+    let held = app.state::<AppCore>().must_not_close();
+    if held {
+        let _ = app.emit(CLOSE_ASKED, ());
+    }
+    held
+}
+
+/// Tauri's usual menu with a Quit item of our own: macOS ends the app at once for the built-in
+/// one (Cmd+Q), with no event that could hold it open.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn menu_with_own_quit(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(own)) = menu.items()?.first() {
+        // Quit is the last item of the app's own menu.
+        if let Some(last) = own.items()?.len().checked_sub(1) {
+            own.remove_at(last)?;
+        }
+        let name = format!("Quit {}", app.package_info().name);
+        own.append(&MenuItem::with_id(
+            app,
+            QUIT_ID,
+            name,
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+    }
+    Ok(menu)
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     if let Some(updater) = updater::plugin() {
@@ -131,16 +166,22 @@ pub fn run() {
                 &[],
             );
             app.manage(core);
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu_with_own_quit(app.handle())?)?;
             app.manage(updater::PendingUpdate::default());
             tauri::async_runtime::spawn(updater::check(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<AppCore>().must_not_close() {
+                if held_open(window.app_handle()) {
                     api.prevent_close();
-                    let _ = window.emit(CLOSE_ASKED, ());
                 }
+            }
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_ID && !held_open(app) {
+                app.exit(0);
             }
         })
         .invoke_handler(tauri::generate_handler![

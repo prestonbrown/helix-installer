@@ -128,6 +128,12 @@ describe("a removal from a printer that had no screen on", () => {
   });
 });
 
+describe("a switch back that stopped part-way", () => {
+  it("never says the printer was switching to HelixScreen", () => {
+    expect(stoppedState("moonraker_gcode", "switch_back")).toMatch(/its other screen/);
+  });
+});
+
 describe("sentence", () => {
   it("leaves a file's name as it is written", () => {
     expect(sentence("install.sh step 4 failed")).toBe("install.sh step 4 failed.");
@@ -136,6 +142,9 @@ describe("sentence", () => {
 });
 
 describe("a run the installer turned down", () => {
+  it("is not called unsupported when the user can put it right", () => {
+    expect(refusedHeading("install", "require", true)).toBe("The install didn't start");
+  });
   it("is called unsupported only when an install or update checked the printer itself", () => {
     expect(refusedHeading("install", "require")).toMatch(/can't be set up/);
     expect(refusedHeading("update", "helix_install")).toBe("The update didn't start");

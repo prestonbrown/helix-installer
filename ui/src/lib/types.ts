@@ -226,6 +226,8 @@ export interface RunInfo {
   restarted: boolean;
   /** The run has seen HelixScreen running on the printer. */
   running: boolean;
+  /** The step checks something the user can put right, and says how. */
+  fixable: boolean;
 }
 
 export interface FinishNote {

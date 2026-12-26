@@ -2188,3 +2188,50 @@ async fn another_listing_error_is_still_logged() {
     assert!(c.printer_backups(&key).await.unwrap().is_empty());
     assert!(log.contents().contains("not listed"), "{}", log.contents());
 }
+
+/// Two printers run by one computer differ only in Moonraker's port.
+#[tokio::test]
+async fn trying_a_refused_run_again_asks_the_same_printer_on_its_own_port() {
+    let f = Fakes::new();
+    f.ssh.accept(ADDR, "root", PASSWORD);
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = write_manifest_with_tasks(src.path());
+    let mut host = Host::new(ADDR);
+    host.moonraker_port = 7126;
+    let c = AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            host,
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box" })),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(&f, data.path(), Some(path))
+    });
+    let key = c.discover().await.unwrap()[0].key.clone();
+    let restore = || serde_json::from_value(json!("restore_backup")).unwrap();
+    let err = c.start_task(&key, Some("k1"), restore()).await.unwrap_err();
+    assert_eq!(
+        err.kind,
+        ErrorKind::Unsupported,
+        "another model's steps never run on it"
+    );
+    let run = c.start_task(&key, None, restore()).await.unwrap();
+    settle(&c, &run, None).await;
+    let login = Input::Login(Login::new("root", PASSWORD));
+    let ev = settle(&c, &run, Some(login)).await;
+    assert!(matches!(ev, Event::Refused { .. }), "{ev:?}");
+
+    let again = c.start_again(&run).await.unwrap();
+    assert_ne!(again, run);
+    let view = c.advance(&again, None).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(view.run.task).unwrap(),
+        "restore_backup"
+    );
+    let saved = std::fs::read_dir(data.path().join("runs"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy() == format!("{again}.json"))
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+    assert_eq!(saved["host"]["moonraker_port"], 7126);
+}

@@ -1087,8 +1087,16 @@ impl BackupJob {
         }
     }
 
+    /// The unfinished folder, when it is on the printer.
+    pub fn partial_on_printer(&self) -> Option<&str> {
+        match &self.partial {
+            Place::Printer(p) => Some(p),
+            Place::Host(_) => None,
+        }
+    }
+
     /// Removes the unfinished folder on this computer. One on the printer is removed by a
-    /// failing `tick`, or by `sweep_partials` at the next backup.
+    /// failing `tick`, by `steps::backup_stopped`, or by `sweep_partials` at the next backup.
     pub fn discard(&self) {
         if let Place::Host(p) = &self.partial {
             let _ = std::fs::remove_dir_all(p);

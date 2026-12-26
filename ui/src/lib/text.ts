@@ -78,6 +78,9 @@ export function stoppedState(kind: string | null, task?: RunTask): string {
   if (task === "remove" && (kind === "helix_install" || kind === "moonraker_gcode")) {
     return "HelixScreen is only partly removed. The printer's screen may be blank, or may still show HelixScreen, until the removal finishes.";
   }
+  if (task === "switch_back" && kind === "moonraker_gcode") {
+    return "The installer asked your printer to show its other screen again, and the switch did not finish. The printer's screen may be blank or restarting. HelixScreen is still installed.";
+  }
   switch (kind) {
     case "serial_flash":
       return "HelixScreen was being written to the K-Touch. It may not start, or its screen may stay blank, until it is written again. This cannot damage it: its chip always accepts a new write over USB.";
@@ -125,6 +128,12 @@ export interface Finish {
   warnings: string[];
 }
 
+/** The folder a run's notes are about, and whether it is on this computer. */
+export function noteFolder(notes: FinishNote[]): Finish["folder"] {
+  const at = notes.find((n) => n.path);
+  return at?.path ? { path: at.path, here: !at.on_printer } : null;
+}
+
 /** The finish screen. `printer` is the printer as a sentence names it (`printerWord`). A run that
  * saw HelixScreen running there (`running`) says so. A run that found HelixScreen current is a success that changed
  * nothing; one that ended with a note says what to check. A run that has seen the printer back
@@ -144,8 +153,7 @@ export function finishScreen(
 ): Finish {
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
-  const at = kept.find((n) => n.path);
-  const folder = at?.path ? { path: at.path, here: !at.on_printer } : null;
+  const folder = noteFolder(kept);
   if (task === "backup") {
     const made = keptLines.length > 0 || warnings.length > 0;
     const onPrinter = kept.some((n) => n.on_printer);
@@ -249,14 +257,15 @@ export function stoppedHeading(task: RunTask | undefined): string {
 
 /** The heading of a run the installer turned down. Only an install or update whose printer does
  * not meet what it needs is one the installer can't do; anything else may work on another try. */
-export function refusedHeading(task: RunTask | undefined, kind: string | null): string {
-  if (unsupported(task, kind)) return "This printer can't be set up automatically";
+export function refusedHeading(task: RunTask | undefined, kind: string | null, fixable = false): string {
+  if (unsupported(task, kind, fixable)) return "This printer can't be set up automatically";
   return `The ${runNoun(task)} didn't start`;
 }
 
-/** Whether the printer itself is what an install or update turned down. */
-export function unsupported(task: RunTask | undefined, kind: string | null): boolean {
-  return kind === "require" && (task === undefined || task === "install" || task === "update");
+/** Whether the printer itself is what an install or update turned down, for good: not something
+ * the user can put right (`fixable`). */
+export function unsupported(task: RunTask | undefined, kind: string | null, fixable = false): boolean {
+  return !fixable && kind === "require" && (task === undefined || task === "install" || task === "update");
 }
 
 export function isUrl(s: string | null | undefined): s is string {

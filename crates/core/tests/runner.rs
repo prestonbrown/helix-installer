@@ -610,6 +610,81 @@ fn only_the_runs_a_printer_still_needs_are_offered_again() {
     assert_eq!(offered(&[("a", Done, true), ("b", Running, false)]), ["b"]);
 }
 
+/// Whether run "a", which stopped after it changed the printer, is still offered once "b"
+/// finished. `change` edits "a" and "b" from two installs by one recipe on one printer.
+fn still_offered(change: impl Fn(&mut RunState, &mut RunState)) -> bool {
+    let f = Fakes::new();
+    let dir = tempfile::tempdir().unwrap();
+    let m = manifest(json!([{ "type": "info", "text": "x" }]));
+    let facts = json!({ "serial": "A1" });
+    let (mut a, mut b) = (state("a", facts.clone()), state("b", facts));
+    b.status = RunStatus::Done;
+    for s in [&mut a, &mut b] {
+        s.committed = true;
+        s.changes_helixscreen = true;
+    }
+    change(&mut a, &mut b);
+    for s in [a, b] {
+        Runner::new(f.env(), m.clone(), s).save(dir.path()).unwrap();
+    }
+    !Runner::list_unfinished(dir.path()).is_empty()
+}
+
+#[test]
+fn a_part_way_run_goes_only_when_a_finished_one_settles_it_on_the_same_printer() {
+    assert!(!still_offered(|_, _| ()));
+    assert!(!still_offered(|_, b| b.recipe_id = "update".into()));
+    // Another K-Touch on the same USB port, or another printer given the same address.
+    assert!(still_offered(|_, b| {
+        b.facts.insert("serial".into(), json!("B2"));
+    }));
+    assert!(still_offered(|_, b| b.printer_id = "other".into()));
+    // A restore or a screen switch, which leaves a part-way install as it was.
+    assert!(still_offered(|_, b| {
+        b.recipe_id = "put_back".into();
+        b.changes_helixscreen = false;
+    }));
+}
+
+#[tokio::test]
+async fn a_stop_asked_of_work_that_failed_does_not_end_the_retry() {
+    let f = Fakes::new();
+    let m = manifest(json!([{ "type": "info", "text": "x" }]));
+    let mut s = state("run1", json!({}));
+    s.status = RunStatus::Failed {
+        reason: "r".into(),
+        help: None,
+    };
+    let mut r = Runner::new(f.env(), m, s);
+    r.live().ask_stop();
+    assert_eq!(info_text(&r.advance(None).await), "x");
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_wait_at_once() {
+    let f = Fakes::new();
+    let m = manifest(json!([
+        { "type": "wait_for", "target": "moonraker", "timeout_s": 600, "message": "Waiting" }
+    ]));
+    let mut r = Runner::new(f.env(), m, state("run1", json!({})));
+    let ev = r.advance(None).await;
+    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+    let before = f.env().clock.now();
+    r.live().ask_stop();
+    let ev = settle(&mut r, None).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Refused {
+                cancelled: true,
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    assert_eq!(f.env().clock.now(), before, "it polled no further");
+}
+
 #[tokio::test]
 async fn a_stop_asked_while_working_ends_the_run_only_before_it_changed_the_printer() {
     for committed in [false, true] {

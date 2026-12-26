@@ -25,13 +25,13 @@ use helix_installer_core::detect;
 use helix_installer_core::discovery::{self, target, Candidate, SearchProgress, SearchView};
 use helix_installer_core::facts::Facts;
 use helix_installer_core::identify::{
-    backup_for, identify, identify_as, remove_for, restore_backup_for, start_state, Identified,
-    StartState,
+    backup_for, could_be, identify, identify_as, remove_for, restore_backup_for, start_state,
+    Identified, StartState,
 };
 use helix_installer_core::keys::{ListKeys, ReleaseKeys};
 use helix_installer_core::manifest::{
-    models_name, restarted_before, Channel, Manifest, ManifestCache, ManifestError, RestoreSel,
-    SignedManifest, Step, Verified, WaitTarget,
+    models_name, restarted_before, Channel, Cond, Manifest, ManifestCache, ManifestError, Printer,
+    RestoreSel, SignedManifest, Step, Verified, WaitTarget,
 };
 use helix_installer_core::manifest_sig::{signatures_location, MAX_LIST_BYTES, MAX_LIST_SIG_BYTES};
 use helix_installer_core::printer_db::{self, DbCache, PrinterDb};
@@ -42,7 +42,7 @@ use helix_installer_core::steps::backup::{self as backup_step, BackupHost, KeptB
 use helix_installer_core::steps::keep_gcodes;
 use helix_installer_core::steps::release;
 use helix_installer_core::steps::{RESTORES_TO_FACT, UPDATED_TO_FACT};
-use helix_installer_core::transport::{Env, TransportError};
+use helix_installer_core::transport::{Env, Host, TransportError};
 use helix_installer_core::version::ReleaseVersion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -335,6 +335,8 @@ pub struct RunInfo {
     pub restarted: bool,
     /// The run has seen HelixScreen running on the printer.
     pub running: bool,
+    /// The step checks something the user can put right, and says how.
+    pub fixable: bool,
 }
 
 /// What a run does, from the recipe it runs.
@@ -362,6 +364,18 @@ fn keeps_installed(m: &Manifest, recipe_id: &str) -> bool {
         .is_some_and(|steps| !steps.iter().any(Step::uninstalls))
 }
 
+/// Every rule that picks the recipe asks for a printer HelixScreen is already on.
+fn only_when_installed(p: &Printer, recipe_id: &str) -> bool {
+    p.recipes
+        .iter()
+        .filter(|c| c.recipe == recipe_id)
+        .all(|c| match c.when.get("state") {
+            Some(Cond::Exact(s)) => s.starts_with("helix"),
+            Some(Cond::Prefix { prefix }) => prefix.starts_with("helix"),
+            _ => false,
+        })
+}
+
 fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
     let Some(p) = m.printers.iter().find(|p| p.id == printer_id) else {
         return RunKind::Install;
@@ -371,6 +385,8 @@ fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
             steps.iter().any(Step::updates)
                     // ZMOD's own updater does the whole job; elsewhere it is one step of an install.
                     || matches!(steps.first(), Some(Step::MoonrakerUpdate { .. }))
+                    // Only checks an installed HelixScreen: what it says is about updating it.
+                    || (only_when_installed(p, recipe_id) && !steps.iter().any(Step::commits))
         });
         return if updates {
             RunKind::Update
@@ -638,6 +654,12 @@ fn run_info(r: &Runner) -> RunInfo {
                 )
             })
         }) && state.done_kind.is_none(),
+        fixable: steps.is_some_and(|s| {
+            matches!(
+                s.get(state.step_index),
+                Some(Step::Require { fixable: true, .. })
+            )
+        }),
     }
 }
 
@@ -1317,9 +1339,14 @@ impl AppCore {
     /// Asks the address the user typed what it is. An address where nothing answers is still
     /// returned (status `NoAnswer`): a stock printer runs nothing the installer can ask.
     pub async fn add_manual_host(&self, ip: &str) -> Result<CandidateView, CommandError> {
-        let m = self.manifest().await?;
         let host = discovery::manual_host(ip)
             .map_err(|e| CommandError::new(ErrorKind::NotAnAddress, e.to_string()))?;
+        self.ask_host(host).await
+    }
+
+    /// Asks `host` what it is, on its own Moonraker port first, and holds the answer.
+    async fn ask_host(&self, host: Host) -> Result<CandidateView, CommandError> {
+        let m = self.manifest().await?;
         let (host, facts) =
             discovery::probe_typed_host(self.cfg.env.moonraker.as_ref(), host).await;
         let candidate = Candidate::new(host, facts.unwrap_or_default());
@@ -1445,7 +1472,15 @@ impl AppCore {
         let m = self.manifest().await?;
         let c = self.candidate(candidate_key)?;
         let ids = match (printer_id, identify(&m.manifest, &c.facts)) {
-            (Some(id), _) => vec![id.to_string()],
+            (Some(id), _) => {
+                if !could_be(&m.manifest, id, &c.facts) {
+                    return Err(CommandError::new(
+                        ErrorKind::Unsupported,
+                        "what answers at this address is another model now",
+                    ));
+                }
+                vec![id.to_string()]
+            }
             (None, Identified::Recipe { printer_id, .. }) => vec![printer_id],
             (None, Identified::Ambiguous { candidates }) => {
                 if shared_task(&m.manifest, &candidates, &c.facts, task).is_none() {
@@ -1637,7 +1672,8 @@ impl AppCore {
         };
         let addr = &state.host.addr;
         let key = match discovery::manual_host(addr) {
-            Ok(_) => self.add_manual_host(addr).await?.key,
+            // The saved host, whose port tells apart two printers run by one computer.
+            Ok(_) => self.ask_host(state.host.clone()).await?.key,
             // A screen on a USB port, which answers only once its run opens the port.
             Err(_) => addr.clone(),
         };

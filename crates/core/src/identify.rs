@@ -339,6 +339,11 @@ fn not_recognized() -> Identified {
     }
 }
 
+/// What the printer answered fits the model `printer_id`; one that answered nothing may be any.
+pub fn could_be(m: &Manifest, printer_id: &str, f: &Facts) -> bool {
+    f.is_empty() || matching(m, f).iter().any(|p| p.id == printer_id)
+}
+
 /// Identifies the printer as the model the user picked, which is how a printer that answers
 /// nothing (stock firmware) or answers like several models is named. The pick only chooses
 /// among the models the facts are consistent with: a printer that answered anything at all

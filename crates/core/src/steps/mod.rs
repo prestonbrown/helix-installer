@@ -136,6 +136,11 @@ impl Session {
     }
 
     /// Forgets a launch that was prepared and removes a backup that was still being copied.
+    /// A backup is part-way written to the printer.
+    pub(crate) fn backup_on_printer(&self) -> bool {
+        matches!(&self.backup, Some(backup::State::Copying(job)) if job.partial_on_printer().is_some())
+    }
+
     pub(crate) fn drop_step_work(&mut self) {
         self.prepared_install = None;
         if let Some(backup::State::Copying(job)) = self.backup.take() {
@@ -562,6 +567,40 @@ pub(crate) async fn stopped_early(ctx: &mut StepCtx<'_>) {
     helix_install::remove_uploaded(ctx).await;
 }
 
+/// Removes the backup the current step has part-way written to the printer.
+pub(crate) async fn backup_stopped(ctx: &mut StepCtx<'_>) {
+    let recipe = ctx.recipe;
+    if let Some(spec) = recipe.get(ctx.step).and_then(backup_spec) {
+        backup::remove_unfinished(ctx, &spec).await;
+    }
+}
+
+fn backup_spec(step: &Step) -> Option<backup::Spec<'_>> {
+    let Step::Backup {
+        parts,
+        targets,
+        printer_dir,
+        moonraker,
+        db_dir,
+        firmware,
+        leave_out,
+        ..
+    } = step
+    else {
+        return None;
+    };
+    Some(backup::Spec {
+        parts,
+        targets,
+        printer_dir: printer_dir.as_deref(),
+        moonraker: moonraker.as_ref(),
+        db_dir: db_dir.as_deref(),
+        firmware: firmware.as_deref(),
+        helix: None,
+        leave_out: leave_out.as_ref(),
+    })
+}
+
 /// Runs a step the runner implements itself. Step types that need a handler fail until one is
 /// registered.
 pub(crate) async fn run_builtin(
@@ -643,28 +682,10 @@ pub(crate) async fn run_builtin(
             help,
             ..
         } => wait_for::run(ctx, *target, *timeout_s, message, help, input).await,
-        Step::Backup {
-            parts,
-            targets,
-            printer_dir,
-            moonraker,
-            db_dir,
-            firmware,
-            leave_out,
-            ..
-        } => {
-            let spec = backup::Spec {
-                parts,
-                targets,
-                printer_dir: printer_dir.as_deref(),
-                moonraker: moonraker.as_ref(),
-                db_dir: db_dir.as_deref(),
-                firmware: firmware.as_deref(),
-                helix: None,
-                leave_out: leave_out.as_ref(),
-            };
-            backup::run(ctx, &spec, input).await
-        }
+        Step::Backup { .. } => match backup_spec(step) {
+            Some(spec) => backup::run(ctx, &spec, input).await,
+            None => StepOutcome::failed("the backup step cannot be read"),
+        },
         Step::RestoreBackup {
             printer_dir,
             moonraker,

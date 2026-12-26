@@ -1542,6 +1542,32 @@ async fn answered(
     }
 }
 
+/// Removes the backup a stopped run has part-way written to the printer, or says where it is
+/// when that fails: it can take gigabytes there.
+pub(crate) async fn remove_unfinished(ctx: &mut StepCtx<'_>, spec: &Spec<'_>) {
+    let Some(State::Copying(job)) = ctx.session.backup.take() else {
+        return;
+    };
+    let Some(at) = job.partial_on_printer().map(str::to_string) else {
+        ctx.session.backup = Some(State::Copying(job));
+        return;
+    };
+    let removed = SshFs::new(ctx, spec, None).remove_partial(&at).await;
+    if let Err(why) = removed {
+        ctx.log(format!("the unfinished backup {at} is still there: {why}"));
+        let step = ctx.step;
+        ctx.finish_notes.push(FinishNote {
+            step,
+            text: "The unfinished backup could not be deleted, so it still takes up space on \
+                   your printer. You can delete its folder"
+                .into(),
+            warn: true,
+            path: Some(at),
+            on_printer: true,
+        });
+    }
+}
+
 async fn copy(
     ctx: &mut StepCtx<'_>,
     spec: &Spec<'_>,

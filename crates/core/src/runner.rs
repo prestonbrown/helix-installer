@@ -207,10 +207,14 @@ impl Runner {
         sig: &str,
         keys: &ListKeys,
         app_version: &str,
-        state: RunState,
+        mut state: RunState,
     ) -> io::Result<Runner> {
         let manifest = verify_and_parse(manifest_bytes, sig, keys, app_version)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        state.changes_helixscreen = manifest
+            .recipes
+            .get(&state.recipe_id)
+            .is_some_and(|steps| steps.iter().any(Step::changes_helixscreen));
         run_state::save_manifest(dir, &state.run_id, manifest_bytes, sig)?;
         let runner = Runner::new(env, Arc::new(manifest), state).with_autosave(dir.to_path_buf());
         runner.save(dir)?;
@@ -316,6 +320,12 @@ impl Runner {
     /// ends. `input` answers the prompt the previous call returned. After `Failed`, the next
     /// call retries the failed step.
     pub async fn advance(&mut self, input: Option<Input>) -> Event {
+        // A stop asked of work that then failed, or just as it came to ask something, is not
+        // about what the user does next.
+        let goes_on = input.as_ref().is_some_and(|i| !matches!(i, Input::Cancel));
+        if goes_on || matches!(self.state.status, RunStatus::Failed { .. }) {
+            self.live.drop_stop();
+        }
         self.show_standing();
         self.live.under_way(true);
         let event = self.advance_steps(input).await;
@@ -974,6 +984,10 @@ impl Runner {
     async fn cancel(&mut self, manifest: &Manifest) -> Event {
         self.live.drop_stop();
         self.session.release_flash().await;
+        if !self.state.committed && self.session.backup_on_printer() {
+            let mut ctx = self.step_ctx(manifest);
+            steps::backup_stopped(&mut ctx).await;
+        }
         self.session.drop_step_work();
         if !self.state.committed && self.session.signed_in() {
             let mut ctx = self.step_ctx(manifest);

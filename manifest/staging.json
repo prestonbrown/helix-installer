@@ -2175,7 +2175,8 @@
         "fact": "forgex_reboot_pending",
         "equals": "false",
         "reason": "Forge-X switches the printer's screen only when it starts, and it has not restarted since its screen last changed. Reboot the printer, then try again.",
-        "doc": "https://helixscreen.org/guide/install-ad5m/"
+        "doc": "https://helixscreen.org/guide/install-ad5m/",
+        "fixable": true
       },
       {
         "type": "helix_install",
@@ -2582,7 +2583,7 @@
       },
       {
         "type": "info",
-        "text": "HelixScreen is running on your K-Touch. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
+        "text": "HelixScreen is on your K-Touch, which has restarted. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
         "finish": true
       }
     ],
@@ -2692,7 +2693,8 @@
         "fact": "forgex_reboot_pending",
         "equals": "false",
         "reason": "Forge-X switches the printer's screen only when it starts, and it has not restarted since its screen last changed. Reboot the printer, then try again.",
-        "doc": "https://helixscreen.org/guide/install-ad5x/"
+        "doc": "https://helixscreen.org/guide/install-ad5x/",
+        "fixable": true
       },
       {
         "type": "helix_install",

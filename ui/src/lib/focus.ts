@@ -2,13 +2,14 @@
 // Keyboard focus: where it goes when a screen replaces another, and arrow keys in radio groups.
 import type { Action } from "svelte/action";
 
-/** Moves focus to what a new screen starts with: its first empty text field, else its heading,
+/** Moves focus to what a new screen starts with: the first empty text field of its
+ * first form, else its heading,
  * so a keyboard or screen reader user starts there and not at the top of the window. */
 export function focusScreen(root: HTMLElement | null | undefined): void {
   if (!root) return;
-  const field = root.querySelector<HTMLInputElement>("form input[type=text], form input[type=password]");
-  const fields = [...root.querySelectorAll<HTMLInputElement>("form input[type=text], form input[type=password]")];
-  const target = fields.find((f) => !f.value) ?? field ?? root.querySelector<HTMLElement>("h1") ?? root;
+  const form = root.querySelector("form");
+  const fields = [...(form?.querySelectorAll<HTMLInputElement>("input[type=text], input[type=password]") ?? [])];
+  const target: HTMLElement = fields.find((f) => !f.value) ?? fields[0] ?? root.querySelector<HTMLElement>("h1") ?? root;
   if (!(target instanceof HTMLInputElement)) target.tabIndex = -1;
   target.focus({ preventScroll: target === root });
 }

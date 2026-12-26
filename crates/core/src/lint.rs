@@ -471,6 +471,7 @@ const PROSE: &[&str] = &[
     "button",
     "heading",
     "finish",
+    "fixable",
     "login_help",
     "detail",
 ];
@@ -944,9 +945,16 @@ fn lint_recipe(
             button,
             heading,
             finish,
+            commits,
             ..
         } = s
         {
+            if *finish && *commits {
+                err(
+                    id,
+                    format!("step {i}: an info that finishes the run cannot have commits: true"),
+                );
+            }
             if *finish && i + 1 != steps.len() {
                 err(
                     id,

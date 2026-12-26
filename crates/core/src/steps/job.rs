@@ -125,6 +125,10 @@ pub(crate) async fn follow(
         if cursor.lines[first_new..].iter().any(|l| is_event(l)) {
             return Ok(Followed::Event);
         }
+        // The runner ends the run at the next event; a job that says nothing sends none.
+        if ctx.live.stopping_now() {
+            return Ok(Followed::Event);
+        }
         let quiet = now.duration_since(cursor.last_growth).unwrap_or_default();
         if quiet >= silence {
             return Ok(Followed::Silent);

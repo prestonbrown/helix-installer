@@ -331,6 +331,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   moonraker_start_by_hand: null,
   restarted: false,
   running: false,
+  fixable: false,
   ...over,
 });
 
@@ -785,7 +786,7 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       committed: true,
       done_kind: "note",
       done_note:
-        "HelixScreen is running on your K-Touch. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
+        "HelixScreen is on your K-Touch, which has restarted. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
     }),
   },
   login_generic: {
@@ -800,6 +801,25 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
       key_locked: false,
     },
     run: run({ ...klipperHost, step: 0, total_steps: 4, step_kind: "ssh_login" }),
+  },
+  stopped_backup: {
+    event: { event: "refused", doc: "https://helixscreen.org/guide/install-qidi/", reason: "cancelled", cancelled: true },
+    run: run({
+      ...q2Run,
+      step: 2,
+      total_steps: 6,
+      step_kind: "backup",
+      task: "remove",
+      finish_notes: [
+        {
+          step: 2,
+          text: "A backup of the print history and settings and printer config is in this folder",
+          warn: false,
+          path: "/home/sam/.local/share/helixscreen-installer/backups/q2-20261213T014200Z",
+          on_printer: false,
+        },
+      ],
+    }),
   },
   refused_restore: {
     event: {

@@ -2045,6 +2045,51 @@ mod local_shell {
     }
 
     #[tokio::test]
+    async fn a_stopped_backup_leaves_nothing_on_the_printer() {
+        let lab = Lab::new();
+        lab.printer_free_kb(50_000_000);
+        let mut recipe = lab.backup_recipe(json!(["computer", "printer"]));
+        // Without the database Moonraker is never stopped, so a stop can come at any file.
+        recipe[1]["parts"] = json!(["config", "gcodes"]);
+        // More files than one advance copies.
+        for i in 0..84 {
+            std::fs::write(lab.printer.join(format!("gcodes/part{i}.gcode")), "G28").unwrap();
+        }
+        let mut r = lab.runner(recipe, Disk(vec![]));
+        settle(&mut r, None).await;
+        let kept = lab.printer.join("gcodes/.helix-backups");
+        let partial = || {
+            std::fs::read_dir(&kept).is_ok_and(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+            })
+        };
+        let mut ev = r.advance(Some(answer("printer", "all", None, false))).await;
+        for _ in 0..50 {
+            if partial() && r.state().moonraker_stopped.is_none() {
+                break;
+            }
+            assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+            ev = r.advance(None).await;
+        }
+        assert!(partial(), "the copy is under way");
+        r.live().ask_stop();
+        let ev = settle(&mut r, None).await;
+        assert!(
+            matches!(
+                ev,
+                Event::Refused {
+                    cancelled: true,
+                    ..
+                }
+            ),
+            "{ev:?}"
+        );
+        assert!(!partial(), "the unfinished copy is gone");
+        assert!(r.state().finish_notes.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_backup_then_a_restore_through_the_runner_puts_the_printer_back() {
         let lab = Lab::new();
         let mut r = lab.runner(lab.backup_recipe(json!(["computer"])), Disk(vec![]));

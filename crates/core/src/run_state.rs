@@ -113,6 +113,10 @@ pub struct RunState {
     /// earlier attempt wrote. A restore that finishes deletes them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_db: Vec<String>,
+    /// The recipe installs, updates or removes HelixScreen, so finishing it settles what an
+    /// earlier such run left part way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes_helixscreen: bool,
     /// Every model the printer could be, when the run started without the user picking one
     /// (a removal or backup shared by all of them); the run is named by them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -213,6 +217,7 @@ impl RunState {
             moonraker_stopped: None,
             helix_stopped: None,
             kept_db: Vec::new(),
+            changes_helixscreen: false,
             models: Vec::new(),
             model: None,
             photos: Vec::new(),
@@ -295,20 +300,33 @@ pub(crate) fn list_unfinished(dir: &Path) -> Vec<RunState> {
 }
 
 /// The runs worth offering again, out of every run saved: the newest that changed nothing on each
-/// printer and those that changed it, until a later run finished what they left part way. A run that has a
-/// service stopped on the printer always stays.
+/// printer and those that changed it, until a later run finished what they left part way. A run
+/// that has a service stopped on the printer always stays, and so does one that may be about
+/// another printer at the same address or USB port.
 fn unfinished_of(runs: Vec<RunState>) -> Vec<RunState> {
     let mut kept: Vec<RunState> = Vec::new();
     for r in runs {
         let holds = |s: &RunState| s.moonraker_stopped.is_some() || s.helix_stopped.is_some();
         let same = |s: &RunState| {
-            s.host.addr == r.host.addr && s.host.moonraker_port == r.host.moonraker_port
+            s.host.addr == r.host.addr
+                && s.host.moonraker_port == r.host.moonraker_port
+                && s.printer_id == r.printer_id
+                && ["serial", "mac"].iter().all(|key| {
+                    match (s.facts.get(*key), r.facts.get(*key)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
+                    }
+                })
+        };
+        // A finished restore or screen switch leaves a part-way install as it was.
+        let put_right = |s: &RunState| {
+            r.committed
+                && (s.recipe_id == r.recipe_id || (s.changes_helixscreen && r.changes_helixscreen))
         };
         match &r.status {
             RunStatus::Refused { .. } => {}
-            // Only a run that changed the printer can have put right what another left part way.
             RunStatus::Done => {
-                kept.retain(|s| !same(s) || holds(s) || (s.committed && !r.committed))
+                kept.retain(|s| !same(s) || holds(s) || (s.committed && !put_right(s)))
             }
             _ => {
                 kept.retain(|s| !same(s) || s.committed || holds(s));

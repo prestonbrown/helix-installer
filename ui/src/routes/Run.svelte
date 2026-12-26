@@ -19,6 +19,7 @@
     finishScreen,
     formatBytes,
     isUrl,
+    noteFolder,
     paragraphs,
     progressWarning,
     refusedHeading,
@@ -83,6 +84,7 @@
   let pollRound = 0;
   const shownBusy = $derived(ev?.event === "progress" ? (liveBusy ?? ev.busy ?? null) : null);
 
+  const cannot = $derived(unsupported(run?.task, run?.step_kind ?? null, run?.fixable));
   /** What tells one screen from the next. Progress is one screen however often it is told. */
   const screenKey = $derived(
     ev === null ? "" : ev.event === "need_input" ? JSON.stringify([ev.event, ev.prompt, run?.step]) : ev.event,
@@ -198,6 +200,18 @@
     return () => (alive = false);
   });
 </script>
+
+{#snippet folderBox(kept: { path: string; here: boolean } | null)}
+  {#if kept}
+    <code class="folder">{@render path(kept.path)}</code>
+    {#if kept.here}
+      <div class="open-folder">
+        <button onclick={() => openFolder(kept.path).catch(() => (folderFailed = true))}>Open folder</button>
+        {#if folderFailed}<span class="muted small" role="status">The folder couldn't be opened. Copy its path instead.</span>{/if}
+      </div>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet stopLink()}
   {#if run && canStop(run)}
@@ -635,16 +649,7 @@
       {#each finish.lines as line, i}
         <p class:lead={i === 0}>{line}</p>
       {/each}
-      {#if finish.folder}
-        {@const kept = finish.folder}
-        <code class="folder">{@render path(kept.path)}</code>
-        {#if kept.here}
-          <div class="open-folder">
-            <button onclick={() => openFolder(kept.path).catch(() => (folderFailed = true))}>Open folder</button>
-            {#if folderFailed}<span class="muted small" role="status">The folder couldn't be opened. Copy its path instead.</span>{/if}
-          </div>
-        {/if}
-      {/if}
+      {@render folderBox(finish.folder)}
       {#each finish.warnings as warning}
         <div class="notice warn" role="status">{warning}</div>
       {/each}
@@ -657,21 +662,22 @@
       {#if ev.cancelled}
         <h1>{stoppedHeading(run?.task)}</h1>
         {#each unchangedLines(run?.finish_notes ?? []) as line, i}<p class:lead={i === 0}>{line}</p>{/each}
+        {@render folderBox(noteFolder(run?.finish_notes ?? []))}
       {:else}
-        {@const cannot = unsupported(run?.task, run?.step_kind ?? null)}
-        <h1>{refusedHeading(run?.task, run?.step_kind ?? null)}</h1>
+        <h1>{refusedHeading(run?.task, run?.step_kind ?? null, run?.fixable)}</h1>
         <p class="lead">Why: {sentence(ev.reason)}</p>
         {#each unchangedLines(run?.finish_notes ?? []) as line}<p>{line}</p>{/each}
+        {@render folderBox(noteFolder(run?.finish_notes ?? []))}
         {#if cannot}<p>The install guide shows how to do it by hand.</p>{/if}
       {/if}
       <div class="actions sticky">
         {#if !ev.cancelled}
-          <button class:primary={!unsupported(run?.task, run?.step_kind ?? null)} disabled={busy} onclick={startAgain}>
+          <button class:primary={!cannot} disabled={busy} onclick={startAgain}>
             Try again
           </button>
         {/if}
         <button
-          class:primary={!ev.cancelled && unsupported(run?.task, run?.step_kind ?? null)}
+          class:primary={!ev.cancelled && cannot}
           onclick={() => openGuide(ev.doc)}>Open the install guide</button
         >
         <button onclick={onexit}>Back to printers</button>

@@ -84,6 +84,9 @@ pub async fn run(
     }
     let mut faulted_since = None;
     loop {
+        if ctx.live.stopping_now() {
+            return StepOutcome::failed("stopped");
+        }
         let now = ctx.env.clock.now();
         let silent = match poll(ctx, target).await {
             Poll::Up => {

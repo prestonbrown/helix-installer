@@ -25,6 +25,8 @@
 //   E2E_ACTIONS  JSON [text, ...]: an "On your printer" screen whose text holds one of these is
 //                answered "I've done this"
 //   E2E_NETWORK  a network to search when discovery does not list E2E_HOST (192.168.30.0/24)
+//   E2E_STOP_AT  a regular expression: the first progress screen whose heading matches gets its
+//                Stop button pressed. The run then ends with "... stopped", exit code 2
 //   E2E_RESUME   1: continue the unfinished run the banner lists first instead of starting from
 //                a card, and answer its "part-way" screen with Try this step again, once
 //   E2E_SHOTS    the directory screenshots go to, as NN-<screen>.png
@@ -52,6 +54,7 @@ const PICK = process.env.E2E_PICK ?? "";
 const ANSWERS = JSON.parse(process.env.E2E_ANSWERS ?? "[]");
 const CONFIRM = JSON.parse(process.env.E2E_CONFIRM ?? "[]");
 const ACTIONS = JSON.parse(process.env.E2E_ACTIONS ?? "[]");
+const STOP_AT = process.env.E2E_STOP_AT ? new RegExp(process.env.E2E_STOP_AT) : null;
 const RESUME = process.env.E2E_RESUME === "1";
 const NETWORK = process.env.E2E_NETWORK ?? "";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
@@ -475,11 +478,22 @@ async function main() {
 
     let last = "";
     let retried = false;
+    let stopped = false;
     const end = Date.now() + Number(process.env.E2E_TIMEOUT_MIN ?? 40) * 60_000;
     while (Date.now() < end) {
       const screen = await runScreen();
       if (!screen) fail(`the run screen closed; the screen shows:\n${await mainText()}`);
       const { text, heading } = screen;
+      if (STOP_AT && !stopped && STOP_AT.test(heading)) {
+        const button = await find("//main//button[starts-with(normalize-space(.),'Stop the ')]");
+        if (button.length > 0) {
+          stopped = true;
+          log(`pressing Stop during "${heading}"`);
+          await shot(`stop-${slug(heading)}`);
+          await click(button[0]);
+          continue;
+        }
+      }
       const steady = text.replace(/\d+:\d\d so far|[\d.]+ [KMG]?B of [\d.]+ [KMG]?B/g, "");
       if (steady !== last && text.trim()) {
         last = steady;
