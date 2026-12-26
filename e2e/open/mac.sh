@@ -14,6 +14,7 @@ expect() { # WHAT yes|no
   local is=no; alive && is=yes
   if [ "$is" = "$2" ]; then echo "PASS $1: running=$is"; else echo "FAIL $1: running=$is, expected $2"; bad=1; fi
 }
+limit() { perl -e 'alarm 60; exec @ARGV' "$@"; }
 gone() { for _ in $(seq 20); do alive || return; sleep 0.5; done; }
 
 if [ "$mode" = guard ]; then
@@ -43,12 +44,18 @@ if [ "$mode" = guard ]; then
   pkill -f "$bin"; kill "$fake"
 else
   codesign -dv "$app" 2>&1 | grep -E 'Signature|Authority|Identifier'; spctl -a -vv "$app" 2>&1 | head -3
-  open "$app"; sleep 12; shot first
-  # A marked app asks once whether to open something from the internet.
+  # On a marked app `open` returns only once the first-launch question is answered.
+  open "$app" & opener=$!
   asks='tell application "System Events" to tell process "CoreServicesUIAgent"'
-  osascript -e "$asks to return value of static texts of window 1" 2>/dev/null
-  osascript -e "$asks to click button \"Open\" of window 1" 2>/dev/null && sleep 12
-  expect "opens" yes; shot open; ui text
+  sleep 12; shot first
+  echo "--- first-launch question"
+  limit osascript -e "$asks to return value of static texts of window 1"
+  limit osascript -e "$asks to return name of buttons of window 1"
+  if limit osascript -e "$asks to click button \"Open\" of window 1"; then echo "PASS the first-launch question offers Open"
+  else echo "FAIL no Open button to click"; bad=1; limit osascript -e "$asks to return entire contents"; fi
+  sleep 12; shot answered
+  if kill -0 "$opener" 2>/dev/null; then echo "FAIL macOS still holds the app back"; bad=1; kill "$opener"; fi
+  expect "opens" yes; shot open; limit osascript "$here/mac.applescript" "$name" text
   key '"q" using command down'; gone; expect "Cmd+Q with nothing under way" no
 fi
 exit $bad
