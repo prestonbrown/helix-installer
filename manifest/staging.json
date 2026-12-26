@@ -1668,13 +1668,13 @@
     "ad5x_zmod": [
       {
         "type": "info",
-        "text": "Find the printer's firmware version: on its screen open Settings, then the About page. The installer asks for it next.",
+        "text": "Find the printer's firmware version: on its screen press the i icon to open Device Info. The installer asks for the version next.",
         "image": "ad5x/about-screen.png"
       },
       {
         "type": "ask",
         "fact": "stock_version",
-        "question": "Which firmware version does the About page show?",
+        "question": "Which firmware version does Device Info show?",
         "choices": [
           {
             "value": "1.1.7",
@@ -1727,7 +1727,7 @@
       },
       {
         "type": "info",
-        "text": "ZMOD installs only on a printer reset to factory settings: its own guide makes this a requirement. A reset can erase the print files stored on the printer, so copy any you want to keep to your computer first. Reset the printer from its Settings now if it has not been reset since its firmware was last flashed. Then press Next to copy ZMOD onto a USB stick."
+        "text": "ZMOD installs only on a printer reset to factory settings: its own guide makes this a requirement. A reset can erase the print files stored on the printer, so copy any you want to keep to your computer first. If the printer has not been reset since its firmware was last flashed, reset it now: open Device Info (the i icon), go to its second page, choose the factory reset, then turn the printer off and on. Then press Next to copy ZMOD onto a USB stick."
       },
       {
         "type": "download",
