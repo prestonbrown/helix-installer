@@ -4663,3 +4663,41 @@ fn a_restore_leaves_out_what_its_backup_leaves_out() {
         assert_eq!(leave_out_of(restore), want, "{restore}");
     }
 }
+
+/// The firmware every recipe a printer's `task` can pick names on its `step`.
+fn task_firmware(
+    m: &serde_json::Value,
+    printer: &serde_json::Value,
+    task: &str,
+    step: &str,
+) -> std::collections::BTreeSet<String> {
+    let picked: Vec<&str> = match &printer[task] {
+        serde_json::Value::String(r) => vec![r],
+        serde_json::Value::Array(a) => a.iter().map(|c| c["recipe"].as_str().unwrap()).collect(),
+        _ => vec![],
+    };
+    let steps = picked
+        .iter()
+        .flat_map(|r| m["recipes"][*r].as_array().unwrap());
+    steps
+        .filter(|s| s["type"] == step)
+        .map(|s| s["firmware"].as_str().unwrap_or("none").to_string())
+        .collect()
+}
+
+#[test]
+fn every_backup_names_the_firmware_its_printers_restore_asks_for() {
+    for m in [published(), staging()] {
+        let m = serde_json::to_value(&m).unwrap();
+        for p in m["printers"].as_array().unwrap() {
+            let restore = task_firmware(&m, p, "restore_backup", "restore_backup");
+            if restore.is_empty() {
+                continue;
+            }
+            for task in ["backup", "remove"] {
+                let made = task_firmware(&m, p, task, "backup");
+                assert_eq!(made, restore, "{} {task}", p["id"]);
+            }
+        }
+    }
+}
