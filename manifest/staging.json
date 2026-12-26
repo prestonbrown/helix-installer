@@ -306,7 +306,17 @@
           "when": {
             "state": "helix",
             "klipper_objects": {
-              "contains": "zmod"
+              "contains": "zmod",
+              "without": ["zmod_ifs"]
+            }
+          },
+          "recipe": "ad5x_show_helix"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "klipper_objects": {
+              "contains_all": ["zmod", "zmod_ifs"]
             }
           },
           "recipe": "ad5x_helix_update"
@@ -1866,6 +1876,31 @@
       {
         "type": "moonraker_gcode",
         "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "ZMOD is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_show_helix": [
+      {
+        "type": "info",
+        "text": "HelixScreen is installed, and the printer shows FlashForge's own screen. This turns HelixScreen on as the printer's screen. The printer restarts."
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1",
+        "commits": true
       },
       {
         "type": "wait_for",

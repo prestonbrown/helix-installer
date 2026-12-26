@@ -1449,6 +1449,14 @@ fn zmod_ad5x_objects() -> serde_json::Value {
         "extruder"] })
 }
 
+/// The same printer with HelixScreen as its screen.
+fn zmod_ad5x_on_helixscreen() -> serde_json::Value {
+    let mut objects = zmod_ad5x_objects();
+    let list = objects["objects"].as_array_mut().unwrap();
+    list.push(json!("zmod_ifs"));
+    objects
+}
+
 fn moonraker_answers(rig: &Rig, objects: serde_json::Value) {
     moonraker_answers_on(rig, objects, "mips");
 }
@@ -1732,7 +1740,7 @@ async fn an_ad5x_with_helixscreen_updates_through_zmods_update_manager() {
     let f: Facts = serde_json::from_value(json!({
         "has_moonraker": true, "helix_installed": true, "helix_version": "v1.0.4",
         "helix_update_entry": true,
-        "klipper_objects": zmod_ad5x_objects()["objects"].clone(),
+        "klipper_objects": zmod_ad5x_on_helixscreen()["objects"].clone(),
     }))
     .unwrap();
     // ZMOD's Moonraker reports HelixScreen's service once the update has restarted it.
@@ -1755,10 +1763,10 @@ async fn an_ad5x_without_an_update_entry_is_refused_before_anything_changes() {
     let rig = Rig::new();
     let f: Facts = serde_json::from_value(json!({
         "has_moonraker": true, "helix_installed": true,
-        "klipper_objects": zmod_ad5x_objects()["objects"].clone(),
+        "klipper_objects": zmod_ad5x_on_helixscreen()["objects"].clone(),
     }))
     .unwrap();
-    moonraker_answers(&rig, zmod_ad5x_objects());
+    moonraker_answers(&rig, zmod_ad5x_on_helixscreen());
     let m = staging();
     let picked = identify(&m, &f);
     let mut r = rig.runner(&m, &picked, f);
@@ -1767,6 +1775,32 @@ async fn an_ad5x_without_an_update_entry_is_refused_before_anything_changes() {
         matches!(&trace.end, Event::Refused { reason, .. } if reason.contains("no update entry")),
         "{:?}",
         trace.end
+    );
+    assert!(rig.moonraker.upgrades().is_empty());
+}
+
+#[tokio::test]
+async fn an_ad5x_back_on_its_stock_screen_gets_helixscreen_turned_on_again() {
+    let rig = Rig::new();
+    let f: Facts = serde_json::from_value(json!({
+        "has_moonraker": true, "helix_installed": true, "helix_version": "v1.1.6",
+        "helix_update_entry": true,
+        "klipper_objects": zmod_ad5x_objects()["objects"].clone(),
+    }))
+    .unwrap();
+    moonraker_answers(&rig, zmod_ad5x_objects());
+    rig.moonraker.set_system_info(
+        ADDR,
+        json!({ "system_info": { "service_state": { "helixscreen": { "active_state": "active" } } } }),
+    );
+    let m = staging();
+    let picked = identify(&m, &f);
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, next_only).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(
+        rig.moonraker.gcodes(),
+        vec![(ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())]
     );
     assert!(rig.moonraker.upgrades().is_empty());
 }
@@ -4661,43 +4695,5 @@ fn a_restore_leaves_out_what_its_backup_leaves_out() {
         let want = leave_out_of(backup);
         assert!(want.is_some(), "{backup}");
         assert_eq!(leave_out_of(restore), want, "{restore}");
-    }
-}
-
-/// The firmware every recipe a printer's `task` can pick names on its `step`.
-fn task_firmware(
-    m: &serde_json::Value,
-    printer: &serde_json::Value,
-    task: &str,
-    step: &str,
-) -> std::collections::BTreeSet<String> {
-    let picked: Vec<&str> = match &printer[task] {
-        serde_json::Value::String(r) => vec![r],
-        serde_json::Value::Array(a) => a.iter().map(|c| c["recipe"].as_str().unwrap()).collect(),
-        _ => vec![],
-    };
-    let steps = picked
-        .iter()
-        .flat_map(|r| m["recipes"][*r].as_array().unwrap());
-    steps
-        .filter(|s| s["type"] == step)
-        .map(|s| s["firmware"].as_str().unwrap_or("none").to_string())
-        .collect()
-}
-
-#[test]
-fn every_backup_names_the_firmware_its_printers_restore_asks_for() {
-    for m in [published(), staging()] {
-        let m = serde_json::to_value(&m).unwrap();
-        for p in m["printers"].as_array().unwrap() {
-            let restore = task_firmware(&m, p, "restore_backup", "restore_backup");
-            if restore.is_empty() {
-                continue;
-            }
-            for task in ["backup", "remove"] {
-                let made = task_firmware(&m, p, task, "backup");
-                assert_eq!(made, restore, "{} {task}", p["id"]);
-            }
-        }
     }
 }

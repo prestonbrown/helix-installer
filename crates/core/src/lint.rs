@@ -206,13 +206,21 @@ fn backs_up_only(id: &str, steps: &[Step], err: &mut impl FnMut(&str, String)) {
     }
 }
 
-/// Where the printer's facts pick between restore_backup recipes, each is for one firmware: every
-/// backup and restore the printer runs then names it, so one is never written onto the other.
+/// Where the printer's facts pick between restore_backup recipes, or its one recipe names a
+/// firmware, every backup and restore the printer runs names it too: one is then never written
+/// onto the other, and a backup without a name never loses its printer config on the way back.
 fn lint_backup_firmware(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, String)) {
     let Some(restores) = &p.restore_backup else {
         return;
     };
-    if restores.recipes().len() < 2 {
+    let named = |r: &str| {
+        let named_step =
+            |s: &Step| matches!(s, Step::RestoreBackup { firmware, .. } if firmware.is_some());
+        m.recipes
+            .get(r)
+            .is_some_and(|steps| steps.iter().any(named_step))
+    };
+    if restores.recipes().len() < 2 && !restores.recipes().into_iter().any(named) {
         return;
     }
     let mut used: Vec<&str> = p.recipes.iter().map(|c| c.recipe.as_str()).collect();
@@ -232,8 +240,8 @@ fn lint_backup_firmware(m: &Manifest, p: &Printer, err: &mut impl FnMut(&str, St
             err(
                 &p.id,
                 format!(
-                    "has more than one restore_backup recipe, so every backup and restore names \
-                     its firmware, but {name:?} does not"
+                    "restores by firmware, so every backup and restore names its firmware, but \
+                     {name:?} does not"
                 ),
             );
         }
@@ -576,10 +584,23 @@ fn choices_overlap(a: &RecipeChoice, b: &RecipeChoice) -> bool {
         .all(|(k, ca)| jointly_satisfiable(ca, &b.when[k]))
 }
 
+/// True when `a` refuses a list element that `b` needs.
+fn rules_out(a: &Cond, b: &Cond) -> bool {
+    let Cond::Contains { without, .. } = a else {
+        return false;
+    };
+    match b {
+        Cond::Contains { contains, .. } => without.contains(contains),
+        Cond::ContainsAll { contains_all, .. } => contains_all.iter().any(|c| without.contains(c)),
+        _ => false,
+    }
+}
+
 /// Pairs this cannot decide (a range against text conditions, say) count as satisfiable, so an
 /// overlap is reported rather than missed.
 fn jointly_satisfiable(a: &Cond, b: &Cond) -> bool {
     match (a, b) {
+        _ if rules_out(a, b) || rules_out(b, a) => false,
         (Cond::Contains { .. } | Cond::ContainsAll { .. }, _)
         | (_, Cond::Contains { .. } | Cond::ContainsAll { .. }) => true,
         (Cond::Exact(x), Cond::Exact(y)) => x == y,
