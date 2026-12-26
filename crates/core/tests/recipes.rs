@@ -1450,6 +1450,26 @@ fn moonraker_answers(rig: &Rig, objects: serde_json::Value) {
     moonraker_answers_on(rig, objects, "mips");
 }
 
+/// Restarts the Moonraker inside the AD5X's ZMOD chroot.
+const AD5X_MOONRAKER_RESTART: &str = "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start";
+
+/// What an AD5X is sent to get HelixScreen: its ZMOD plugin manager adds the update manager entry,
+/// with `helix` cleared first because the plugin button turns an active plugin off.
+fn ad5x_plugin_gcodes() -> Vec<(String, String)> {
+    [
+        "SAVE_VARIABLE VARIABLE=helix VALUE=0",
+        "_PLUGIN_TOGGLE NAME=helixscreen",
+        "DISPLAY_OFF HELIX=1",
+    ]
+    .map(|g| (ADDR.to_string(), g.to_string()))
+    .to_vec()
+}
+
+fn ad5x_ssh(rig: &Rig) {
+    rig.ssh.accept(ADDR, "root", "root");
+    rig.ssh.script_job(vec![("", Some(0))]);
+}
+
 /// Moonraker answers with `objects` on a `cpu` board (the AD5M's is armv7l).
 fn moonraker_answers_on(rig: &Rig, objects: serde_json::Value, cpu: &str) {
     rig.moonraker
@@ -1505,6 +1525,7 @@ async fn a_stock_ad5x_picked_from_the_grid_gets_zmod_then_helixscreen() {
     let m = with_test_firmware(&rig, "zmod_1.7.8_ad5x");
     let picked = identify_as(&m, "ad5x", &Facts::new());
     assert_eq!(picked, recipe("ad5x", StartState::Stock, "ad5x_zmod"));
+    ad5x_ssh(&rig);
     let mut r = rig.runner(&m, &picked, Facts::new());
 
     let trace = drive(&mut r, flash_answers(&rig, "1.1.7", zmod_ad5x_objects())).await;
@@ -1513,14 +1534,11 @@ async fn a_stock_ad5x_picked_from_the_grid_gets_zmod_then_helixscreen() {
         rig.drives.file("usb1", "AD5X-zmod-1.7.8.tgz").as_deref(),
         Some(FIRMWARE)
     );
-    assert_eq!(
-        rig.moonraker.gcodes(),
-        vec![
-            (ADDR.to_string(), "ENABLE_EXTRA_PLUGINS".to_string()),
-            (ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())
-        ],
-        "ZMOD's HelixScreen update_manager entry comes with its extra plugins"
-    );
+    assert_eq!(rig.moonraker.gcodes(), ad5x_plugin_gcodes());
+    assert!(rig
+        .ssh
+        .commands()
+        .contains(&AD5X_MOONRAKER_RESTART.to_string()));
     assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
     let texts = trace.texts();
     assert!(
@@ -1692,18 +1710,16 @@ async fn an_ad5x_with_zmod_only_switches_the_screen() {
     let m = staging();
     let picked = identify(&m, &f);
     assert_eq!(picked, recipe("ad5x", modded(), "ad5x_enable_helix"));
+    ad5x_ssh(&rig);
     let mut r = rig.runner(&m, &picked, f);
 
     let trace = drive(&mut r, flash_answers(&rig, "", json!(null))).await;
     assert!(trace.done(), "{:?}", trace.end);
-    assert_eq!(
-        rig.moonraker.gcodes(),
-        vec![
-            (ADDR.to_string(), "ENABLE_EXTRA_PLUGINS".to_string()),
-            (ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())
-        ],
-        "ZMOD's HelixScreen update_manager entry comes with its extra plugins"
-    );
+    assert_eq!(rig.moonraker.gcodes(), ad5x_plugin_gcodes());
+    assert!(rig
+        .ssh
+        .commands()
+        .contains(&AD5X_MOONRAKER_RESTART.to_string()));
     assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
 }
 
@@ -1712,6 +1728,7 @@ async fn an_ad5x_with_helixscreen_updates_through_zmods_update_manager() {
     let rig = Rig::new();
     let f: Facts = serde_json::from_value(json!({
         "has_moonraker": true, "helix_installed": true, "helix_version": "v1.0.4",
+        "helix_update_entry": true,
         "klipper_objects": zmod_ad5x_objects()["objects"].clone(),
     }))
     .unwrap();
@@ -1726,6 +1743,29 @@ async fn an_ad5x_with_helixscreen_updates_through_zmods_update_manager() {
     let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
     assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
+}
+
+/// ZMOD's plugin menu can turn HelixScreen's updates off, and a beta install writes its entry
+/// commented out: Moonraker then has nothing to update.
+#[tokio::test]
+async fn an_ad5x_without_an_update_entry_is_refused_before_anything_changes() {
+    let rig = Rig::new();
+    let f: Facts = serde_json::from_value(json!({
+        "has_moonraker": true, "helix_installed": true,
+        "klipper_objects": zmod_ad5x_objects()["objects"].clone(),
+    }))
+    .unwrap();
+    moonraker_answers(&rig, zmod_ad5x_objects());
+    let m = staging();
+    let picked = identify(&m, &f);
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, next_only).await;
+    assert!(
+        matches!(&trace.end, Event::Refused { reason, .. } if reason.contains("no update entry")),
+        "{:?}",
+        trace.end
+    );
+    assert!(rig.moonraker.upgrades().is_empty());
 }
 
 #[tokio::test]
@@ -2474,24 +2514,22 @@ async fn a_zmod_printer_whose_extra_plugins_are_on_skips_their_restart() {
 fn the_zmod_restart_is_waited_for_not_confirmed_by_the_user() {
     use helix_installer_core::manifest::{Step, WaitTarget};
     let m = staging();
-    for id in ["ad5x_zmod", "ad5x_enable_helix", "ad5m_zmod_enable"] {
-        let steps = &m.recipes[id];
-        let at = steps
-            .iter()
-            .position(|s| matches!(s, Step::MoonrakerGcode { script, .. } if script == "ENABLE_EXTRA_PLUGINS"))
-            .unwrap();
-        assert!(
-            matches!(
-                steps[at + 1],
-                Step::WaitFor {
-                    target: WaitTarget::KlipperRestart,
-                    ..
-                }
-            ),
-            "{id}: {:?}",
-            steps[at + 1]
-        );
-    }
+    let steps = &m.recipes["ad5m_zmod_enable"];
+    let at = steps
+        .iter()
+        .position(|s| matches!(s, Step::MoonrakerGcode { script, .. } if script == "ENABLE_EXTRA_PLUGINS"))
+        .unwrap();
+    assert!(
+        matches!(
+            steps[at + 1],
+            Step::WaitFor {
+                target: WaitTarget::KlipperRestart,
+                ..
+            }
+        ),
+        "{:?}",
+        steps[at + 1]
+    );
 }
 
 // ---------------------------------------------------------------- refused printers
@@ -2883,6 +2921,7 @@ fn a_backup_a_removal_made_is_restored_by_the_recipe_for_the_same_mod() {
             "ad5m_zmod_restore_backup",
         ),
         ("elegoo_cc1", &zmod, "cc1_remove", "cc1_restore_backup"),
+        ("ad5x", &zmod, "ad5x_remove", "ad5x_restore_backup"),
         (
             "flashforge_creator5",
             &zmod,
@@ -4103,6 +4142,7 @@ fn zmod_recipes_run_the_chroots_own_moonraker_init_script() {
             "ad5m_zmod_restore_backup",
             "ad5x_backup",
             "ad5x_remove",
+            "ad5x_restore_backup",
             "creator5_backup",
             "creator5_remove",
             "creator5_restore_backup",
@@ -4399,6 +4439,10 @@ fn each_flashforge_restore_knows_helixscreens_own_settings() {
             "creator5_restore_backup",
             "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen",
         ),
+        (
+            "ad5x_restore_backup",
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen",
+        ),
     ] {
         let helix = m.recipes[id]
             .iter()
@@ -4580,6 +4624,7 @@ fn a_restore_leaves_out_what_its_backup_leaves_out() {
         ("ad5m_restore_backup", "ad5m_remove"),
         ("ad5m_zmod_restore_backup", "ad5m_zmod_remove"),
         ("creator5_restore_backup", "creator5_remove"),
+        ("ad5x_restore_backup", "ad5x_remove"),
     ] {
         let want = leave_out_of(backup);
         assert!(want.is_some(), "{backup}");

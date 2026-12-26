@@ -355,7 +355,17 @@
       ],
       "restores_to": {
         "ad5x_remove": "FlashForge's own screen, with ZMOD kept"
-      }
+      },
+      "restore_backup": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_restore_backup"
+        }
+      ]
     },
     {
       "id": "ad5x_forgex",
@@ -1749,13 +1759,33 @@
       },
       {
         "type": "moonraker_gcode",
-        "script": "ENABLE_EXTRA_PLUGINS"
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "_PLUGIN_TOGGLE NAME=helixscreen"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "ssh_run",
+        "command": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start",
+        "timeout_s": 120,
+        "label": "Restarting Moonraker"
       },
       {
         "type": "wait_for",
-        "target": "klipper_restart",
-        "timeout_s": 900,
-        "message": "The printer restarts to add ZMOD's plugin list, which carries HelixScreen. Do not power off the printer.",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Moonraker restarts to add HelixScreen's update entry. Do not power off the printer.",
         "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       },
       {
@@ -1787,15 +1817,39 @@
         "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       },
       {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
         "type": "moonraker_gcode",
-        "script": "ENABLE_EXTRA_PLUGINS",
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0",
         "commits": true
       },
       {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "_PLUGIN_TOGGLE NAME=helixscreen"
+      },
+      {
+        "type": "ssh_run",
+        "command": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop && chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start",
+        "timeout_s": 120,
+        "label": "Restarting Moonraker"
+      },
+      {
         "type": "wait_for",
-        "target": "klipper_restart",
-        "timeout_s": 900,
-        "message": "The printer restarts to add ZMOD's plugin list, which carries HelixScreen. Do not power off the printer.",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Moonraker restarts to add HelixScreen's update entry. Do not power off the printer.",
         "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       },
       {
@@ -1819,6 +1873,13 @@
       }
     ],
     "ad5x_helix_update": [
+      {
+        "type": "require",
+        "fact": "helix_update_entry",
+        "equals": "true",
+        "reason": "Moonraker on this printer has no update entry for HelixScreen, so the installer cannot update it. Turn its updates on in ZMOD's plugin menu (PLUGINS), or follow the guide.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
       {
         "type": "moonraker_update",
         "name": "helixscreen",
@@ -4126,6 +4187,63 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
+      }
+    ],
+    "ad5x_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "commits": true,
+        "db_dir": "/usr/data/config/mod_data/database",
+        "firmware": "ZMOD",
+        "helix": {
+          "installed": [
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
+          ],
+          "service": {
+            "stop": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
+            "start": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
+          },
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "helix = 1",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "helix =",
+                  "guppy =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
         },
         "leave_out": {
           "paths": [
