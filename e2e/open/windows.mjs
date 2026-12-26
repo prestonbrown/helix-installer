@@ -34,13 +34,23 @@ if (mode === "guard") {
 }
 const app = spawn(exe, [], { env, stdio: "inherit" });
 let ended = false;
-app.on("exit", () => (ended = true));
+app.on("exit", (code) => {
+  ended = true;
+  console.log(`the app ended, code ${code}`);
+});
 let browser;
 for (let i = 0; !browser && i < 60; i++) {
   await sleep(1000);
   browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => null);
 }
-check("opens", !ended && !!browser);
+check("opens", !ended);
+if (!browser) {
+  bad = true;
+  shot("no-debug-port");
+  console.log(ps(`Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue | Format-List Id,MainWindowTitle,Responding
+Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in 9222,7125 | Format-Table LocalAddress,LocalPort`));
+}
 if (browser) {
   const page = browser.contexts()[0].pages()[0];
   await sleep(10_000);
