@@ -3855,6 +3855,35 @@ async fn a_creator5_beta_install_without_an_update_entry_is_refused_before_anyth
     assert!(rig.moonraker.gcodes().is_empty());
 }
 
+/// The published list has no run that updates a Creator 5, so one Moonraker could update is
+/// turned away rather than sent through the recipe for an install it cannot.
+#[test]
+fn a_published_creator5_with_an_update_entry_is_refused_not_reported_done() {
+    let m = published();
+    for version in ["0.0.1", "v1.1.0"] {
+        match identify(&m, &creator5_facts(Some(version))) {
+            Identified::Refuse {
+                printer_id,
+                doc,
+                reason,
+            } => {
+                assert_eq!(printer_id.as_deref(), Some("flashforge_creator5"));
+                assert!(doc.ends_with("#flashforge-creator-5"), "{doc}");
+                assert!(reason.contains("can't update HelixScreen"), "{reason}");
+            }
+            other => panic!("{version}: expected a refusal, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        identify(&m, &creator5_beta_facts()),
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix(String::new()),
+            "creator5_beta_update"
+        )
+    );
+}
+
 #[test]
 fn a_zmod_creator5_gets_the_zmod_recipes_and_a_reforge_one_is_refused() {
     let m = staging();
