@@ -171,7 +171,7 @@ fn restart_wait_since(ctx: &mut StepCtx<'_>) -> f64 {
     }
 }
 
-fn unix_secs(t: std::time::SystemTime) -> f64 {
+pub(crate) fn unix_secs(t: std::time::SystemTime) -> f64 {
     t.duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or_default()
@@ -179,7 +179,7 @@ fn unix_secs(t: std::time::SystemTime) -> f64 {
 
 /// True when Moonraker answers and its host's uptime puts the last boot after `since`. False
 /// when it cannot tell.
-async fn booted_since(env: &Env, host: &Host, since: f64) -> bool {
+pub(crate) async fn booted_since(env: &Env, host: &Host, since: f64) -> bool {
     let Ok(stats) = env.moonraker.proc_stats(host).await else {
         return false;
     };

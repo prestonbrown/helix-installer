@@ -2146,6 +2146,34 @@ async fn the_committing_step_acts_on_the_identification_made_before_it() {
     assert_eq!(f.moonraker.gcodes().len(), 1);
 }
 
+async fn screen_switch_unanswered(uptime: f64) -> Event {
+    let f = Fakes::new();
+    f.moonraker.set_json(
+        ADDR,
+        "/printer/objects/query?print_stats",
+        json!({"status": {"print_stats": {"state": "standby"}}}),
+    );
+    f.moonraker
+        .no_answer_to_gcode("DISPLAY_OFF HELIX=1", uptime);
+    let m = manifest(steps(&[GCODE]));
+    let mut r = Runner::new(f.env(), m, state("run1", json!({})));
+    let ev = settle(&mut r, None).await;
+    assert_eq!(f.moonraker.gcodes().len(), 1);
+    ev
+}
+
+#[tokio::test]
+async fn an_unanswered_command_ran_when_the_printer_has_restarted_since() {
+    let ev = screen_switch_unanswered(1.0).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+}
+
+#[tokio::test]
+async fn an_unanswered_command_fails_when_the_printer_has_been_on_all_along() {
+    let ev = screen_switch_unanswered(4.0 * 86400.0).await;
+    assert!(matches!(&ev, Event::Failed { .. }), "{ev:?}");
+}
+
 /// A printer with an install, an update and a separate restore recipe, each a probe of
 /// `probe_fact` over SSH, then a committing info naming the recipe.
 fn switching_manifest(probe_fact: &str) -> Arc<Manifest> {

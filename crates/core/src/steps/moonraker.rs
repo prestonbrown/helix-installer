@@ -2,12 +2,19 @@
 
 //! `moonraker_gcode` and `moonraker_update`: one request each to the run's Moonraker.
 
+use super::wait_for::{booted_since, unix_secs};
 use super::{printing, StepCtx, StepOutcome};
 use crate::run_state::DoneKind;
+use crate::transport::TransportError;
 use crate::version::ReleaseVersion;
+use std::time::Duration;
 
 /// The update manager entry HelixScreen's installer writes.
 const HELIX_ENTRY: &str = "helixscreen";
+
+/// How long a printer that left a command unanswered gets to come back from a restart.
+const RESTART_WINDOW: Duration = Duration::from_secs(240);
+const RESTART_POLL: Duration = Duration::from_secs(3);
 
 /// Sends one G-code command, never to a printer that is printing: the commands recipes send
 /// (ZMOD's screen and plugin switches) restart it.
@@ -15,10 +22,35 @@ pub async fn gcode(ctx: &mut StepCtx<'_>, script: &str) -> StepOutcome {
     if let Some(refused) = printing::refuse_while_printing(ctx).await {
         return refused;
     }
+    let sent = unix_secs(ctx.env.clock.now());
     match ctx.env.moonraker.gcode(ctx.host, script).await {
         Ok(()) => StepOutcome::Done,
+        // A command that restarts the printer takes its own answer down with it.
+        Err(TransportError::Timeout | TransportError::Protocol(_))
+            if restarted_since(ctx, sent).await =>
+        {
+            ctx.log(format!(
+                "{script} got no answer, and the printer has restarted since it was sent"
+            ));
+            StepOutcome::Done
+        }
         Err(e) => StepOutcome::failed(format!("Moonraker did not run {script}: {e}")),
     }
+}
+
+/// True once the printer answers with a boot later than `sent`; false when it has not within
+/// `RESTART_WINDOW`.
+async fn restarted_since(ctx: &mut StepCtx<'_>, sent: f64) -> bool {
+    let (env, host) = (ctx.env, ctx.host);
+    let start = env.clock.now();
+    while !booted_since(env, host, sent).await {
+        let waited = env.clock.now().duration_since(start).unwrap_or_default();
+        if waited >= RESTART_WINDOW || ctx.live.stopping_now() {
+            return false;
+        }
+        env.clock.sleep(RESTART_POLL).await;
+    }
+    true
 }
 
 pub async fn update(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
