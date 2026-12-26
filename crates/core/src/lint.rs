@@ -604,9 +604,6 @@ fn jointly_satisfiable(a: &Cond, b: &Cond) -> bool {
         (Cond::Contains { .. } | Cond::ContainsAll { .. }, _)
         | (_, Cond::Contains { .. } | Cond::ContainsAll { .. }) => true,
         (Cond::Exact(x), Cond::Exact(y)) => x == y,
-        (Cond::Lacks { lacks }, Cond::Exact(x)) | (Cond::Exact(x), Cond::Lacks { lacks }) => {
-            x != lacks
-        }
         (Cond::Prefix { prefix }, Cond::Exact(x)) | (Cond::Exact(x), Cond::Prefix { prefix }) => {
             x.starts_with(prefix.as_str())
         }

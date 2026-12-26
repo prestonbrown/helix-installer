@@ -71,7 +71,7 @@ pub(crate) fn cond_matches(cond: &Cond, fact: Option<&Value>) -> bool {
     if let Cond::Lacks { lacks } = cond {
         return fact.is_none_or(|f| match f {
             Value::Array(items) => !items.iter().any(|i| i.as_str() == Some(lacks)),
-            other => !cond_matches(&Cond::Exact(lacks.clone()), Some(other)),
+            other => other.as_str() != Some(lacks),
         });
     }
     let Some(fact) = fact else { return false };
@@ -169,18 +169,12 @@ pub fn choose_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<Identifie
 
 /// A printer with no matching choice always refuses; `fallback.refuse` is not consulted. One
 /// the list can update but not install from scratch says so, since that is the usual reason.
-fn refuse(printer: &Printer, state: &StartState) -> Identified {
-    let installed = matches!(state, StartState::Helix(_));
+fn refuse(printer: &Printer) -> Identified {
     let updates = printer
         .recipes
         .iter()
         .any(|c| matches!(c.when.get("state"), Some(Cond::Exact(s)) if s == "helix"));
-    let reason = if installed {
-        format!(
-            "the installer can't update HelixScreen on this {} as it is set up now",
-            printer.name
-        )
-    } else if updates {
+    let reason = if updates {
         "the installer can update HelixScreen on this printer, but can't do a first install yet"
             .to_string()
     } else {
@@ -333,7 +327,7 @@ fn choose_recipe(printer: &Printer, f: &Facts) -> Identified {
             state,
             recipe_id: choice.recipe.clone(),
         },
-        None => refuse(printer, &state),
+        None => refuse(printer),
     }
 }
 

@@ -925,10 +925,7 @@
         },
         {
           "when": {
-            "state": "helix",
-            "helix_update_entry": {
-              "lacks": "true"
-            }
+            "state": "helix"
           },
           "recipe": "creator5_beta_update"
         }
