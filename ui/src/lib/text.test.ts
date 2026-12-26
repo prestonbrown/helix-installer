@@ -14,11 +14,12 @@ import {
   confirmHeading,
   finishScreen,
   keepOnLabel,
-  keepPowerText,
   progressWarning,
+  refusedHeading,
   retryAdvice,
   runNoun,
   runPurpose,
+  sentence,
   setAsideText,
   stepLabel,
   stoppedHeading,
@@ -34,7 +35,7 @@ describe("a K-Touch flashed over USB", () => {
   });
   it("must stay plugged in while it is written, not kept powered like a printer", () => {
     expect(keepOnLabel("serial_flash")).toBe("Do not unplug the K-Touch");
-    expect(keepPowerText("serial_flash")).toMatch(/^Do not unplug the K-Touch\./);
+    expect(keepOnLabel("serial_flash")).toBe("Do not unplug the K-Touch");
     expect(retryAdvice("serial_flash")).toMatch(/plugged into this computer/);
   });
   it("says a half-written screen may not start and cannot be damaged", () => {
@@ -44,7 +45,7 @@ describe("a K-Touch flashed over USB", () => {
   });
   it("leaves the printer wording for every other step", () => {
     expect(keepOnLabel("helix_install")).toBe("Do not turn off your printer");
-    expect(keepPowerText(null)).toBe("Do not turn off your printer. This can take several minutes.");
+    expect(keepOnLabel(null)).toBe("Do not turn off your printer");
     expect(retryAdvice("ssh_run")).toMatch(/switched on and connected to your network/);
   });
 });
@@ -97,6 +98,49 @@ describe("the finish screen", () => {
     expect(s.heading).toBe("HelixScreen is installed");
     expect(s.lines.join(" ")).not.toMatch(/Nothing on your printer was changed/);
     expect(s.lines[0]).toMatch(/^HelixScreen 1\.1\.0 was written/);
+  });
+});
+
+describe("the finish screen of an install that saw HelixScreen running", () => {
+  it("says so, never that the printer may restart", () => {
+    const s = finishScreen(null, null, "Creality K1C", null, [], "install", null, false, true);
+    expect(s.lines).toEqual(["HelixScreen is running on your Creality K1C. You can use its screen now."]);
+  });
+  it("gives each paragraph of a note its own line", () => {
+    const s = finishScreen("note", "it runs.\n\nif it asks: join", "K-Touch");
+    expect(s.lines).toEqual(["It runs.", "If it asks: join."]);
+  });
+});
+
+describe("a removal that leaves HelixScreen installed", () => {
+  it("never says HelixScreen is removed", () => {
+    const s = finishScreen(null, null, "printer", null, [], "switch_back", "Z-Mod's own screen, with HelixScreen kept installed");
+    expect(s.heading).toBe("Your printer is back on Z-Mod's own screen");
+    expect(s.lines).toEqual(["HelixScreen is still installed."]);
+  });
+});
+
+describe("a removal from a printer that had no screen on", () => {
+  it("says the screen stays blank and how to turn one on", () => {
+    const s = finishScreen(null, null, "printer", null, [], "remove", "Forge-X's headless mode, with no screen", true);
+    expect(s.lines[0]).toMatch(/stays blank/);
+    expect(s.lines[1]).toMatch(/SET_MOD PARAM=display/);
+  });
+});
+
+describe("sentence", () => {
+  it("leaves a file's name as it is written", () => {
+    expect(sentence("install.sh step 4 failed")).toBe("install.sh step 4 failed.");
+    expect(sentence("the printer said no")).toBe("The printer said no.");
+  });
+});
+
+describe("a run the installer turned down", () => {
+  it("is called unsupported only when an install or update checked the printer itself", () => {
+    expect(refusedHeading("install", "require")).toMatch(/can't be set up/);
+    expect(refusedHeading("update", "helix_install")).toBe("The update didn't start");
+    expect(refusedHeading("restore_backup", "restore_backup")).toBe("The restore didn't start");
+    expect(refusedHeading("remove", "require")).toBe("The removal didn't start");
   });
 });
 
@@ -219,7 +263,7 @@ describe("a removal or a restore", () => {
       "Your QIDI Q2 is back on QIDI's own screen. It may restart on its own.",
       "A backup of the printer config is in this folder.",
     ]);
-    expect(s.folder).toBe("/b/q2-1");
+    expect(s.folder).toEqual({ path: "/b/q2-1", here: true });
     expect(finishScreen(null, null, "QIDI Q2", null, kept, "restore_backup", "QIDI's own screen").lines[0]).toBe(
       "Your QIDI Q2 may restart on its own.",
     );
@@ -246,7 +290,7 @@ describe("a restore from a backup kept on the printer", () => {
       "The backup on your printer was deleted to free up its space.",
       "A copy of it is still on this computer, in this folder.",
     ]);
-    expect(s.folder).toBe("/home/sam/.local/share/helixscreen-installer/backups/q2-20261215T112958Z");
+    expect(s.folder?.path).toBe("/home/sam/.local/share/helixscreen-installer/backups/q2-20261215T112958Z");
   });
   it("warns when the printer copy could not be deleted", () => {
     const kept = [
@@ -269,7 +313,7 @@ describe("a backup run", () => {
     const s = finishScreen(null, null, "Creality K1", null, kept, "backup");
     expect(s.heading).toBe("Your printer is backed up");
     expect(s.lines).toEqual(["A backup of the printer config is in this folder.", "Nothing on your printer was changed."]);
-    expect(s.folder).toBe("/b/k1-1");
+    expect(s.folder?.path).toBe("/b/k1-1");
     expect(finishScreen(null, null, "Creality K1", null, [], "backup").heading).toBe("No backup was made");
   });
   it("says a backup written onto the printer is the only change there", () => {
@@ -309,7 +353,8 @@ describe("the warning under a running step", () => {
   const plain = "Installing HelixScreen";
   const warns = "The printer is restarting now. Do not power off the printer.";
   it("warns and says it takes a while when nothing else on the screen does", () => {
-    expect(progressWarning("helix_install", plain, null)).toBe("Do not turn off your printer. This can take several minutes.");
+    expect(progressWarning("helix_install", plain, null)).toBe("Do not turn off your printer. Most printers take 1 to 5 minutes.");
+    expect(progressWarning("helix_install", plain, null, "remove")).toMatch(/1 to 2 minutes/);
   });
   it("is not said twice when the step's own message warns", () => {
     expect(progressWarning("wait_for", warns, null)).toBe("This can take several minutes.");
@@ -321,7 +366,7 @@ describe("the warning under a running step", () => {
     expect(progressWarning("wait_for", warns, 240)).toBeNull();
   });
   it("keeps the K-Touch wording", () => {
-    expect(progressWarning("serial_flash", "Writing", null)).toBe("Do not unplug the K-Touch. This can take a few minutes.");
+    expect(progressWarning("serial_flash", "Writing", null)).toBe("Do not unplug the K-Touch. This takes about 3 minutes.");
   });
 });
 
@@ -355,6 +400,8 @@ describe("the busy screen", () => {
     amount: null,
     since_unix: 0,
     usually_s: null,
+    can_stop: false,
+    stopping: false,
     ...over,
   });
 
@@ -378,7 +425,8 @@ describe("the busy screen", () => {
   it("words bytes, files and the installer's steps", () => {
     expect(amountText({ done: 18_400_000, total: 31_200_000, unit: "bytes" })).toBe("18 MB of 31 MB");
     expect(amountText({ done: 37, total: 151, unit: "files" })).toBe("37 of 151 files");
-    expect(amountText({ done: 3, total: 6, unit: "steps" })).toBe("Step 3 of 6");
+    // A bar only: counted out, they would read as a second count beside the stages.
+    expect(amountText({ done: 3, total: 6, unit: "steps" })).toBeNull();
   });
 
   it("names every stage the engine can send", () => {

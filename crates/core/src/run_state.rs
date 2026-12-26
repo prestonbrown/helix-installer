@@ -291,6 +291,36 @@ pub(crate) fn load(dir: &Path, run_id: &str) -> io::Result<RunState> {
 /// Every readable run in `dir` that is not finished, ordered by run id. Unreadable files are
 /// skipped: one corrupt run must not hide the others.
 pub(crate) fn list_unfinished(dir: &Path) -> Vec<RunState> {
+    unfinished_of(list(dir))
+}
+
+/// The runs worth offering again, out of every run saved: the newest that changed nothing on each
+/// printer and those that changed it, until a later run finished what they left part way. A run that has a
+/// service stopped on the printer always stays.
+fn unfinished_of(runs: Vec<RunState>) -> Vec<RunState> {
+    let mut kept: Vec<RunState> = Vec::new();
+    for r in runs {
+        let holds = |s: &RunState| s.moonraker_stopped.is_some() || s.helix_stopped.is_some();
+        let same = |s: &RunState| {
+            s.host.addr == r.host.addr && s.host.moonraker_port == r.host.moonraker_port
+        };
+        match &r.status {
+            RunStatus::Refused { .. } => {}
+            // Only a run that changed the printer can have put right what another left part way.
+            RunStatus::Done => {
+                kept.retain(|s| !same(s) || holds(s) || (s.committed && !r.committed))
+            }
+            _ => {
+                kept.retain(|s| !same(s) || s.committed || holds(s));
+                kept.push(r);
+            }
+        }
+    }
+    kept
+}
+
+/// Every run saved in `dir`, oldest first.
+fn list(dir: &Path) -> Vec<RunState> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -303,7 +333,6 @@ pub(crate) fn list_unfinished(dir: &Path) -> Vec<RunState> {
         })
         .filter_map(|p| std::fs::read(p).ok())
         .filter_map(|b| serde_json::from_slice::<RunState>(&b).ok())
-        .filter(|s| !s.status.is_finished())
         .collect();
     runs.sort_by(|a, b| a.run_id.cmp(&b.run_id));
     runs

@@ -4,16 +4,41 @@
 
 use super::{probe, wait_for, StepCtx, StepOutcome};
 use crate::manifest::{Probe, Step, WaitTarget};
+use crate::run_state::DoneKind;
 use crate::runner::{Input, Prompt};
 
-pub fn info(text: &str, image: &Option<String>, input: Option<Input>) -> StepOutcome {
-    match input {
-        Some(Input::Next) => StepOutcome::Done,
-        _ => StepOutcome::NeedInput(Prompt::Info {
-            text: text.to_string(),
-            image: image.clone(),
-        }),
+/// One `info` step as the manifest gives it.
+pub struct Info<'a> {
+    pub text: &'a str,
+    pub image: &'a Option<String>,
+    pub button: &'a Option<String>,
+    pub heading: &'a Option<String>,
+    pub finish: bool,
+}
+
+pub fn info(spec: &Info<'_>, input: Option<Input>) -> StepOutcome {
+    if spec.finish {
+        return StepOutcome::Complete {
+            note: spec.text.to_string(),
+            kind: DoneKind::Note,
+        };
     }
+    if matches!(input, Some(Input::Next)) {
+        return StepOutcome::Done;
+    }
+    StepOutcome::NeedInput(match spec.button {
+        Some(button) => Prompt::Confirm {
+            text: spec.text.to_string(),
+            button: button.clone(),
+            doc: None,
+            warn: true,
+            heading: spec.heading.clone(),
+        },
+        None => Prompt::Info {
+            text: spec.text.to_string(),
+            image: spec.image.clone(),
+        },
+    })
 }
 
 /// Done once the user confirms and, when the step has one, the `verify` probe answers. A

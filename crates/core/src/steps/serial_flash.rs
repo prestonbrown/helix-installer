@@ -7,7 +7,7 @@
 //! version it boots. It never erases the chip and never writes the merged factory image, so the
 //! panel's WiFi and settings survive.
 
-use super::download::fetch_artifact;
+use super::download::fetch_unless_stopped;
 use super::esp32::{self, FlashPart, BOOT_VERSION_MARKER};
 use super::release;
 use super::{StepCtx, StepOutcome, UPDATED_TO_FACT};
@@ -238,7 +238,7 @@ async fn start(
     let report = |done: u64, total: Option<u64>| {
         live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
     };
-    let local = fetch_artifact(ctx.env, &artifact, size, &cache, &report)
+    let local = fetch_unless_stopped(ctx.env, ctx.live, &artifact, size, &cache, &report)
         .await
         .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
     let bytes = tokio::fs::read(&local)

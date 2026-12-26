@@ -248,7 +248,7 @@ async function startFrom(text) {
     }
     const label = {
       install: "contains(@class,'primary')",
-      remove: "normalize-space(.)='Remove HelixScreen'",
+      remove: "@data-task='remove'",
       restore_backup: "normalize-space(.)='Restore from a backup'",
       backup: "normalize-space(.)='Back up this printer'",
     }[TASK];
@@ -454,7 +454,7 @@ async function main() {
     }
     await shot("picker-searching");
     if (RESUME) {
-      const xp = "//aside[contains(@class,'banner')]//button[normalize-space(.)='Continue the install']";
+      const xp = "//aside[contains(@class,'banner')]//button[starts-with(normalize-space(.),'Continue the ')]";
       let go = [];
       for (let i = 0; go.length === 0 && i < 60; i++) {
         go = await find(xp);
@@ -499,7 +499,7 @@ async function main() {
           await sleep(250);
           continue;
         }
-        if (/stopped$|can't be set up automatically|part-way through/.test(heading)) {
+        if (/stopped$|didn't start$|can't be set up automatically|part-way through/.test(heading)) {
           await shot(slug(heading));
           outcome = heading;
           break;

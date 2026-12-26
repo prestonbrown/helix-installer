@@ -107,3 +107,33 @@ fn waits_are_named_for_what_they_wait_for() {
     ])));
     assert_eq!(kinds(&plan), vec![Restart, Start, Wait]);
 }
+
+#[test]
+fn looking_at_the_printer_again_after_the_work_began_is_not_a_second_connect() {
+    let plan = busy::plan(&steps(json!([
+        { "type": "ssh_login", "logins": [] },
+        { "type": "helix_install", "platform": "k1", "uninstall": true, "commits": true },
+        { "type": "probe", "moonraker": "objects_list" },
+        { "type": "ssh_run", "command": "reboot", "timeout_s": 5 },
+        { "type": "wait_for", "target": "klipper_restart", "timeout_s": 9, "message": "m" }
+    ])));
+    assert_eq!(kinds(&plan), vec![Connect, Remove, Restart]);
+    assert_eq!(span(&plan, Remove), (1, 2));
+}
+
+#[test]
+fn the_installers_steps_never_move_the_bar_back() {
+    let live = busy::Live::default();
+    let steps = |done| {
+        Some(busy::Amount {
+            done,
+            total: 7,
+            unit: busy::Unit::Steps,
+        })
+    };
+    live.amount(steps(2));
+    live.amount(steps(1));
+    assert_eq!(live.shown_amount(), steps(2));
+    live.amount(steps(3));
+    assert_eq!(live.shown_amount(), steps(3));
+}

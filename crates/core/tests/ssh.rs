@@ -275,14 +275,34 @@ async fn an_upload_reports_its_bytes_as_they_go() {
     let c = client();
     let mut s = connect(&c, &srv).await;
     let seen = std::sync::Mutex::new(Vec::new());
-    s.upload_reporting(&local, "/tmp/f.bin", &|n| seen.lock().unwrap().push(n))
-        .await
-        .unwrap();
+    s.upload_reporting(&local, "/tmp/f.bin", &|n| {
+        seen.lock().unwrap().push(n);
+        true
+    })
+    .await
+    .unwrap();
 
     let seen = seen.into_inner().unwrap();
     assert!(seen.len() > 1, "reported only at the end: {seen:?}");
     assert!(seen.windows(2).all(|w| w[0] < w[1]), "went backwards");
     assert_eq!(seen.last().copied(), Some(size as u64));
+}
+
+#[tokio::test]
+async fn an_upload_told_to_stop_fails_soon_and_leaves_no_file() {
+    let srv = TestServer::start(ServerCfg::default()).await;
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("helixscreen.tar.gz");
+    std::fs::write(&local, vec![7u8; 3 * 1024 * 1024]).unwrap();
+    let c = client();
+    let mut s = connect(&c, &srv).await;
+    let upload = s.upload_reporting(&local, "/tmp/f.bin", &|_| false);
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(20), upload).await;
+    assert!(sent.expect("the upload never ended").is_err());
+    let after = s
+        .exec("true", None, std::time::Duration::from_secs(5))
+        .await;
+    assert!(after.is_ok(), "the session still works: {after:?}");
 }
 
 #[tokio::test]

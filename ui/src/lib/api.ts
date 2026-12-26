@@ -120,6 +120,13 @@ export const startTask = (candidateKey: string, task: Task) =>
   call<string>("start_task", { candidateKey, printerId: null, task });
 export const advance = (runId: string, input?: Input | null) =>
   call<AdvanceView>("advance", { runId, input: input ?? null });
+/** Asks a run that is working to stop; its `advance` then ends cancelled, unless the printer
+ * was already changed. */
+export const stopRun = (runId: string) => call<void>("stop_run", { runId });
+/** Starts what a refused run was for again, asking the printer afresh. The new run's id. */
+export const startAgain = (runId: string) => call<string>("start_again", { runId });
+/** Closes the app although a printer is part-way changed. */
+export const closeAnyway = () => call<void>("close_anyway");
 /** What the run is busy with now, while `advance` is still running a long step. */
 export const runBusy = (runId: string) => call<Busy | null>("run_busy", { runId });
 /** How far the running search of a typed network, or of this computer's own networks, has got. */

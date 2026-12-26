@@ -98,6 +98,10 @@ pub struct Busy {
     pub since_unix: u64,
     /// How long the current stage usually takes, from timed runs on real printers.
     pub usually_s: Option<u64>,
+    /// The printer is as the run found it, so the user may still stop the run.
+    pub can_stop: bool,
+    /// The user asked to stop, and the run ends at the next point where it can.
+    pub stopping: bool,
 }
 
 /// A stage of a recipe and the steps it spans, `first..=last`.
@@ -119,7 +123,15 @@ enum Attach {
 
 fn attach(step: &Step, before: &[Step]) -> Attach {
     use StageKind::*;
+    // Looking at the printer again once other work has begun is part of that work.
+    let begun = |s: &Step| {
+        !matches!(
+            s,
+            Step::SshLogin { .. } | Step::Probe { .. } | Step::Require { .. }
+        ) && matches!(attach(s, &[]), Attach::Own(_))
+    };
     match step {
+        Step::Probe { .. } | Step::Require { .. } if before.iter().any(begun) => Attach::Previous,
         Step::SshLogin { .. } | Step::Probe { .. } | Step::Require { .. } => {
             Attach::Own(vec![Connect])
         }
@@ -251,9 +263,25 @@ struct Frame {
     activity: Option<String>,
     usually_s: Option<u64>,
     since: Option<StageSince>,
+    /// The run has passed its point of no return.
+    committed: bool,
+    /// The run has a service stopped on the printer that it must start again.
+    held: bool,
+    /// A step runs, or the next one runs without waiting for the user.
+    under_way: bool,
+    stop_asked: bool,
 }
 
 impl Frame {
+    /// The current step passes through a stage of `kind`.
+    fn has_stage(&self, kind: StageKind) -> bool {
+        self.step.is_some_and(|step| {
+            self.plan
+                .iter()
+                .any(|s| s.kind == kind && s.first <= step && step <= s.last)
+        })
+    }
+
     fn current(&self) -> Option<usize> {
         current(&self.plan, self.step?, self.phase)
     }
@@ -277,6 +305,8 @@ impl Frame {
 pub struct Live {
     frame: Mutex<Frame>,
     clock: Arc<dyn Clock>,
+    /// Woken when the user asks to stop.
+    stop: tokio::sync::Notify,
 }
 
 /// A view nobody reads, for printer commands outside any run.
@@ -291,6 +321,7 @@ impl Live {
         Live {
             frame: Mutex::new(Frame::default()),
             clock,
+            stop: tokio::sync::Notify::new(),
         }
     }
 
@@ -324,11 +355,18 @@ impl Live {
         });
     }
 
-    /// The step moved on to the part of its work shown as `kind`, doing `doing`.
+    /// The step moved on to the part of its work shown as `kind`, doing `doing`. A download the
+    /// recipe has no stage for only checks or fetches what an earlier step or a small script
+    /// needs, so it does not say HelixScreen is downloaded again.
     pub fn phase(&self, kind: StageKind, doing: impl Into<String>) {
         let now = self.now();
         let doing = doing.into();
         self.with(|f| {
+            let doing = if kind == StageKind::Download && !f.has_stage(kind) {
+                "Getting the files ready".into()
+            } else {
+                doing
+            };
             f.phase = Some(kind);
             f.doing = Some(doing);
             f.amount = None;
@@ -369,8 +407,88 @@ impl Live {
         });
     }
 
+    /// install.sh reuses a step number after a skip, so its steps never move the bar back.
     pub fn amount(&self, amount: Option<Amount>) {
-        self.with(|f| f.amount = amount);
+        self.with(|f| {
+            let behind = |new: &Amount, old: &Amount| {
+                new.unit == Unit::Steps
+                    && old.unit == Unit::Steps
+                    && new.done * old.total < old.done * new.total
+            };
+            match (&amount, &f.amount) {
+                (Some(new), Some(old)) if behind(new, old) => {}
+                _ => f.amount = amount,
+            }
+        });
+    }
+
+    pub fn shown_amount(&self) -> Option<Amount> {
+        self.with(|f| f.amount)
+    }
+
+    /// Where the run stands on the printer: `committed` past its point of no return, `held` with
+    /// a service stopped there.
+    pub(crate) fn standing(&self, committed: bool, held: bool) {
+        self.with(|f| {
+            f.committed = committed;
+            f.held = held;
+        });
+    }
+
+    /// A step is about to stop a service on the printer.
+    pub(crate) fn holding(&self) {
+        self.with(|f| f.held = true);
+    }
+
+    pub(crate) fn under_way(&self, under_way: bool) {
+        self.with(|f| f.under_way = under_way);
+    }
+
+    /// Asks the run to stop. It does at the next point where the printer is still as the run
+    /// found it; past the point of no return the request is dropped.
+    pub fn ask_stop(&self) {
+        self.with(|f| f.stop_asked = true);
+        self.stop.notify_waiters();
+    }
+
+    /// The user asked to stop, and the printer is still as the run found it.
+    pub(crate) fn stopping_now(&self) -> bool {
+        self.with(|f| f.stop_asked && !f.committed && !f.held)
+    }
+
+    /// `work`, or `None` when the user stops the run first. For work that leaves nothing on the
+    /// printer when it is dropped, such as a download to this computer.
+    pub(crate) async fn unless_stopped<T>(
+        &self,
+        work: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        let stopped = async {
+            loop {
+                let asked = self.stop.notified();
+                if self.stopping_now() {
+                    return;
+                }
+                asked.await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = stopped => None,
+            done = work => Some(done),
+        }
+    }
+
+    pub(crate) fn stop_asked(&self) -> bool {
+        self.with(|f| f.stop_asked)
+    }
+
+    pub(crate) fn drop_stop(&self) {
+        self.with(|f| f.stop_asked = false);
+    }
+
+    /// Work is under way that leaves the printer part way if the app closes now.
+    pub fn must_not_close(&self) -> bool {
+        self.with(|f| f.under_way && (f.committed || f.held))
     }
 
     pub fn activity(&self, activity: Option<String>) {
@@ -421,6 +539,8 @@ impl Live {
                 amount: f.amount,
                 since_unix: f.since.map_or(0, |s| s.unix),
                 usually_s: f.usually_s.filter(|_| last_of_step),
+                can_stop: !f.committed,
+                stopping: f.stop_asked && !f.committed,
             })
         })
     }

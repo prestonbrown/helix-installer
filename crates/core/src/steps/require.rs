@@ -69,5 +69,6 @@ pub fn run(ctx: &StepCtx<'_>, spec: &Spec<'_>, input: Option<Input>) -> StepOutc
         button: CONTINUE.into(),
         doc: Some(doc.to_string()),
         warn: true,
+        heading: None,
     })
 }

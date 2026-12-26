@@ -247,9 +247,13 @@ async fn a_first_install_writes_only_the_flash_args_parts_then_points_at_the_set
         other => panic!("expected the port to be confirmed first, got {other:?}"),
     }
     match t.prompts.get(1) {
-        Some(Prompt::Info { text, .. }) => {
+        Some(Prompt::Confirm {
+            text, button, warn, ..
+        }) => {
             assert!(text.contains("removes"), "{text}");
             assert!(text.contains("WiFi"), "{text}");
+            assert!(warn, "an erase is a warning");
+            assert!(button.contains("Erase"), "{button}");
         }
         other => panic!("expected the erase warning, got {other:?}"),
     }
@@ -262,10 +266,10 @@ async fn a_first_install_writes_only_the_flash_args_parts_then_points_at_the_set
     // One open to read the board, one to flash it: never a polling loop.
     assert_eq!(rig.serial.connects(), vec![PORT, PORT]);
     assert_eq!(rig.serial.resets(), 2);
-    match t.prompts.last() {
-        Some(Prompt::Info { text, .. }) => assert!(text.contains("Set Up WiFi"), "{text}"),
-        other => panic!("expected the setup screen, got {other:?}"),
-    }
+    // What is left to do is on the finish screen, not a screen before it.
+    assert_eq!(t.prompts.len(), 2, "{:?}", t.prompts);
+    let note = r.state().done_note.clone().unwrap_or_default();
+    assert!(note.contains("Set Up WiFi"), "{note}");
     assert_eq!(r.state().facts["helix_version"], json!("v1.1.0-beta.10"));
     assert!(
         !r.state().facts.contains_key(UPDATED_TO_FACT),

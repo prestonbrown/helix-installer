@@ -47,7 +47,11 @@ export interface CandidateView {
   doc: string | null;
   reason: string | null;
   /** "Remove HelixScreen" is offered, and what it puts back when the printer list says. */
-  remove: { restores_to: string | null } | null;
+  remove: {
+    restores_to: string | null;
+    /** It only shows the other screen again; HelixScreen stays installed. */
+    keeps_installed: boolean;
+  } | null;
   /** "Restore from a backup" is offered. */
   restore_backup: boolean;
   /** "Back up this printer" is offered. */
@@ -58,7 +62,7 @@ export interface CandidateView {
 export type Task = "remove" | "restore_backup" | "backup";
 
 /** What a run does. */
-export type RunTask = "install" | Task;
+export type RunTask = "install" | "update" | "switch_back" | Task;
 
 export type Part = "database" | "config" | "gcodes";
 export type BackupTarget = "computer" | "printer";
@@ -126,6 +130,8 @@ export interface Choice {
   value: string;
   label: string;
   image?: string | null;
+  /** What choosing it does, in smaller type. */
+  detail?: string;
 }
 
 export interface Drive {
@@ -143,12 +149,14 @@ export type Prompt =
   | { prompt: "info"; text: string; image: string | null }
   | { prompt: "user_action"; text: string; image: string | null }
   /** The installer is about to act (open a USB port); `button` lets it go ahead. */
-  | { prompt: "confirm"; text: string; button: string; doc?: string; warn?: boolean }
-  | { prompt: "ask"; question: string; choices: Choice[] }
+  | { prompt: "confirm"; text: string; button: string; doc?: string; warn?: boolean; heading?: string }
+  | { prompt: "ask"; question: string; detail?: string; choices: Choice[] }
   | {
       prompt: "login";
       user_hint: string | null;
       password_hint: string | null;
+      /** Which login this printer means. */
+      login_help?: string;
       /** This computer has an SSH key or agent the installer can sign in with. */
       has_ssh_key: boolean;
       /** A key file needs its passphrase before it can be used. */
@@ -216,6 +224,8 @@ export interface RunInfo {
   moonraker_start_by_hand: string | null;
   /** The run has seen the printer come back from a restart it made. */
   restarted: boolean;
+  /** The run has seen HelixScreen running on the printer. */
+  running: boolean;
 }
 
 export interface FinishNote {
@@ -237,6 +247,8 @@ export interface AdvanceView {
 export interface RunSummary {
   run_id: string;
   printer_name: string;
+  model: string | null;
+  host_name: string | null;
   address: string;
   step: number;
   total_steps: number | null;
@@ -304,6 +316,10 @@ export interface Busy {
   since_unix: number;
   /** How long the current stage usually takes, from timed runs on real printers. */
   usually_s: number | null;
+  /** The printer is as the run found it, so the user may still stop the run. */
+  can_stop: boolean;
+  /** The user asked to stop, and the run ends at the next point where it can. */
+  stopping: boolean;
 }
 
 /** How far a search for printers has got. */

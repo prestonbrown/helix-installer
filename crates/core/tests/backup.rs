@@ -599,7 +599,8 @@ async fn a_restore_never_puts_old_logs_back() {
         .await
         .unwrap();
     assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
-    assert_eq!(plan.left_out.len(), 1, "{:?}", plan.left_out);
+    assert!(plan.logs_left, "the finish screen says the logs stay");
+    assert!(plan.left_out.is_empty(), "and it is no warning");
     let mut job = RestoreJob::new(plan, false);
     while job.tick(&mut p).await.unwrap().is_some() {}
     assert_eq!(p.read(&format!("{CFG}/init.log")).unwrap(), b"newer log");

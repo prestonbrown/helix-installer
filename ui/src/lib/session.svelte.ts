@@ -8,6 +8,9 @@ export const session = $state({
   /** `macos`, `windows` or `linux`. */
   platform: "",
   printers: [] as PrinterView[],
+  /** Addresses of printers found by a typed address or network, which this computer's own search
+   * may not reach: every search asks them again. */
+  typedAddresses: [] as string[],
   /** Revealed by clicking the version label five times. */
   recordMode: false,
 });

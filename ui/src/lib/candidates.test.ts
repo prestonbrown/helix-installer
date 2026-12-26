@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import manifestText from "../../../manifest/manifest.json?raw";
-import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, nameLines, noAnswerLines, readyLine, removeLine, runHeading, stepsLine, cardStepsLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
+import { addressHelp, cardSubtitle, cardTitle, emptyLines, manualModels, manualNext, modelOffer, modelOfferLine, noAnswerLines, printerWord, readyLine, removeLabel, removeLine, runHeading, stepsLine, cardStepsLine, startLabel, unsupportedLines, whereLine, worksInstead } from "./candidates";
 import type { CandidateView, PrinterView, RunInfo } from "./types";
 
 const candidate = (over: Partial<CandidateView>): CandidateView => ({
@@ -82,38 +82,35 @@ const klipperHost = (host: string | null) =>
 const model = (id: string, name: string) => ({ id, name, photo: null, verified: null, usb_only: false, address_hint: null });
 
 describe("the card's title and subtitle", () => {
-  it("titles a printer by its own host name, with what the installer takes it for underneath", () => {
-    const c = klipperHost("voronv0");
-    expect(cardTitle(c)).toBe("voronv0");
-    expect(cardSubtitle(c)).toBe("Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)");
+  it("leads with the model the printer database names, over the printer's own name", () => {
+    const c = { ...klipperHost("bigtreetech-cb1"), model: "Voron 2.4" };
+    expect(cardTitle(c)).toBe("Voron 2.4");
+    expect(cardSubtitle(c)).toBe("bigtreetech-cb1");
+  });
+  it("leads with what the installer takes it for when no model is known", () => {
+    expect(cardTitle(candidate({ name: "Creality K1", host_name: "k1-office" }))).toBe("Creality K1");
+    expect(cardTitle(klipperHost("mainsailos"))).toBe("Klipper printer");
+    expect(cardSubtitle(klipperHost("mainsailos"))).toBe("mainsailos");
   });
   it("tells apart printers that run the same recipe", () => {
-    const titles = ["bigtreetech-cb1", "helixpi", "voronv0", "mainsailos"].map((h) => cardTitle(klipperHost(h)));
-    expect(new Set(titles).size).toBe(4);
+    const names = ["bigtreetech-cb1", "helixpi", "voronv0", "mainsailos"].map((h) => cardSubtitle(klipperHost(h)));
+    expect(new Set(names).size).toBe(4);
   });
   it("drops a MAC-like suffix the host name plainly carries", () => {
-    expect(cardTitle(klipperHost("voron-b827eb1a2b3c"))).toBe("voron");
-    expect(cardTitle(klipperHost("k1-dc:a6:32:01:02:03"))).toBe("k1");
-    expect(cardTitle(klipperHost("mainsailos-1a2b3c"))).toBe("mainsailos");
+    expect(cardSubtitle(klipperHost("voron-b827eb1a2b3c"))).toBe("voron");
+    expect(cardSubtitle(klipperHost("k1-dc:a6:32:01:02:03"))).toBe("k1");
+    expect(cardSubtitle(klipperHost("mainsailos-1a2b3c"))).toBe("mainsailos");
   });
   it("keeps any other suffix as the printer has it", () => {
-    expect(cardTitle(klipperHost("voron-2024"))).toBe("voron-2024");
-    expect(cardTitle(klipperHost("printer-facade"))).toBe("printer-facade");
-    expect(cardTitle(klipperHost("bigtreetech-cb1"))).toBe("bigtreetech-cb1");
+    expect(cardSubtitle(klipperHost("voron-2024"))).toBe("voron-2024");
+    expect(cardSubtitle(klipperHost("printer-facade"))).toBe("printer-facade");
+    expect(cardSubtitle(klipperHost("bigtreetech-cb1"))).toBe("bigtreetech-cb1");
   });
-  it("puts the model the printer database names under the host name, ahead of the matched printer", () => {
-    const c = { ...klipperHost("bigtreetech-cb1"), model: "Voron 2.4" };
-    expect(cardTitle(c)).toBe("bigtreetech-cb1");
-    expect(cardSubtitle(c)).toBe("Voron 2.4");
-    expect(cardTitle({ ...klipperHost(null), model: "Voron 2.4" })).toBe("Voron 2.4");
+  it("has no second line when the printer gives no host name", () => {
+    expect(cardSubtitle(klipperHost(null))).toBeNull();
+    expect(cardSubtitle(klipperHost("  "))).toBeNull();
   });
-  it("uses the display name alone when the printer gives no host name", () => {
-    const c = klipperHost(null);
-    expect(cardTitle(c)).toBe("Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)");
-    expect(cardSubtitle(c)).toBeNull();
-    expect(cardTitle(klipperHost("  "))).toBe("Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)");
-  });
-  it("names an ambiguous printer by the models it could be, never by its host name", () => {
+  it("names an ambiguous printer by the models it could be", () => {
     const c = candidate({
       status: "choose",
       name: "FlashForge Adventurer 5M or 5M Pro",
@@ -122,20 +119,6 @@ describe("the card's title and subtitle", () => {
       choices: [model("ad5m", "FlashForge Adventurer 5M"), model("ad5m_pro", "FlashForge Adventurer 5M Pro")],
     });
     expect(cardTitle(c)).toBe("FlashForge Adventurer 5M or 5M Pro");
-    expect(cardSubtitle(c)).toBeNull();
-  });
-});
-
-describe("a run's header", () => {
-  it("leads with the name the printer goes by, like its card did", () => {
-    expect(nameLines("Klipper host (Voron)", "voronv0")).toEqual({
-      title: "voronv0",
-      subtitle: "Klipper host (Voron)",
-    });
-    expect(nameLines("Klipper host (Voron)", "voron-b827eb1a2b3c").title).toBe("voron");
-  });
-  it("uses the printer's display name alone when it gave no name of its own", () => {
-    expect(nameLines("Creality K1", null)).toEqual({ title: "Creality K1", subtitle: null });
   });
 });
 
@@ -271,8 +254,15 @@ describe("the manual address help", () => {
 
 describe("the removal line on a card", () => {
   it("says what the printer goes back to when the printer list says", () => {
-    expect(removeLine("QIDI's own screen")).toBe("Removing it backs up the printer, then puts back QIDI's own screen.");
-    expect(removeLine(null)).toBe("Removing it backs up the printer first.");
+    const remove = { restores_to: "QIDI's own screen" as string | null, keeps_installed: false };
+    expect(removeLine(remove)).toBe("Removing it backs up the printer, then puts back QIDI's own screen.");
+    expect(removeLine({ ...remove, restores_to: null })).toBe("Removing it backs up the printer first.");
+    expect(removeLabel(remove)).toBe("Remove HelixScreen");
+  });
+  it("never says HelixScreen is removed when it only switches screens", () => {
+    const remove = { restores_to: "Z-Mod's own screen, with HelixScreen kept installed", keeps_installed: true };
+    expect(removeLabel(remove)).toBe("Switch back to Z-Mod's own screen");
+    expect(removeLine(remove)).toMatch(/leaves HelixScreen installed/);
   });
 });
 
@@ -280,32 +270,44 @@ describe("runHeading", () => {
   const run = (over: Partial<RunInfo>) =>
     ({ printer_name: "Klipper host", host_name: null, model: null, photos: [], ...over }) as RunInfo;
 
-  it("names the run by the model its card showed, under the printer's own name", () => {
+  it("names the run by the model its card showed, over the printer's own name", () => {
     expect(runHeading(run({ model: "Voron 2.4", host_name: "bigtreetech-cb1" }))).toEqual({
-      title: "bigtreetech-cb1",
-      subtitle: "Voron 2.4",
+      title: "Voron 2.4",
+      subtitle: "bigtreetech-cb1",
     });
     expect(runHeading(run({ model: "Voron 2.4" }))).toEqual({ title: "Voron 2.4", subtitle: null });
   });
 
   it("names it by the printer the run is for when the card named no model", () => {
-    expect(runHeading(run({ host_name: "mainsailos" }))).toEqual({ title: "mainsailos", subtitle: "Klipper host" });
+    expect(runHeading(run({ host_name: "mainsailos" }))).toEqual({ title: "Klipper printer", subtitle: "mainsailos" });
   });
 });
 
 describe("stepsLine", () => {
-  it("names the printer whose steps run when the detected model is another", () => {
-    expect(stepsLine("Creality K1C", "Creality K1 Max")).toBe("Uses the steps for Creality K1 Max");
+  it("names the printer whose steps run when the detected model is not one of those", () => {
+    expect(stepsLine("Creality K1 SE", "Creality K1 / K1C / K1 Max")).toBe("Uses the steps for Creality K1 / K1C / K1 Max");
   });
-
-  it("says nothing without a model or when the model is that printer", () => {
+  it("says nothing without a model or when the steps are for that model", () => {
     expect(stepsLine(null, "Creality K1 Max")).toBeNull();
     expect(stepsLine("Creality K1 Max", "creality k1 max")).toBeNull();
+    expect(stepsLine("Creality K1C", "Creality K1 / K1C / K1 Max")).toBeNull();
+    expect(stepsLine("Qidi Q2", "QIDI Q2 / Max 4 / Plus 5")).toBeNull();
+    expect(stepsLine("FlashForge Adventurer 5X", "FlashForge Adventurer 5X with Forge-X")).toBeNull();
+    expect(stepsLine("Voron 2.4", "Klipper host (Voron, MainsailOS, FluiddPi, KIAUH)")).toBeNull();
   });
-
   it("is on a card only when the card can start those steps", () => {
-    const c = { model: "Creality K1C", name: "Creality K1 Max" };
+    const c = { model: "Creality K1 SE", name: "Creality K1 Max" };
     expect(cardStepsLine(candidate({ ...c, status: "ready" }))).toBe("Uses the steps for Creality K1 Max");
     expect(cardStepsLine(candidate({ ...c, status: "unsupported" }))).toBeNull();
+  });
+});
+
+describe("the printer in a sentence", () => {
+  it("is its model, or just a printer when all that is known names several", () => {
+    expect(printerWord({ model: "Voron 2.4", printer_name: "Klipper host (Voron)" })).toBe("Voron 2.4");
+    expect(printerWord({ model: null, printer_name: "Klipper host (Voron)" })).toBe("printer");
+    expect(printerWord({ model: null, printer_name: "FlashForge Adventurer 5M or 5M Pro" })).toBe("printer");
+    expect(printerWord({ model: null, printer_name: "QIDI Q2 / Max 4 / Plus 5" })).toBe("printer");
+    expect(printerWord({ model: null, printer_name: "BTT K-Touch" })).toBe("BTT K-Touch");
   });
 });

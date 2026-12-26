@@ -163,12 +163,13 @@ pub trait SshSession: Send {
     ) -> Result<ExecOutput>;
     /// Streams the file with `cat > remote` on an exec channel (no sftp).
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()>;
-    /// `upload`, telling `progress` how many bytes have gone so far.
+    /// `upload`, telling `progress` how many bytes have gone so far. It fails, leaving nothing at
+    /// `remote`, when `progress` returns false.
     async fn upload_reporting(
         &mut self,
         local: &Path,
         remote: &str,
-        progress: &(dyn Fn(u64) + Sync),
+        progress: &(dyn Fn(u64) -> bool + Sync),
     ) -> Result<()> {
         self.upload(local, remote).await?;
         progress(std::fs::metadata(local).map_or(0, |m| m.len()));

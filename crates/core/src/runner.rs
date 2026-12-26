@@ -41,17 +41,26 @@ pub enum Prompt {
         /// A caution the user may continue past (a `require` with `warn`), not a routine step.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         warn: bool,
+        /// What the caution is about; the app words one when there is none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
     },
     Ask {
         question: String,
+        /// What the question is about (the files it means), in smaller type.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         choices: Vec<Choice>,
     },
-    /// `password_hint` says where this printer shows its password, when the recipe knows.
+    /// `password_hint` says where this printer shows its password, when the recipe knows, and
+    /// `login_help` which login it means.
     /// `has_ssh_key` says this computer has an SSH key or agent to sign in with instead, and
     /// `key_locked` that a key file needs its passphrase typed before it can be used.
     Login {
         user_hint: Option<String>,
         password_hint: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        login_help: Option<String>,
         has_ssh_key: bool,
         key_locked: bool,
     },
@@ -306,7 +315,43 @@ impl Runner {
     /// Runs steps from the current one until one needs the user, reports progress, or the run
     /// ends. `input` answers the prompt the previous call returned. After `Failed`, the next
     /// call retries the failed step.
-    pub async fn advance(&mut self, mut input: Option<Input>) -> Event {
+    pub async fn advance(&mut self, input: Option<Input>) -> Event {
+        self.show_standing();
+        self.live.under_way(true);
+        let event = self.advance_steps(input).await;
+        self.show_standing();
+        self.live.under_way(matches!(event, Event::Progress { .. }));
+        event
+    }
+
+    /// Tells the busy view whether the printer has been changed or has a service stopped.
+    fn show_standing(&self) {
+        self.live.standing(
+            self.state.committed,
+            self.state.moonraker_stopped.is_some() || self.state.helix_stopped.is_some(),
+        );
+    }
+
+    /// The user asked to stop and the printer is still as the run found it. A request made too
+    /// late, or while a service is stopped there or the panel is being written, does not end it.
+    fn stop_now(&mut self) -> bool {
+        if !self.live.stop_asked() {
+            return false;
+        }
+        if self.state.committed {
+            self.live.drop_stop();
+            self.log(
+                self.state.step_index,
+                "stop ignored: the printer has already been changed".into(),
+            );
+            return false;
+        }
+        self.state.moonraker_stopped.is_none()
+            && self.state.helix_stopped.is_none()
+            && !self.session.flash_running()
+    }
+
+    async fn advance_steps(&mut self, mut input: Option<Input>) -> Event {
         match &self.state.status {
             RunStatus::Done => return Event::Done,
             RunStatus::Refused {
@@ -348,8 +393,7 @@ impl Runner {
                 );
                 input = None;
             } else if !self.session.flash_running() {
-                self.session.release_flash().await;
-                return self.cancel();
+                return self.cancel(&manifest).await;
             } else {
                 self.log(
                     self.state.step_index,
@@ -386,6 +430,9 @@ impl Runner {
         }
 
         loop {
+            if self.stop_now() {
+                return self.cancel(&manifest).await;
+            }
             let index = self.state.step_index;
             let Some(step) = steps.get(index) else {
                 if index > steps.len() {
@@ -469,6 +516,7 @@ impl Runner {
                 }
             }
 
+            self.show_standing();
             let listed_installed = self.state.facts.get(INSTALLED_FACT) == Some(&Value::Bool(true));
             let outcome = self.run_step(&manifest, step, input.take()).await;
             self.calls += 1;
@@ -478,6 +526,17 @@ impl Runner {
                     self.state.committed = false;
                     self.log(index, "nothing was sent: the printer is as it was".into());
                 }
+            }
+            // Everything so far only looked at the printer or prepared the change, so a stop
+            // asked meanwhile wins over going on, and over the failure it caused.
+            if !matches!(
+                outcome,
+                StepOutcome::Refused { .. } | StepOutcome::Complete { .. }
+            ) && self.stop_now()
+            {
+                self.session.commit_requested = false;
+                self.state.started_step = None;
+                return self.cancel(&manifest).await;
             }
             if std::mem::take(&mut self.session.commit_requested) && !self.state.committed {
                 self.state.committed = true;
@@ -865,6 +924,7 @@ impl Runner {
             Some(_) => {}
         }
         let hold = self.state.moonraker_stopped.take();
+        self.show_standing();
         let start = hold.map(|h| h.start).unwrap_or_default();
         self.log(
             self.state.step_index,
@@ -909,7 +969,16 @@ impl Runner {
             )
     }
 
-    fn cancel(&mut self) -> Event {
+    /// Ends the run at the user's word, first clearing up what it was in the middle of: a panel
+    /// held open, a half-made backup, and a dry run and its files on the printer.
+    async fn cancel(&mut self, manifest: &Manifest) -> Event {
+        self.live.drop_stop();
+        self.session.release_flash().await;
+        self.session.drop_step_work();
+        if !self.state.committed && self.session.signed_in() {
+            let mut ctx = self.step_ctx(manifest);
+            steps::stopped_early(&mut ctx).await;
+        }
         let doc = self.printer_doc();
         if self.state.committed {
             self.fail("cancelled after the printer was changed".into(), Some(doc))
@@ -1066,8 +1135,10 @@ fn rerun_prompt() -> Prompt {
         value: value.into(),
         label: label.into(),
         image: None,
+        detail: None,
     };
     Prompt::Ask {
+        detail: None,
         question: "This step may already have run on the printer. Run it again?".into(),
         choices: vec![choice(RERUN, "Run it again"), choice(STOP, "Stop")],
     }

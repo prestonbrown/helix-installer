@@ -62,6 +62,9 @@
     await loadUnfinished();
   }
 
+  /** The user tried to close the window while a printer is part-way changed. */
+  let closing = $state<HTMLDialogElement | null>(null);
+
   function versionClicked() {
     versionClicks += 1;
     if (versionClicks >= 5) {
@@ -71,6 +74,7 @@
   }
 
   onMount(async () => {
+    listen("close-asked", () => closing?.showModal()).catch(() => {});
     // Fired only when a release is newer; absent in a build without an updater key.
     listen<string>("update-available", (e) => (update.version = e.payload)).catch(() => {});
     // The check may have finished before the listener was registered.
@@ -159,10 +163,23 @@
       <Picker onstart={open} />
     {:else if screen === "run" && runId}
       {#key runId}
-        <Run {runId} onexit={backToPicker} />
+        <Run {runId} onexit={backToPicker} onrestart={open} />
       {/key}
     {/if}
   </main>
+
+  <dialog class="close-ask" bind:this={closing} aria-labelledby="close-ask-title">
+    <h1 id="close-ask-title">Your printer isn't finished</h1>
+    <p>
+      The installer is still changing your printer. If you close it now, the printer may not work until you open
+      the installer again and finish.
+    </p>
+    <div class="actions">
+      <!-- svelte-ignore a11y_autofocus -->
+      <button class="primary" autofocus onclick={() => closing?.close()}>Keep it open</button>
+      <button onclick={() => api.closeAnyway()}>Close anyway</button>
+    </div>
+  </dialog>
 
   <footer>
     <button class="version" onclick={versionClicked} aria-label="Installer version">
@@ -241,6 +258,17 @@
   }
   .version:hover:not(:disabled) {
     background: none;
+  }
+  .close-ask {
+    max-width: 480px;
+    padding: 1.5rem 2rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .close-ask::backdrop {
+    background: var(--scrim);
   }
   .tag {
     font-size: 0.75rem;

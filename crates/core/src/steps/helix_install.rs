@@ -6,7 +6,7 @@
 //! `install.sh --uninstall`. `install.sh` is the release list's `installer` entry, or else the
 //! copy inside the platform's build.
 
-use super::download::{fetch_artifact, DownloadError};
+use super::download::{fetch_unless_stopped, DownloadError};
 use super::job::{self, Followed};
 use super::printing;
 use super::progress::{parse_progress_line, ProgressEvent, StepStatus};
@@ -386,8 +386,8 @@ pub(crate) struct PreparedLaunch {
     to_send: Vec<(PathBuf, String)>,
     command: String,
     sudo_password: Option<String>,
-    /// The release, as the run screen names it while the files go to the printer.
-    version: String,
+    /// What goes to the printer, as the run screen says it while it does.
+    sending: String,
     /// What install.sh is doing, once it runs.
     doing: String,
 }
@@ -411,10 +411,7 @@ async fn start(ctx: &mut StepCtx<'_>, p: PreparedLaunch) -> Result<RemoteJob, St
     let mut sent_files = Vec::new();
     let live = ctx.live;
     if !p.to_send.is_empty() {
-        live.phase(
-            StageKind::Send,
-            format!("Sending HelixScreen {} to your printer", p.version),
-        );
+        live.phase(StageKind::Send, p.sending.clone());
     }
     let total: u64 = p
         .to_send
@@ -425,7 +422,10 @@ async fn start(ctx: &mut StepCtx<'_>, p: PreparedLaunch) -> Result<RemoteJob, St
         let ssh = ctx.ssh().await?;
         let mut before = 0;
         for (local, remote) in &p.to_send {
-            let report = |n: u64| live.amount(Some(Amount::bytes(before + n, total)));
+            let report = |n: u64| {
+                live.amount(Some(Amount::bytes(before + n, total)));
+                !live.stopping_now()
+            };
             ssh.upload_reporting(local, remote, &report).await?;
             before += std::fs::metadata(local).map_or(0, |m| m.len());
             sent_files.push(remote.clone());
@@ -534,7 +534,7 @@ async fn listed_script(
     let live = ctx.live;
     live.phase(StageKind::Download, "Downloading the HelixScreen installer");
     let cap = entry.size.unwrap_or(release::MAX_SCRIPT_BYTES);
-    let local = fetch_artifact(ctx.env, &script, Some(cap), cache, &|d, t| {
+    let local = fetch_unless_stopped(ctx.env, ctx.live, &script, Some(cap), cache, &|d, t| {
         live.amount(downloaded(d, t))
     })
     .await
@@ -604,7 +604,7 @@ async fn script_from_build(
             release.tag.trim_start_matches('v')
         ),
     );
-    let local = fetch_artifact(ctx.env, &build, size, cache, &|d, t| {
+    let local = fetch_unless_stopped(ctx.env, ctx.live, &build, size, cache, &|d, t| {
         live.amount(downloaded(d, t))
     })
     .await
@@ -651,7 +651,7 @@ async fn prepare(
                 format!("Downloading HelixScreen {version}"),
             );
             let report = |d, n| live.amount(downloaded(d, n));
-            let local = fetch_artifact(ctx.env, t, *size, &cache, &report)
+            let local = fetch_unless_stopped(ctx.env, ctx.live, t, *size, &cache, &report)
                 .await
                 .map_err(|e| StepOutcome::failed(format!("{name}: {e}")))?;
             Some((local, name))
@@ -712,7 +712,12 @@ async fn prepare(
             to_send,
             command,
             sudo_password,
-            version,
+            sending: match mode {
+                Mode::Uninstall => "Sending the removal tool to your printer".into(),
+                Mode::Install | Mode::Update => {
+                    format!("Sending HelixScreen {version} to your printer")
+                }
+            },
             doing,
         }),
         Err(e) => Err(transport_stop(ctx, e).await),
@@ -863,6 +868,25 @@ async fn stop_wrong_platform(
             "{reason}, and it could not be stopped ({why}); it may still be running on the printer"
         )),
     }
+}
+
+/// Ends the dry run the step is following, which has changed nothing on the printer.
+pub(crate) async fn stop_dry_run(ctx: &mut StepCtx<'_>) {
+    let dry_run = matches!(
+        ctx.recipe.get(ctx.step),
+        Some(Step::HelixInstall { dry_run: true, .. })
+    );
+    let Some(running) = ctx.job.clone().filter(|_| dry_run) else {
+        return;
+    };
+    let sudo_password = match sudo::plan(ctx).await {
+        Ok(SudoPlan::WithPassword(pw)) => Some(pw),
+        _ => None,
+    };
+    if let Err(why) = job::kill(ctx, &running, sudo_password.as_deref()).await {
+        ctx.log(format!("the stopped check may still be running: {why}"));
+    }
+    job::ended(ctx, &running, true).await;
 }
 
 /// A later step of the recipe installs for real.

@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg(not(debug_assertions))]
 const _: () = assert!(
@@ -33,6 +33,8 @@ const _: () = assert!(
 const MANIFEST_ENV: &str = "HELIX_INSTALLER_MANIFEST";
 const PUBKEY_ENV: &str = "HELIX_INSTALLER_PUBKEY";
 const PQ_PUBKEY_ENV: &str = "HELIX_INSTALLER_PQ_PUBKEY";
+/// Sent to the window when the user closes it while a printer is part-way changed.
+const CLOSE_ASKED: &str = "close-asked";
 /// `stable` or `beta`: the HelixScreen release channel every install reads, over the recipes'.
 const CHANNEL_ENV: &str = "HELIX_INSTALLER_CHANNEL";
 
@@ -133,6 +135,14 @@ pub fn run() {
             tauri::async_runtime::spawn(updater::check(app.handle().clone()));
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<AppCore>().must_not_close() {
+                    api.prevent_close();
+                    let _ = window.emit(CLOSE_ASKED, ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             ipc::app_info,
             ipc::printers,
@@ -143,6 +153,9 @@ pub fn run() {
             ipc::start_task,
             ipc::advance,
             ipc::run_busy,
+            ipc::stop_run,
+            ipc::start_again,
+            ipc::close_anyway,
             ipc::search_progress,
             ipc::unfinished_runs,
             ipc::dismiss_run,

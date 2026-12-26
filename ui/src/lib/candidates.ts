@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the picker says about each printer it found, by how it is reached and what it runs.
 import { sentence } from "./text";
-import type { CandidateView, PrinterView, RunInfo } from "./types";
+import type { CandidateView, PrinterView, RunInfo, RunSummary } from "./types";
 
 /** Where the candidate is: its network address, or the USB port a screen is plugged into. */
 export function whereLine(c: CandidateView): string {
@@ -26,11 +26,24 @@ export function readyLine(c: CandidateView): string {
 export function startLabel(c: CandidateView): string | null {
   if (c.helix_offer && !c.helix_offer.newer) return null;
   if (c.connection === "usb" && c.helix_version === null) return "Install or update HelixScreen";
+  if (c.helix_version === "") return "Check for an update";
   return c.helix_version !== null ? "Update HelixScreen" : "Install HelixScreen";
 }
 
-/** What "Remove HelixScreen" puts back, under the card's status. */
-export function removeLine(restoresTo: string | null): string {
+/** The other screen's name inside a sentence: the printer list may add what else is kept. */
+export function screenName(restoresTo: string): string {
+  return restoresTo.replace(/, with .*$/, "");
+}
+
+/** The button that takes the printer off HelixScreen. */
+export function removeLabel(remove: NonNullable<CandidateView["remove"]>): string {
+  if (!remove.keeps_installed) return "Remove HelixScreen";
+  return `Switch back to ${remove.restores_to ? screenName(remove.restores_to) : "the other screen"}`;
+}
+
+/** What that button does, under the card's status. */
+export function removeLine({ restores_to: restoresTo, keeps_installed }: NonNullable<CandidateView["remove"]>): string {
+  if (keeps_installed) return "Switching back backs up the printer first and leaves HelixScreen installed.";
   return restoresTo
     ? `Removing it backs up the printer, then puts back ${restoresTo}.`
     : "Removing it backs up the printer first.";
@@ -52,32 +65,48 @@ function hostTitle(host: string | null): string | null {
   return plain && rest ? rest : h;
 }
 
-/** The card's heading: the printer's own name when it gives one, else what the installer
- * takes it for. A printer that could be several models is named by those models (the engine's
- * name for it), since its host name is often a model id (`ad5m`) that says nothing to the user. */
-export function cardTitle(c: CandidateView): string {
-  if (c.status === "choose" && c.choices.length > 0) return c.name;
-  return nameLines(c.model ?? c.name, c.host_name).title;
+/** The printer list's name for a printer, for a heading: a list of the systems it covers in
+ * brackets says nothing about the one in front of the user. */
+function plainName(name: string): string {
+  return /^Klipper host\b/.test(name) ? "Klipper printer" : name;
 }
 
-/** What the installer takes the printer for, under a title that is the printer's own name: the
- * model its printer database names, else the printer the list matched. */
+/** The printer in the middle of a sentence ("Your ..."): the model when it is known, and just
+ * "printer" when all there is names several. */
+export function printerWord(p: { model: string | null; printer_name: string }): string {
+  return p.model ?? (/[/(]| or /.test(p.printer_name) ? "printer" : p.printer_name);
+}
+
+/** The card's heading: the model the printer database names, else what the installer takes the
+ * printer for. */
+export function cardTitle(c: CandidateView): string {
+  return nameLines(c.model ?? c.name, null).title;
+}
+
+/** The name the printer goes by on the network, under its card's heading. */
 export function cardSubtitle(c: CandidateView): string | null {
-  if (c.status === "choose" && c.choices.length > 0) return null;
   return nameLines(c.model ?? c.name, c.host_name).subtitle;
 }
 
-/** A printer's name for a heading: its own host name over the installer's name for it, or
- * that name alone when it gave none. Picker cards and the run's header both use it. */
+/** A printer's name for a heading: what it is, over the name it gives itself, which is often
+ * its computer's (`linaro-alip`). Picker cards and the run's header both use it. */
 export function nameLines(displayName: string, hostName: string | null): { title: string; subtitle: string | null } {
-  const own = hostTitle(hostName);
-  return own === null ? { title: displayName, subtitle: null } : { title: own, subtitle: displayName };
+  return { title: plainName(displayName), subtitle: hostTitle(hostName) };
+}
+
+/** Whether the printer list's name for a printer covers `model`: "QIDI Q2 / Max 4 / Plus 5" is
+ * the Q2 too, and the Klipper host entry is for every printer with its own computer. */
+function covers(printerName: string, model: string): boolean {
+  if (/^Klipper host\b/.test(printerName)) return true;
+  const m = model.trim().toLowerCase();
+  const names = printerName.toLowerCase().replace(/ with .*$/, "").split("/");
+  return names.some((n) => m === n.trim() || m.endsWith(` ${n.trim()}`));
 }
 
 /** Which printer's steps the installer runs, when the model the printer database names is
- * another: a detected Creality K1C set up with the K1 Max steps says so. */
+ * another: a detected Creality K1 SE set up with the K1 steps says so. */
 export function stepsLine(model: string | null, printerName: string): string | null {
-  if (!model || model.trim().toLowerCase() === printerName.trim().toLowerCase()) return null;
+  if (!model || covers(printerName, model)) return null;
   return `Uses the steps for ${printerName}`;
 }
 
@@ -86,10 +115,17 @@ export function cardStepsLine(c: CandidateView): string | null {
   return c.status === "ready" ? stepsLine(c.model, c.name) : null;
 }
 
-/** The run's header names the printer as its card did: the model the printer database named
- * when there is one, else the printer the run is for. */
+/** The run's header names the printer as its card did. */
 export function runHeading(run: RunInfo): { title: string; subtitle: string | null } {
   return nameLines(run.model ?? run.printer_name, run.host_name);
+}
+
+/** Which printer an unfinished run is on, for someone with more than one: its own name when it
+ * has one, and its address. */
+export function runPlace(r: RunSummary): string {
+  const at = r.address.includes("/") || /^COM\d/i.test(r.address) ? `on ${r.address}` : `at ${r.address}`;
+  const own = hostTitle(r.host_name);
+  return own ? `${own}, ${at}` : at[0].toUpperCase() + at.slice(1);
 }
 
 /** What a card says about a printer the installer turns away: that it can't, and why. */

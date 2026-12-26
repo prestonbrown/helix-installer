@@ -20,7 +20,6 @@ const STEP_LABELS: Record<string, string> = {
   serial_flash: "Writing HelixScreen to the screen",
   backup: "Backing up your printer",
   restore_backup: "Restoring your backup",
-
 };
 
 /** The step's name in the strip. Before the run's point of no return the HelixScreen
@@ -28,6 +27,7 @@ const STEP_LABELS: Record<string, string> = {
 export function stepLabel(kind: string | null, committed: boolean, task?: RunTask): string {
   if (kind === "helix_install" && task === "remove") return "Removing HelixScreen";
   if (kind === "helix_install" && !committed) return "Checking your printer";
+  if (kind === "helix_install" && task === "update") return "Updating HelixScreen";
   return (kind && STEP_LABELS[kind]) || "Installing";
 }
 
@@ -37,12 +37,14 @@ export function keepOnLabel(kind: string | null): string {
   return kind === "serial_flash" ? "Do not unplug the K-Touch" : "Do not turn off your printer";
 }
 
-export function keepPowerText(kind: string | null): string {
-  return `${keepOnLabel(kind)}. ${takesText(kind)}`;
-}
-
-function takesText(kind: string | null): string {
-  return `This can take ${kind === "serial_flash" ? "a few minutes" : "several minutes"}.`;
+/** How long the step takes, from the lab's timed runs on nine printers: installs and updates 1
+ * to 5 minutes, removals up to 2, a K-Touch about 3. */
+function takesText(kind: string | null, task?: RunTask): string {
+  if (kind === "serial_flash") return "This takes about 3 minutes.";
+  if (kind === "helix_install") {
+    return task === "remove" ? "Most printers take 1 to 2 minutes." : "Most printers take 1 to 5 minutes.";
+  }
+  return "This can take several minutes.";
 }
 
 /** Whether a step's own message already tells the user to keep the printer on or plugged in. */
@@ -52,9 +54,14 @@ function warnsAlready(message: string): boolean {
 
 /** The callout under a running step after the point of no return, or null when the screen
  * already says all of it: the step's message warns, and the clock gives the usual time. */
-export function progressWarning(kind: string | null, message: string, expectedS: number | null): string | null {
+export function progressWarning(
+  kind: string | null,
+  message: string,
+  expectedS: number | null,
+  task?: RunTask,
+): string | null {
   const keep = warnsAlready(message) ? null : `${keepOnLabel(kind)}.`;
-  const takes = expectedS ? null : takesText(kind);
+  const takes = expectedS ? null : takesText(kind, task);
   const lines = [keep, takes].filter((l) => l !== null);
   return lines.length ? lines.join(" ") : null;
 }
@@ -90,8 +97,10 @@ export function stoppedState(kind: string | null, task?: RunTask): string {
   }
 }
 
-/** `s` as a sentence: capitalised, with a full stop when it has no closing punctuation. */
+/** `s` as a sentence: capitalised unless it starts with a file's name, with a full stop when it
+ * has no closing punctuation. */
 export function sentence(s: string): string {
+  if (/^[\w-]+\.\w/.test(s)) return s.replace(/([^.!?])$/, "$1.");
   return s ? s[0].toUpperCase() + s.slice(1).replace(/([^.!?])$/, "$1.") : s;
 }
 
@@ -103,7 +112,21 @@ export function unchangedLines(notes: FinishNote[]): string[] {
     : ["Nothing on your printer was changed."];
 }
 
-/** The finish screen. A run that found HelixScreen current is a success that changed
+/** Text with an empty line between its paragraphs, as those paragraphs. */
+export function paragraphs(text: string): string[] {
+  return text.split(/\n\s*\n/).filter((p) => p.trim());
+}
+
+export interface Finish {
+  heading: string;
+  lines: string[];
+  /** The folder the notes name, and whether it is on this computer. */
+  folder: { path: string; here: boolean } | null;
+  warnings: string[];
+}
+
+/** The finish screen. `printer` is the printer as a sentence names it (`printerWord`). A run that
+ * saw HelixScreen running there (`running`) says so. A run that found HelixScreen current is a success that changed
  * nothing; one that ended with a note says what to check. A run that has seen the printer back
  * from its own restart (`restarted`) never says it may restart. An update names the version it
  * installed (`updatedTo`); only a first install says HelixScreen is installed. What the run
@@ -111,16 +134,18 @@ export function unchangedLines(notes: FinishNote[]): string[] {
 export function finishScreen(
   kind: DoneKind | null,
   note: string | null,
-  printerName: string,
+  printer: string,
   updatedTo: string | null = null,
   kept: FinishNote[] = [],
   task: RunTask = "install",
   restoresTo: string | null = null,
   restarted = false,
-): { heading: string; lines: string[]; folder: string | null; warnings: string[] } {
+  running = false,
+): Finish {
   const keptLines = kept.filter((n) => !n.warn).map((n) => sentence(n.text));
   const warnings = kept.filter((n) => n.warn).map((n) => sentence(n.text));
-  const folder = kept.find((n) => n.path)?.path ?? null;
+  const at = kept.find((n) => n.path);
+  const folder = at?.path ? { path: at.path, here: !at.on_printer } : null;
   if (task === "backup") {
     const made = keptLines.length > 0 || warnings.length > 0;
     const onPrinter = kept.some((n) => n.on_printer);
@@ -131,9 +156,30 @@ export function finishScreen(
       warnings,
     };
   }
+  if (task === "switch_back") {
+    const screen = restoresTo?.replace(/, with .*$/, "") ?? "its other screen";
+    return {
+      heading: `Your printer is back on ${screen}`,
+      lines: ["HelixScreen is still installed.", ...keptLines],
+      folder,
+      warnings,
+    };
+  }
+  if (task === "remove" && restoresTo && /\bno screen\b/.test(restoresTo)) {
+    return {
+      heading: "HelixScreen is removed",
+      lines: [
+        "Your printer's screen now stays blank, because Forge-X was set to show none before HelixScreen. Use the printer from a browser.",
+        "To turn a screen on, type SET_MOD PARAM=display VALUE=GUPPY in the printer's console.",
+        ...keptLines,
+      ],
+      folder,
+      warnings,
+    };
+  }
   if (task === "remove" || task === "restore_backup") {
-    const restart = restarted ? `Your ${printerName} has restarted.` : `Your ${printerName} may restart on its own.`;
-    const backOn = `Your ${printerName} ${restarted ? "has restarted and " : ""}is back on ${restoresTo}.`;
+    const restart = restarted ? `Your ${printer} has restarted.` : `Your ${printer} may restart on its own.`;
+    const backOn = `Your ${printer} ${restarted ? "has restarted and " : ""}is back on ${restoresTo}.`;
     const back = task === "remove" && restoresTo ? `${backOn}${restarted ? "" : " It may restart on its own."}` : restart;
     return {
       heading: task === "remove" ? "HelixScreen is removed" : "Your backup is restored",
@@ -153,11 +199,15 @@ export function finishScreen(
   return {
     heading: updatedTo ? `HelixScreen updated to ${updatedTo}` : "HelixScreen is installed",
     lines: [
-      note
-        ? sentence(note)
-        : restarted
-          ? `Your ${printerName} has restarted, and its screen shows HelixScreen.`
-          : `Your ${printerName} may restart on its own. When it has, its screen shows HelixScreen.`,
+      ...(note
+        ? paragraphs(note).map(sentence)
+        : [
+            running
+              ? `HelixScreen is running on your ${printer}. You can use its screen now.`
+              : restarted
+                ? `Your ${printer} has restarted, and its screen shows HelixScreen.`
+                : `Your ${printer} may restart on its own. When it has, its screen shows HelixScreen.`,
+          ]),
       ...keptLines,
     ],
     folder,
@@ -170,13 +220,15 @@ export function runNoun(task: RunTask | undefined): string {
   if (task === "remove") return "removal";
   if (task === "restore_backup") return "restore";
   if (task === "backup") return "backup";
+  if (task === "switch_back") return "switch";
+  if (task === "update") return "update";
   return "install";
 }
 
 /** `runNoun` with its article: "an install", "a removal". */
 export function aRun(task: RunTask | undefined): string {
   const noun = runNoun(task);
-  return `${noun === "install" ? "an" : "a"} ${noun}`;
+  return `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}`;
 }
 
 /** What the run needs a login for: "to install HelixScreen". */
@@ -184,6 +236,8 @@ export function runPurpose(task: RunTask | undefined): string {
   if (task === "remove") return "remove HelixScreen";
   if (task === "restore_backup") return "restore your backup";
   if (task === "backup") return "back it up";
+  if (task === "switch_back") return "switch its screen back";
+  if (task === "update") return "update HelixScreen";
   return "install HelixScreen";
 }
 
@@ -191,6 +245,18 @@ export function runPurpose(task: RunTask | undefined): string {
 export function stoppedHeading(task: RunTask | undefined): string {
   const noun = runNoun(task);
   return `${noun[0].toUpperCase()}${noun.slice(1)} stopped`;
+}
+
+/** The heading of a run the installer turned down. Only an install or update whose printer does
+ * not meet what it needs is one the installer can't do; anything else may work on another try. */
+export function refusedHeading(task: RunTask | undefined, kind: string | null): string {
+  if (unsupported(task, kind)) return "This printer can't be set up automatically";
+  return `The ${runNoun(task)} didn't start`;
+}
+
+/** Whether the printer itself is what an install or update turned down. */
+export function unsupported(task: RunTask | undefined, kind: string | null): boolean {
+  return kind === "require" && (task === undefined || task === "install" || task === "update");
 }
 
 export function isUrl(s: string | null | undefined): s is string {
@@ -234,8 +300,8 @@ export function formatBytes(n: number): string {
 
 /** The heading of a confirm: a caution the user may continue past has one, a routine confirm
  * has none. */
-export function confirmHeading(warn: boolean | undefined): string | null {
-  return warn ? "Check this before you continue" : null;
+export function confirmHeading(warn: boolean | undefined, heading?: string): string | null {
+  return warn ? (heading ?? "Check this before you continue") : null;
 }
 
 /** The recovery screen's line for print files the run set aside and has not put back. */
@@ -263,9 +329,9 @@ export function usuallyText(expectedS: number): string {
 const kTileLabelChars = 40;
 
 /** Whether a question's answers read better as a list of full-width rows than as tiles: when
- * none has a picture and at least one is a sentence too long for a tile. */
+ * none has a picture and at least one says more than fits a tile. */
 export function answersAsList(choices: Choice[]): boolean {
-  return !choices.some((c) => c.image) && choices.some((c) => c.label.length > kTileLabelChars);
+  return !choices.some((c) => c.image) && choices.some((c) => c.detail || c.label.length > kTileLabelChars);
 }
 
 /** Every run stage's name on the run screen. The engine decides the stages; this is the only
@@ -317,11 +383,12 @@ export function busyWords(busy: Busy): string {
   return busy.why ? `${busyHeading(busy)} ${busy.why}` : busyHeading(busy);
 }
 
-/** A measured amount in the user's words. */
-export function amountText(a: BusyAmount): string {
+/** A measured amount in the user's words. The HelixScreen installer's own steps only move the
+ * bar: counted out beside the list of stages, they read as a second, different count. */
+export function amountText(a: BusyAmount): string | null {
   if (a.unit === "bytes") return `${formatBytes(a.done)} of ${formatBytes(a.total)}`;
   if (a.unit === "files") return `${a.done} of ${a.total} files`;
-  return `Step ${a.done} of ${a.total}`;
+  return null;
 }
 
 /** How far a search for printers has got, in one line. */

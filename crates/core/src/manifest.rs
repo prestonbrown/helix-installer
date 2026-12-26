@@ -506,6 +506,9 @@ pub struct Choice {
     pub label: String,
     #[serde(default)]
     pub image: Option<String>,
+    /// What choosing it does, in smaller type under the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,6 +600,15 @@ pub enum Step {
         text: String,
         #[serde(default)]
         image: Option<String>,
+        /// Shows the text as a warning whose button says what pressing it does ("Erase and
+        /// install"), under `heading`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+        /// Ends the run with this text on its finish screen: what is left for the user to do.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        finish: bool,
         #[serde(default)]
         commits: bool,
     },
@@ -683,6 +695,9 @@ pub enum Step {
         /// Shown when the user is asked for a login: where to find this printer's password.
         #[serde(default)]
         password_hint: Option<String>,
+        /// Shown when the user is asked for a login: which login this printer means.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login_help: Option<String>,
         #[serde(default)]
         commits: bool,
     },
@@ -846,6 +861,25 @@ impl Step {
         }
     }
 
+    /// Updates a HelixScreen that is already on the printer.
+    pub fn updates(&self) -> bool {
+        matches!(
+            self,
+            Step::HelixInstall { update: true, .. } | Step::SerialFlash { update: true, .. }
+        )
+    }
+
+    /// Takes HelixScreen's files off the printer.
+    pub fn uninstalls(&self) -> bool {
+        matches!(
+            self,
+            Step::HelixInstall {
+                uninstall: true,
+                ..
+            }
+        )
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             Step::Info { .. } => "info",
@@ -928,6 +962,17 @@ impl Step {
             Step::Backup { .. } | Step::RestoreBackup { .. } => BACKUP_APP_VERSION,
             Step::WaitFor {
                 expected_s: Some(_),
+                ..
+            }
+            | Step::Info {
+                button: Some(_), ..
+            }
+            | Step::Info {
+                heading: Some(_), ..
+            }
+            | Step::Info { finish: true, .. }
+            | Step::SshLogin {
+                login_help: Some(_),
                 ..
             } => FIELDS_0_2_APP_VERSION,
             _ => "0.1.0",
@@ -1077,8 +1122,8 @@ impl Step {
 /// The app version that first runs `backup` and `restore_backup`, and reads the printer
 /// fields `remove`, `restores_to`, `restore_backup` and `backup`.
 pub const BACKUP_APP_VERSION: &str = "0.2.0";
-/// The first app that reads a printer's `address_hint` and a wait's `expected_s`; an older
-/// one refuses a list naming either.
+/// The first app that reads a printer's `address_hint`, a wait's `expected_s`, an info's `button`,
+/// `heading` and `finish`, and a login's `login_help`; an older one refuses a list naming any.
 pub const FIELDS_0_2_APP_VERSION: &str = "0.2.0";
 
 /// Moonraker started inside a chroot: its data path is not a path on the printer, so the folder

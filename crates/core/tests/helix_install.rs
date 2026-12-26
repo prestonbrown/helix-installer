@@ -3451,3 +3451,91 @@ async fn the_usual_time_is_shown_only_while_install_sh_runs() {
         "the download and upload showed too: {busy:?}"
     );
 }
+
+#[tokio::test]
+async fn a_stop_during_the_dry_run_ends_it_and_removes_what_was_sent() {
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.set_fallback(remote_checks(TARBALL, INSTALL_SH));
+    f.ssh.job_pid(4242);
+    let mut r = dry_run_then_install(&f);
+    for _ in 0..50 {
+        if r.state().job.is_some() {
+            break;
+        }
+        let ev = r.advance(None).await;
+        assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
+    }
+    assert!(r.state().job.is_some(), "the dry run is under way");
+    r.live().ask_stop();
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Refused {
+                cancelled: true,
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    let commands = f.ssh.commands();
+    assert!(
+        commands.iter().any(|c| c.contains("kill -TERM")),
+        "{commands:?}"
+    );
+    assert_eq!(rm_commands(&f), vec![CLEANUP.to_string()]);
+    assert_eq!(f.ssh.uploads().len(), 2, "nothing was sent again");
+    assert!(!r.state().committed);
+}
+
+#[tokio::test]
+async fn a_stop_during_a_download_gives_it_up_before_anything_is_sent() {
+    let f = Fakes::standard(&["pi"]);
+    let mut r = dry_run_then_install(&f);
+    r.advance(None).await;
+    r.live().ask_stop();
+    let (ev, _) = settle(&mut r).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Refused {
+                cancelled: true,
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    assert!(f.ssh.uploads().is_empty());
+}
+
+#[tokio::test]
+async fn closing_is_held_back_only_while_the_install_changes_the_printer() {
+    let f = Fakes::standard(&["pi"]);
+    f.ssh.set_fallback(remote_checks(TARBALL, INSTALL_SH));
+    for _ in 0..2 {
+        f.ssh.script_job(vec![
+            (&pl(&["platform", "pi"]), None),
+            (&pl(&["result", "ok"]), Some(0)),
+        ]);
+    }
+    let steps = json!([
+        { "type": "helix_install", "platform": "pi", "dry_run": true },
+        { "type": "helix_install", "platform": "pi", "commits": true }
+    ]);
+    let mut r = f.runner("root", steps, json!({}));
+    let mut held = false;
+    for _ in 0..200 {
+        let ev = r.advance(None).await;
+        let live = r.live();
+        assert_eq!(
+            live.must_not_close(),
+            r.state().committed && matches!(ev, Event::Progress { .. })
+        );
+        held |= live.must_not_close();
+        if !matches!(ev, Event::Progress { .. }) {
+            assert!(matches!(ev, Event::Done), "{ev:?}");
+            break;
+        }
+    }
+    assert!(held, "the install itself holds the window open");
+}

@@ -6,6 +6,8 @@ import type { RunSummary } from "./types";
 const run = (run_id: string, committed: boolean): RunSummary => ({
   run_id,
   printer_name: run_id,
+  model: null,
+  host_name: null,
   address: "192.168.1.50",
   step: 1,
   total_steps: 4,

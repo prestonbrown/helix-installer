@@ -4,6 +4,7 @@
 //! every file is hash-verified before it is visible in the cache.
 
 use super::{StepCtx, StepOutcome};
+use crate::busy::{Amount, Live};
 use crate::cache::{cached_path, hash_file_blocking, is_sha256_hex, part_path};
 use crate::manifest::Artifact;
 use crate::transport::{Env, TransportError};
@@ -81,6 +82,24 @@ pub async fn fetch_artifact(
     Ok(final_path)
 }
 
+/// `fetch_artifact` for a run: given up, with nothing kept, when the user stops the run.
+pub(crate) async fn fetch_unless_stopped(
+    env: &Env,
+    live: &Live,
+    a: &Artifact,
+    size: Option<u64>,
+    cache_dir: &Path,
+    progress: &(dyn Fn(u64, Option<u64>) + Sync),
+) -> Result<PathBuf, DownloadError> {
+    let fetched = live
+        .unless_stopped(fetch_artifact(env, a, size, cache_dir, progress))
+        .await;
+    fetched.unwrap_or_else(|| {
+        let _ = std::fs::remove_file(part_path(cache_dir, &a.sha256));
+        Err(DownloadError::Io("stopped".into()))
+    })
+}
+
 /// The `download` step. Its first run only reports what is being fetched, so the UI shows it
 /// while the download runs.
 pub async fn run(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
@@ -99,9 +118,9 @@ pub async fn run(ctx: &mut StepCtx<'_>, name: &str) -> StepOutcome {
     };
     let live = ctx.live;
     let report = |done: u64, total: Option<u64>| {
-        live.amount(total.map(|t| crate::busy::Amount::bytes(done, t)));
+        live.amount(total.map(|t| Amount::bytes(done, t)));
     };
-    match fetch_artifact(ctx.env, a, None, dir, &report).await {
+    match fetch_unless_stopped(ctx.env, ctx.live, a, None, dir, &report).await {
         Ok(_) => StepOutcome::Done,
         Err(e) => StepOutcome::failed(format!("{name}: {e}")),
     }

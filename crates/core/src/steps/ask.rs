@@ -22,6 +22,7 @@ pub fn run(
         }
         _ => StepOutcome::NeedInput(Prompt::Ask {
             question: question.to_string(),
+            detail: None,
             choices: choices.to_vec(),
         }),
     }

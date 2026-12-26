@@ -1232,6 +1232,8 @@ pub struct RestorePlan {
     pub db_moves: Vec<(String, String)>,
     /// Parts of the backup that are not written back, each with why.
     pub left_out: Vec<String>,
+    /// The backup holds log files, which are never written back: nothing is lost by it.
+    pub logs_left: bool,
 }
 
 /// What a restore has to know about the printer beyond its files.
@@ -1378,9 +1380,7 @@ pub async fn plan_restore(
         .collect();
     let with_logs = files.len();
     files.retain(|f| f.part == Part::Database || !is_log(f.part, &f.path));
-    if files.len() < with_logs {
-        left_out.push("Log files were not written back; the printer keeps its own".into());
-    }
+    let logs_left = files.len() < with_logs;
     let mut targets = Vec::with_capacity(files.len());
     for f in &files {
         let (root, _) = roots
@@ -1529,6 +1529,7 @@ pub async fn plan_restore(
         conflicts,
         db_moves,
         left_out,
+        logs_left,
     })
 }
 
@@ -1629,6 +1630,10 @@ impl RestoreJob {
     }
 
     /// Parts of the backup this restore leaves out, each with why.
+    pub fn logs_left(&self) -> bool {
+        self.plan.logs_left
+    }
+
     pub fn left_out(&self) -> &[String] {
         &self.plan.left_out
     }

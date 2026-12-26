@@ -124,10 +124,19 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn signed_in(&self) -> bool {
+        self.login.is_some()
+    }
+
     /// Called when a step becomes current or is retried.
     pub(crate) fn begin_step(&mut self) {
         self.defaults_tried = false;
         self.waiting_back = false;
+        self.drop_step_work();
+    }
+
+    /// Forgets a launch that was prepared and removes a backup that was still being copied.
+    pub(crate) fn drop_step_work(&mut self) {
         self.prepared_install = None;
         if let Some(backup::State::Copying(job)) = self.backup.take() {
             job.discard();
@@ -376,14 +385,20 @@ impl StepCtx<'_> {
             .and_then(|v| v.as_str())
             .or(fallback_user)
             .map(str::to_string);
-        let password_hint = self.recipe.iter().find_map(|s| match s {
+        let said = |pick: fn(&Step) -> Option<String>| self.recipe.iter().find_map(pick);
+        let password_hint = said(|s| match s {
             Step::SshLogin { password_hint, .. } => password_hint.clone(),
+            _ => None,
+        });
+        let login_help = said(|s| match s {
+            Step::SshLogin { login_help, .. } => login_help.clone(),
             _ => None,
         });
         let keys = self.env.ssh.key_status();
         Prompt::Login {
             user_hint,
             password_hint,
+            login_help,
             has_ssh_key: keys.available,
             key_locked: keys.locked,
         }
@@ -540,6 +555,13 @@ pub(crate) async fn end_of_run(ctx: &mut StepCtx<'_>) {
     job::remove_kept_logs(ctx).await;
 }
 
+/// Ends what a run stopped before its point of no return left on the printer: the dry run it was
+/// following, and the files it sent for the install.
+pub(crate) async fn stopped_early(ctx: &mut StepCtx<'_>) {
+    helix_install::stop_dry_run(ctx).await;
+    helix_install::remove_uploaded(ctx).await;
+}
+
 /// Runs a step the runner implements itself. Step types that need a handler fail until one is
 /// registered.
 pub(crate) async fn run_builtin(
@@ -548,7 +570,23 @@ pub(crate) async fn run_builtin(
     input: Option<Input>,
 ) -> StepOutcome {
     match step {
-        Step::Info { text, image, .. } => info::info(text, image, input),
+        Step::Info {
+            text,
+            image,
+            button,
+            heading,
+            finish,
+            ..
+        } => info::info(
+            &info::Info {
+                text,
+                image,
+                button,
+                heading,
+                finish: *finish,
+            },
+            input,
+        ),
         Step::UserAction {
             text,
             image,

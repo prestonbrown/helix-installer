@@ -70,6 +70,9 @@ pub async fn run(
                 fraction: None,
             };
         }
+        if ctx.live.stopping_now() {
+            return StepOutcome::failed("stopped");
+        }
         ctx.env.clock.sleep(BACK_POLL).await;
     }
     if ask_if_failed {

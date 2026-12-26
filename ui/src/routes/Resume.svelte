@@ -4,6 +4,7 @@
      changed nothing can also be put aside for good. -->
 <script lang="ts">
   import { ApiError } from "../lib/api";
+  import { printerWord, runPlace } from "../lib/candidates";
   import { canStop, resumeOrder } from "../lib/runs";
   import { aRun, runNoun } from "../lib/text";
   import type { RunSummary } from "../lib/types";
@@ -49,10 +50,12 @@
       <li class:committed={r.committed}>
         <div class="text">
           {#if r.committed}
-            <strong>Your {r.printer_name} is part-way through {aRun(r.task)}.</strong>
+            <strong>Your {printerWord(r)} is part-way through {aRun(r.task)}.</strong>
+            <span class="muted">{runPlace(r)}</span>
             <span>Finish it before you use the printer.{where(r)}</span>
           {:else}
-            <strong>Your {runNoun(r.task)} on {r.printer_name} didn't finish.</strong>
+            <strong>The {runNoun(r.task)} on your {printerWord(r)} didn't finish.</strong>
+            <span class="muted">{runPlace(r)}</span>
             <span>Nothing on the printer was changed yet.{where(r)}</span>
           {/if}
         </div>

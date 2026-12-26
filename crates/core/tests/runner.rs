@@ -564,6 +564,7 @@ async fn list_unfinished_skips_done_and_refused_runs() {
     for (id, status) in statuses {
         let mut s = state(id, json!({}));
         s.status = status;
+        s.host = Host::new(format!("{id}.lan"));
         Runner::new(f.env(), m.clone(), s).save(dir.path()).unwrap();
     }
     std::fs::write(dir.path().join("junk.json"), "not json").unwrap();
@@ -572,6 +573,80 @@ async fn list_unfinished_skips_done_and_refused_runs() {
         .map(|s| s.run_id)
         .collect();
     assert_eq!(ids, vec!["a-running".to_string(), "d-failed".to_string()]);
+}
+
+/// What is offered again after `runs` on one printer: (id, status, committed), oldest first.
+fn offered(runs: &[(&str, RunStatus, bool)]) -> Vec<String> {
+    let f = Fakes::new();
+    let dir = tempfile::tempdir().unwrap();
+    let m = manifest(json!([{ "type": "info", "text": "x" }]));
+    for (id, status, committed) in runs {
+        let mut s = state(id, json!({}));
+        s.status = status.clone();
+        s.committed = *committed;
+        Runner::new(f.env(), m.clone(), s).save(dir.path()).unwrap();
+    }
+    Runner::list_unfinished(dir.path())
+        .into_iter()
+        .map(|s| s.run_id)
+        .collect()
+}
+
+#[test]
+fn only_the_runs_a_printer_still_needs_are_offered_again() {
+    use RunStatus::{Done, Running};
+    // Of the runs that changed nothing, the newest.
+    assert_eq!(
+        offered(&[("a", Running, false), ("b", Running, false)]),
+        ["b"]
+    );
+    // A run that changed the printer stays, whatever was tried after it, until one that also
+    // changed it finishes.
+    let stuck = ("a", Running, true);
+    assert_eq!(offered(&[stuck.clone(), ("b", Running, false)]), ["a", "b"]);
+    assert_eq!(offered(&[stuck.clone(), ("b", Done, false)]), ["a"]);
+    assert!(offered(&[stuck, ("b", Done, true)]).is_empty());
+    assert!(offered(&[("a", Running, false), ("b", Done, false)]).is_empty());
+    assert_eq!(offered(&[("a", Done, true), ("b", Running, false)]), ["b"]);
+}
+
+#[tokio::test]
+async fn a_stop_asked_while_working_ends_the_run_only_before_it_changed_the_printer() {
+    for committed in [false, true] {
+        let f = Fakes::new();
+        let m = manifest(json!([{ "type": "info", "text": "x" }]));
+        let mut s = state("run1", json!({}));
+        s.committed = committed;
+        s.manifest_sha256 = Some(m.sha256.clone());
+        s.recipe_sha256 = Some(recipe_sha256(&m.recipes["r"]));
+        let mut r = Runner::new(f.env(), m, s);
+        r.live().ask_stop();
+        let ev = r.advance(None).await;
+        if committed {
+            assert_eq!(info_text(&ev), "x");
+        } else {
+            assert!(
+                matches!(
+                    ev,
+                    Event::Refused {
+                        cancelled: true,
+                        ..
+                    }
+                ),
+                "{ev:?}"
+            );
+        }
+        assert!(!r.live().must_not_close(), "nothing runs now");
+    }
+}
+
+#[tokio::test]
+async fn an_info_that_finishes_the_run_is_its_finish_text() {
+    let f = Fakes::new();
+    let m = manifest(json!([{ "type": "info", "text": "One thing is left", "finish": true }]));
+    let mut r = Runner::new(f.env(), m, state("run1", json!({})));
+    assert!(matches!(r.advance(None).await, Event::Done));
+    assert_eq!(r.state().done_note.as_deref(), Some("One thing is left"));
 }
 
 #[tokio::test]
@@ -1064,7 +1139,9 @@ async fn ask_sets_the_fact_and_rejects_unknown_choices() {
     }]));
     let mut r = Runner::new(f.env(), m, state("run1", json!({})));
     match r.advance(None).await {
-        Event::NeedInput(Prompt::Ask { question, choices }) => {
+        Event::NeedInput(Prompt::Ask {
+            question, choices, ..
+        }) => {
             assert_eq!(question, "Pro?");
             assert_eq!(choices.len(), 2);
         }
@@ -1292,7 +1369,7 @@ impl StepHandler for Flaky {
 }
 
 fn is_rerun_question(ev: &Event) -> bool {
-    matches!(ev, Event::NeedInput(Prompt::Ask { question, choices })
+    matches!(ev, Event::NeedInput(Prompt::Ask { question, choices, .. })
         if question.contains("may already have run")
             && choices.iter().map(|c| c.value.as_str()).collect::<Vec<_>>() == ["retry", "stop"])
 }
@@ -1577,7 +1654,9 @@ async fn wait_for_helix_service_asks_the_user_when_nothing_can_tell() {
             .set_system_info(ADDR, json!({ "system_info": { "service_state": {} } }));
         let mut r = Runner::new(f.env(), helix_wait(), state("run1", json!({})));
         match settle(&mut r, None).await {
-            Event::NeedInput(Prompt::Ask { question, choices }) => {
+            Event::NeedInput(Prompt::Ask {
+                question, choices, ..
+            }) => {
                 assert!(question.contains("Is HelixScreen showing"), "{question}");
                 let values: Vec<_> = choices.iter().map(|c| c.value.as_str()).collect();
                 assert_eq!(values, ["yes", "no"]);

@@ -104,7 +104,7 @@ const found: CandidateView[] = [
     choices: [],
     doc: null,
     reason: null,
-    remove: { restores_to: "QIDI's own screen" },
+    remove: { restores_to: "QIDI's own screen", keeps_installed: false },
     restore_backup: true,
     backup: true,
   },
@@ -167,7 +167,7 @@ const found: CandidateView[] = [
     choices: [],
     doc: null,
     reason: null,
-    remove: { restores_to: null },
+    remove: { restores_to: null, keeps_installed: false },
     restore_backup: true,
     backup: true,
   },
@@ -330,6 +330,7 @@ const run = (over: Partial<RunInfo> = {}): RunInfo => ({
   moonraker_stopped: false,
   moonraker_start_by_hand: null,
   restarted: false,
+  running: false,
   ...over,
 });
 
@@ -487,11 +488,11 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     event: {
       event: "need_input",
       prompt: "ask",
-      question:
-        "2 files on the printer are newer than in the backup: printer.cfg, macros.cfg. Keep the printer's copies?",
+      question: "2 files on the printer changed after this backup was made",
+      detail: "printer.cfg, macros.cfg",
       choices: [
-        { value: "keep_newer", label: "Keep the printer's newer files" },
-        { value: "replace_newer", label: "Replace them with the backup" },
+        { value: "keep_newer", label: "Keep the printer's newer files", detail: "Everything else in the backup is still written back." },
+        { value: "replace_newer", label: "Replace them with the backup", detail: "The changes made since the backup are lost." },
       ],
     },
     run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),
@@ -731,7 +732,84 @@ const screens: Record<string, { event: RunEvent; run: RunInfo }> = {
     run: run({ printer_name: "FlashForge Adventurer 5M", step: 4, total_steps: 10, step_kind: "write_stick" }),
   },
   ...busyScreens(),
-  done: { event: { event: "done" }, run: run({ step: 9, step_kind: null, committed: true }) },
+  done: { event: { event: "done" }, run: run({ step: 9, step_kind: null, committed: true, running: true }) },
+  switched_back: {
+    event: { event: "done" },
+    run: run({
+      printer_name: "FlashForge Creator 5 / 5 Pro with Z-Mod",
+      model: "FlashForge Creator 5 Pro",
+      host_name: null,
+      photos: ["printers/flashforge-creator-5.png"],
+      step: 5,
+      total_steps: 5,
+      step_kind: null,
+      committed: true,
+      task: "switch_back",
+      restores_to: "Z-Mod's own screen, with HelixScreen kept installed",
+    }),
+  },
+  removed_blank: {
+    event: { event: "done" },
+    run: run({
+      printer_name: "FlashForge Adventurer 5X with Forge-X",
+      model: "FlashForge Adventurer 5X",
+      host_name: null,
+      photos: ["printers/flashforge-adventurer-5x.png"],
+      step: 8,
+      total_steps: 8,
+      step_kind: null,
+      committed: true,
+      task: "remove",
+      restores_to: "Forge-X's headless mode, with no screen",
+      restarted: true,
+    }),
+  },
+  ktouch_erase: {
+    event: {
+      event: "need_input",
+      prompt: "confirm",
+      heading: "This erases your K-Touch",
+      text: "Installing HelixScreen removes everything on the K-Touch: BigTreeTech's firmware, its WiFi and its settings. You set it up again on its own screen afterwards.\n\nKeep it plugged into this computer until the installer says it is done.",
+      button: "Erase and install",
+      warn: true,
+    },
+    run: run({ ...ktouchRun, step: 3, total_steps: 6, step_kind: "info" }),
+  },
+  ktouch_installed: {
+    event: { event: "done" },
+    run: run({
+      ...ktouchRun,
+      step: 6,
+      total_steps: 6,
+      step_kind: null,
+      committed: true,
+      done_kind: "note",
+      done_note:
+        "HelixScreen is running on your K-Touch. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
+    }),
+  },
+  login_generic: {
+    event: {
+      event: "need_input",
+      prompt: "login",
+      user_hint: null,
+      password_hint: null,
+      login_help:
+        "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login.",
+      has_ssh_key: true,
+      key_locked: false,
+    },
+    run: run({ ...klipperHost, step: 0, total_steps: 4, step_kind: "ssh_login" }),
+  },
+  refused_restore: {
+    event: {
+      event: "refused",
+      doc: "https://helixscreen.org/guide/install-qidi/",
+      reason: "no backup of this QIDI Q2 was found in /home/sam/.local/share/helixscreen-installer/backups or on the printer",
+      cancelled: false,
+    },
+    run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", task: "restore_backup" }),
+  },
   done_kept: {
     event: { event: "done" },
     run: run({
@@ -851,7 +929,9 @@ const SEARCH_MS = 6000;
 let unfinished: RunSummary[] = [
   {
     run_id: "run-mock",
-    printer_name: "Creality K1",
+    printer_name: "Creality K1 / K1C / K1 Max",
+    model: "Creality K1C",
+    host_name: "k1c-office",
     address: "192.168.1.50",
     step: 5,
     total_steps: 9,
@@ -864,6 +944,8 @@ let unfinished: RunSummary[] = [
   {
     run_id: "run-mock-2",
     printer_name: "FlashForge Adventurer 5M",
+    model: null,
+    host_name: "ad5m",
     address: "192.168.1.62",
     step: 3,
     total_steps: 10,
@@ -1031,7 +1113,12 @@ export function install(): void {
         return "run-mock";
       }
       case "start_task":
+      case "start_again":
         return "run-mock";
+      case "stop_run":
+      case "close_anyway":
+      case "plugin:opener|reveal_item_in_dir":
+        return null;
       case "advance": {
         // Continuing a saved run from the resume banner opens it where it failed.
         const s = screens[screen] ?? (screen === "resume" ? screens.recovery : screens.info);
@@ -1083,6 +1170,8 @@ function busyScreens() {
         amount: { done: 18_400_000, total: 31_200_000, unit: "bytes" },
         since_unix: secondsAgo(23),
         usually_s: null,
+        can_stop: true,
+        stopping: false,
       }),
       run: k1c,
     },
@@ -1094,6 +1183,8 @@ function busyScreens() {
         amount: { done: 3, total: 6, unit: "steps" },
         since_unix: secondsAgo(41),
         usually_s: 82,
+        can_stop: false,
+        stopping: false,
       }),
       run: { ...k1c, step: 6, committed: true },
     },
@@ -1106,6 +1197,8 @@ function busyScreens() {
         amount: null,
         since_unix: secondsAgo(47),
         usually_s: 68,
+        can_stop: false,
+        stopping: false,
       }),
       run: run({
         printer_name: "FlashForge Adventurer 5M",
@@ -1127,6 +1220,8 @@ function busyScreens() {
         amount: { done: 50_000_000, total: 1_300_000_000, unit: "bytes" },
         since_unix: secondsAgo(12),
         usually_s: null,
+        can_stop: false,
+        stopping: false,
       }),
       run: run({ ...q2Run, step: 1, total_steps: 2, step_kind: "restore_backup", committed: true, task: "restore_backup" }),
     },

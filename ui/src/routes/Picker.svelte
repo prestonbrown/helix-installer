@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Choosing the printer: the ones found on the network, or a model and address typed by hand. -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
   import {
@@ -16,6 +16,7 @@
     modelOfferLine,
     noAnswerLines,
     readyLine,
+    removeLabel,
     removeLine,
     startLabel,
     unsupportedLines,
@@ -26,6 +27,7 @@
   import Copyable from "../lib/Copyable.svelte";
   import SearchStatus from "../lib/SearchStatus.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
+  import { focusScreen, radioKeys } from "../lib/focus";
   import { openGuide } from "../lib/open";
   import { session } from "../lib/session.svelte";
   import { sentence } from "../lib/text";
@@ -44,6 +46,8 @@
   const manual = $derived(manualModels(session.printers));
   let address = $state("");
   let addressError = $state<string | null>(null);
+  let addressField = $state<HTMLInputElement | null>(null);
+  let root = $state<HTMLElement | null>(null);
   /** What Continue ran into, and the models the printer's own answer suggests instead. Both show
    * beside the Continue button, where the user is when it fails. */
   let continueError = $state<ApiError | null>(null);
@@ -86,11 +90,39 @@
     }
   }
 
+  function rememberTyped(list: CandidateView[]) {
+    const known = new Set(session.typedAddresses);
+    for (const c of list) if (c.answered && c.connection === "network") known.add(c.address);
+    session.typedAddresses = [...known];
+  }
+
+  /** The printers found before by a typed address or network that this search missed. */
+  async function askTyped(here: CandidateView[]): Promise<CandidateView[]> {
+    const missed = session.typedAddresses.filter((a) => !here.some((c) => c.address === a));
+    const asked = await Promise.all(missed.map((a) => api.addManualHost(a).catch(() => null)));
+    return asked.filter((c): c is CandidateView => c !== null && c.answered);
+  }
+
+  /** The address is wrong or missing: says so, and puts the user back in its field. */
+  function wrongAddress(message: string) {
+    addressError = message;
+    tick().then(() => {
+      addressField?.scrollIntoView({ block: "center" });
+      addressField?.focus();
+    });
+  }
+
+  function show(next: "list" | "manual") {
+    mode = next;
+    tick().then(() => focusScreen(root));
+  }
+
   async function search() {
     searching = true;
     error = null;
     try {
-      found = await api.discover();
+      const here = await api.discover();
+      found = [...here, ...(await askTyped(here))];
       loadKept(found);
     } catch (e) {
       error = e as ApiError;
@@ -130,7 +162,7 @@
     continueOffer = null;
     const next = manualNext(model, address);
     if (next.kind === "need_address") {
-      addressError = next.message;
+      wrongAddress(next.message);
       return;
     }
     busy = "manual";
@@ -138,6 +170,7 @@
     try {
       const c = await api.addManualHost(address.trim());
       probed = c;
+      rememberTyped([c]);
       if (next.kind === "start") {
         onstart(await api.startRun(c.key, next.model));
         return;
@@ -145,10 +178,11 @@
       // First in the list, where the user lands.
       found = [c, ...found.filter((f) => f.key !== c.key)];
       loadKept([c]);
-      mode = "list";
+      rememberTyped([c]);
+      show("list");
     } catch (e) {
       const err = e as ApiError;
-      if (err.kind === "not_an_address") addressError = err.message;
+      if (err.kind === "not_an_address") wrongAddress(err.message);
       else {
         continueError = err;
         const models = probed && model ? modelOffer(probed, model, session.printers) : [];
@@ -177,7 +211,7 @@
   /** Switches to the model-and-address path with this card's address filled in. */
   function chooseByHand(c: CandidateView) {
     address = c.address;
-    mode = "manual";
+    show("manual");
   }
 
   async function searchNetwork() {
@@ -190,8 +224,9 @@
       const hits = await api.searchNetwork(typed);
       found = [...found.filter((f) => !hits.some((h) => h.key === f.key)), ...hits];
       loadKept(hits);
+      rememberTyped(hits);
       emptyNetwork = hits.length === 0 ? typed : null;
-      mode = "list";
+      show("list");
     } catch (e) {
       const err = e as ApiError;
       if (err.kind === "not_an_address") {
@@ -233,6 +268,7 @@
   </div>
 {/snippet}
 
+<div bind:this={root}>
 {#if mode === "list"}
   <header class="head">
     <h1>Choose your printer</h1>
@@ -278,11 +314,11 @@
             <p class="muted address">{whereLine(c)}</p>
             {#if c.status === "ready"}
               <p class="status ok">{readyLine(c)}</p>
-              {#if c.remove}<p class="muted small">{removeLine(c.remove.restores_to)}</p>{/if}
+              {#if c.remove}<p class="muted small">{removeLine(c.remove)}</p>{/if}
             {:else if c.status === "choose"}
               {#if c.helix_version !== null}
                 <p class="status ok">{readyLine(c)}</p>
-                {#if c.remove}<p class="muted small">{removeLine(c.remove.restores_to)}</p>{/if}
+                {#if c.remove}<p class="muted small">{removeLine(c.remove)}</p>{/if}
               {/if}
               <p class="status">Which model is this?</p>
               <div class="choices">
@@ -353,7 +389,9 @@
                 </button>
               {/if}
               {#if c.remove}
-                <button disabled={busy !== null} onclick={() => startTask(c.key, "remove")}>Remove HelixScreen</button>
+                <button data-task="remove" disabled={busy !== null} onclick={() => startTask(c.key, "remove")}>
+                  {removeLabel(c.remove)}
+                </button>
               {/if}
               {#if c.backup}
                 <button class="link" disabled={busy !== null} onclick={() => startTask(c.key, "backup")}>
@@ -393,16 +431,65 @@
         search();
       }}>Search again</button
     >
-    <button class="link" onclick={() => (mode = "manual")}>My printer isn't listed</button>
+    <button class="link" onclick={() => show("manual")}>My printer isn't listed</button>
   </div>
 {:else}
   <header class="head">
     <h1>Find your printer</h1>
-    <p class="muted">Type your printer's address. Pick its model too if you know it.</p>
+    <p class="muted">Type your printer's address, or search the network it is on.</p>
   </header>
 
-  <h2>1. Your printer's model</h2>
-  <div class="models" role="radiogroup" aria-label="Printer model">
+  <form
+    id="by-address"
+    onsubmit={(e) => {
+      e.preventDefault();
+      startManual();
+    }}
+  >
+    <label class="field address-field">
+      <span>Your printer's address</span>
+      <input
+        type="text"
+        inputmode="decimal"
+        placeholder="192.168.1.50"
+        autocomplete="off"
+        aria-invalid={addressError !== null}
+        aria-describedby="address-help"
+        bind:this={addressField}
+        bind:value={address}
+      />
+    </label>
+    {#if addressError}<p class="field-error" role="alert">{addressError}</p>{/if}
+    <p id="address-help" class="muted small">{addressHelp(manual.models.find((p) => p.id === model))}</p>
+  </form>
+
+  <h2 class="second">Don't know the address? Search a network</h2>
+  <p class="muted small">
+    Type the network the printer is on, like 192.168.30.0/24 or 192.168.30.x. Only home and office networks of up
+    to 254 addresses can be searched.
+  </p>
+  <form
+    class="network-row"
+    onsubmit={(e) => {
+      e.preventDefault();
+      if (network.trim() && busy === null) searchNetwork();
+    }}
+  >
+    <label class="field address-field">
+      <span class="visually-hidden">Network to search</span>
+      <input type="text" placeholder="192.168.30.0/24" autocomplete="off" bind:value={network} />
+    </label>
+    <button type="submit" disabled={!network.trim() || busy !== null}>
+      {busy === "network" ? `Searching ${network.trim()}\u2026` : "Search this network"}
+    </button>
+  </form>
+  {#if busy === "network"}<SearchStatus network={true} />{/if}
+  {#if networkError}<p class="field-error" role="alert">{networkError}</p>{/if}
+  {#if networkFailure}{@render failure(networkFailure)}{/if}
+
+  <h2 class="second">Printer model (optional)</h2>
+  <p class="muted small">The installer asks the printer what it is. Pick the model only if that doesn't work.</p>
+  <div class="models" role="radiogroup" aria-label="Printer model" use:radioKeys>
     {#each manual.models as p (p.id)}
       <button
         class="card model"
@@ -419,40 +506,10 @@
   </div>
   {#each manual.usbLines as line}<p class="muted small usb-hint">{line}</p>{/each}
 
-  <h2 class="second">2. Your printer's address</h2>
-  <label class="field address-field">
-    <span class="visually-hidden">Printer address</span>
-    <input type="text" inputmode="decimal" placeholder="192.168.1.50" bind:value={address} />
-  </label>
-  <p class="muted small">{addressHelp(manual.models.find((p) => p.id === model))}</p>
-
-  <h2 class="second">Or search a network</h2>
-  <p class="muted small">
-    If you don't know the printer's address, search the network it is on. Type the network, like
-    192.168.30.0/24 or 192.168.30.x.
-  </p>
-  <div class="network-row">
-    <label class="field address-field">
-      <span class="visually-hidden">Network to search</span>
-      <input type="text" placeholder="192.168.30.0/24" bind:value={network} />
-    </label>
-    <button disabled={!network.trim() || busy !== null} onclick={searchNetwork}>
-      {busy === "network" ? `Searching ${network.trim()}\u2026` : "Search this network"}
-    </button>
-  </div>
-  {#if busy === "network"}<SearchStatus network={true} />{/if}
-  {#if networkError}<p class="field-error" role="alert">{networkError}</p>{/if}
-  {#if networkFailure}{@render failure(networkFailure)}{/if}
-  <ul class="muted small net-rules">
-    <li>Only home and office networks can be searched.</li>
-    <li>It looks at one network of up to 254 addresses.</li>
-  </ul>
-
   <div class="actions sticky">
-    {#if addressError || continueError}
+    {#if continueError}
       <div class="manual-feedback">
-        {#if addressError}<p class="field-error" role="alert">{addressError}</p>{/if}
-        {#if continueError}{@render failure(continueError)}{/if}
+        {@render failure(continueError)}
         {#if continueOffer}
           {@const offer = continueOffer}
           <div class="manual-offer">
@@ -466,14 +523,16 @@
     {/if}
     <button
       class="primary"
+      type="submit"
+      form="by-address"
       disabled={busy !== null}
-      onclick={startManual}
     >
       Continue
     </button>
-    <button class="link" onclick={() => (mode = "list")}>Back to the printers found</button>
+    <button class="link" onclick={() => show("list")}>Back to the printers found</button>
   </div>
 {/if}
+</div>
 
 <style>
   .head {
@@ -645,10 +704,6 @@
   }
   .network-row .address-field {
     margin-bottom: 0;
-  }
-  .net-rules {
-    margin: 0.5rem 0 0;
-    padding-left: 1.2rem;
   }
   .field-error {
     color: var(--danger);

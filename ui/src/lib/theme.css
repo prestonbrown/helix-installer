@@ -8,6 +8,8 @@
   --text: #17202a;
   --text-muted: #56636f;
   --border: #d6dce2;
+  /* Around what can be pressed or typed in: 3:1 or more against every surface. */
+  --control-border: #7a8692;
   --accent: #1565c0;
   --accent-hover: #0f4f99;
   --accent-text: #ffffff;
@@ -18,7 +20,8 @@
   --warn-soft: #fff4d6;
   --ok: #1b7a3d;
   --ok-soft: #e4f4e9;
-  --focus: #5b9cf0;
+  --focus: #1565c0;
+  --scrim: rgb(0 0 0 / 50%);
   --shadow: 0 1px 2px rgb(16 24 32 / 6%), 0 2px 8px rgb(16 24 32 / 6%);
 
   --radius: 12px;
@@ -35,6 +38,7 @@
     --text: #e8edf2;
     --text-muted: #9ba7b3;
     --border: #323b45;
+    --control-border: #6b7885;
     --accent: #5aa2f0;
     --accent-hover: #7ab5f5;
     --accent-text: #0b1520;
@@ -94,7 +98,7 @@ button,
   font-weight: 600;
   border-radius: var(--radius-sm);
   padding: 0.65rem 1.25rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
@@ -146,9 +150,15 @@ textarea {
   width: 100%;
   padding: 0.6rem 0.75rem;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--text);
+}
+
+/* Focused by the app when a screen opens, not a control: no ring. */
+h1[tabindex="-1"]:focus,
+.card[tabindex="-1"]:focus {
+  outline: none;
 }
 
 label.field {

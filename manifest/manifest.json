@@ -951,7 +951,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "helix_install",
@@ -985,7 +986,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "helix_install",
@@ -1021,7 +1023,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "helix_install",
@@ -1478,7 +1481,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "probe",
@@ -1524,7 +1528,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "probe",
@@ -1589,7 +1594,9 @@
       },
       {
         "type": "info",
-        "text": "Installing HelixScreen removes everything on the K-Touch first: BigTreeTech's firmware, its WiFi and its settings. You set it up again on its own screen afterwards. Keep it plugged into this computer until the installer says it is done."
+        "text": "Installing HelixScreen removes everything on the K-Touch: BigTreeTech's firmware, its WiFi and its settings. You set it up again on its own screen afterwards.\n\nKeep it plugged into this computer until the installer says it is done.",
+        "heading": "This erases your K-Touch",
+        "button": "Erase and install"
       },
       {
         "type": "serial_flash",
@@ -1604,7 +1611,8 @@
       },
       {
         "type": "info",
-        "text": "HelixScreen is on your K-Touch and it has restarted. Finish setting it up on the K-Touch's own screen. If it shows Set Up WiFi, join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address. If it joins your WiFi by itself, enter your printer's address in Settings > Connection > Host."
+        "text": "HelixScreen is running on your K-Touch. One thing is left: connect it to your WiFi and your printer.\n\nIf it shows Set Up WiFi: join the HelixScreen network it names from your phone, open the address it shows, then choose your WiFi and enter your printer's address.\n\nIf it joins your WiFi by itself: enter your printer's address in Settings > Connection > Host.",
+        "finish": true
       }
     ],
     "ktouch_update": [
@@ -1667,7 +1675,9 @@
       },
       {
         "type": "info",
-        "text": "The installer will write HelixScreen to the K-Touch again. If the K-Touch does not run HelixScreen now, everything on it is removed first, including its WiFi and settings. Keep it plugged into this computer until the installer says it is done."
+        "text": "The installer will write HelixScreen to the K-Touch again. If the K-Touch does not run HelixScreen now, everything on it is removed first, including its WiFi and settings.\n\nKeep it plugged into this computer until the installer says it is done.",
+        "heading": "This can erase your K-Touch",
+        "button": "Write HelixScreen"
       },
       {
         "type": "serial_flash",
@@ -1974,7 +1984,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "backup",
@@ -2105,7 +2116,7 @@
     "ad5m_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5M guide links it: https://helixscreen.org/guide/install-ad5m/\n\nIf Forge-X was set to show no screen (its headless mode) before HelixScreen, the printer's screen stays blank after this, and you use the printer from a browser."
       },
       {
         "type": "ssh_login",
@@ -2193,7 +2204,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "restore_backup",
@@ -2280,7 +2292,7 @@
     "ad5x_forgex_remove": [
       {
         "type": "info",
-        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/"
+        "text": "This removes HelixScreen from Forge-X and brings back the screen Forge-X is set to show, then restarts the printer to start it. To make the printer fully stock, flash Forge-X's uninstall image from a USB stick afterwards; the AD5X guide links it: https://helixscreen.org/guide/install-ad5x/\n\nIf Forge-X was set to show no screen (its headless mode) before HelixScreen, the printer's screen stays blank after this, and you use the printer from a browser."
       },
       {
         "type": "ssh_login",
@@ -2647,7 +2659,8 @@
       {
         "type": "ssh_login",
         "logins": [],
-        "ask_if_failed": true
+        "ask_if_failed": true,
+        "login_help": "Use the login you chose when you set up the printer's Raspberry Pi or other computer. This is not your Mainsail or Fluidd login."
       },
       {
         "type": "backup",

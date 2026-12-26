@@ -675,6 +675,9 @@ async fn collect(channel: &mut ChannelReadHalf) -> Result<RawOutput> {
     })
 }
 
+/// How long a command whose input broke off gets to end and say why.
+const SEND_FAILED_WAIT: Duration = Duration::from_secs(3);
+
 /// Sends `stdin` (then EOF) while reading the command's output, so a command that fails
 /// before reading its input ends the exchange instead of leaving the sender waiting on a
 /// window that will never open again.
@@ -698,17 +701,25 @@ where
     let mut sent = None;
     loop {
         tokio::select! {
-            r = &mut send, if sent.is_none() => sent = Some(r),
+            r = &mut send, if sent.is_none() => {
+                if r.is_err() {
+                    // The command never saw the end of its input, so it may wait for ever.
+                    let out = tokio::time::timeout(SEND_FAILED_WAIT, &mut recv).await;
+                    return (out.unwrap_or(Err(TransportError::Timeout)), Some(r));
+                }
+                sent = Some(r);
+            }
             out = &mut recv => return (out, sent),
         }
     }
 }
 
-/// A reader that tells `progress` how many bytes have been read from it.
+/// A reader that tells `progress` how many bytes have been read from it, and fails once it
+/// returns false.
 struct Counted<'a, R> {
     inner: R,
     read: u64,
-    progress: &'a (dyn Fn(u64) + Sync),
+    progress: &'a (dyn Fn(u64) -> bool + Sync),
 }
 
 impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<'_, R> {
@@ -722,7 +733,9 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<'_, R> {
         let got = (buf.filled().len() - before) as u64;
         if got > 0 {
             self.read += got;
-            (self.progress)(self.read);
+            if !(self.progress)(self.read) {
+                return std::task::Poll::Ready(Err(std::io::Error::other("stopped")));
+            }
         }
         polled
     }
@@ -1039,14 +1052,14 @@ impl SshSession for RusshSession {
     }
 
     async fn upload(&mut self, local: &Path, remote: &str) -> Result<()> {
-        self.upload_reporting(local, remote, &|_| {}).await
+        self.upload_reporting(local, remote, &|_| true).await
     }
 
     async fn upload_reporting(
         &mut self,
         local: &Path,
         remote: &str,
-        progress: &(dyn Fn(u64) + Sync),
+        progress: &(dyn Fn(u64) -> bool + Sync),
     ) -> Result<()> {
         let want = tokio::fs::metadata(local).await.map_err(io_err)?.len();
         let file = Counted {
@@ -1079,7 +1092,10 @@ impl SshSession for RusshSession {
                 Some(Err(e)) => Some(e),
                 _ => None,
             },
-            Err(e) => Some(e),
+            Err(e) => Some(match sent {
+                Some(Err(why)) => why,
+                _ => e,
+            }),
         };
         if let Some(e) = failure {
             // The command's own cleanup cannot run if the transfer broke off mid-stream.

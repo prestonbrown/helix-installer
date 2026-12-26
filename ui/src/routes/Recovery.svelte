@@ -5,6 +5,7 @@
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
   import Copyable from "../lib/Copyable.svelte";
+  import { printerWord } from "../lib/candidates";
   import { openGuide } from "../lib/open";
   import { isUrl, keepOnLabel, retryAdvice, runNoun, sentence, setAsideText, stepLabel, stoppedState } from "../lib/text";
   import type { RunEvent, RunInfo } from "../lib/types";
@@ -46,7 +47,7 @@
 
 <section class="card body">
   <header class="head">
-    <h1>Your {run.printer_name} is part-way through the {runNoun(run.task)}</h1>
+    <h1>Your {printerWord(run)} is part-way through the {runNoun(run.task)}</h1>
     <span class="keep-on" role="status">{keepOnLabel(run.step_kind)}</span>
   </header>
 
@@ -57,6 +58,7 @@
       run.task,
     )}. {stoppedState(run.step_kind, run.task)}
   </p>
+  <p><strong>What happened:</strong> {sentence(event.reason)}</p>
   {#if run.set_aside}<div class="notice" role="status">{setAsideText(run.set_aside, run.task)}</div>{/if}
   <p>
     {retryAdvice(run.step_kind)}, then choose <strong>Try this step again</strong>.
@@ -89,7 +91,6 @@
   {:else}
     <Copyable text={report} rows={8} />
   {/if}
-  <p class="muted small">Technical detail: {event.reason}</p>
 </details>
 
 <style>
@@ -133,10 +134,6 @@
     gap: 0.5rem;
     align-items: center;
     margin: 0.5rem 0 0.75rem;
-  }
-  .small {
-    font-size: 0.85rem;
-    margin-top: 1rem;
   }
   /* Help can hold a command on its own line. */
   .help-text {

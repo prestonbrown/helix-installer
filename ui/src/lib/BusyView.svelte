@@ -14,6 +14,7 @@
     return () => clearInterval(timer);
   });
   const elapsed = $derived(busy.since_unix > 0 ? Math.max(0, now / 1000 - busy.since_unix) : null);
+  const amount = $derived(busy.amount ? amountText(busy.amount) : null);
   const percent = $derived(
     busy.amount ? Math.round((busy.amount.done / Math.max(1, busy.amount.total)) * 100) : 0,
   );
@@ -37,13 +38,13 @@
   </ol>
 
   <div class="busy-now">
-    <h1>{busyHeading(busy)}</h1>
+    <h1 aria-live="polite">{busyHeading(busy)}</h1>
     {#if busy.why}<p class="busy-why muted">{busy.why}</p>{/if}
     {#if busy.amount}
       <div
         class="busy-bar"
         role="progressbar"
-        aria-label={amountText(busy.amount)}
+        aria-label={amountText(busy.amount) ?? busyHeading(busy)}
         aria-valuemin="0"
         aria-valuemax="100"
         aria-valuenow={percent}
@@ -52,10 +53,10 @@
       </div>
     {/if}
     <p class="busy-figures" role="timer">
-      {#if busy.amount}<strong>{amountText(busy.amount)}</strong>{/if}
+      {#if amount}<strong>{amount}</strong>{/if}
       {#if elapsed !== null}
-        <span class:muted={busy.amount !== null}>
-          {#if busy.amount}{clockText(elapsed)} so far{:else}<strong>{clockText(elapsed)}</strong> so far{/if}
+        <span class:muted={amount !== null}>
+          {#if amount}{clockText(elapsed)} so far{:else}<strong>{clockText(elapsed)}</strong> so far{/if}
         </span>
       {/if}
       {#if busy.usually_s}<span class="muted">{usuallyText(busy.usually_s)}</span>{/if}

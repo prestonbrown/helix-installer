@@ -33,6 +33,11 @@ export function leftOut(parts: BackupPart[]): BackupPart[] {
   return parts.filter((p) => p.part === "gcodes" && p.files > 0);
 }
 
+/** Why the print files are struck out of the list of what a backup holds. */
+export function notCopied(r: BackupRoom | null): string {
+  return r && !fits(r, "all") ? "Not copied: not enough room" : "Not copied: you chose to leave them out";
+}
+
 /** The line under "only history, settings and config": what stays out and its size. */
 export function leftOutLine(parts: BackupPart[]): string | null {
   const left = leftOut(parts);

@@ -468,6 +468,11 @@ const PROSE: &[&str] = &[
     "label",
     "expected_s",
     "address_hint",
+    "button",
+    "heading",
+    "finish",
+    "login_help",
+    "detail",
 ];
 
 /// The sha256 of what a recipe does: its steps with the user-facing words left out, and with
@@ -935,6 +940,26 @@ fn lint_recipe(
         }
     };
     for (i, s) in steps.iter().enumerate() {
+        if let Step::Info {
+            button,
+            heading,
+            finish,
+            ..
+        } = s
+        {
+            if *finish && i + 1 != steps.len() {
+                err(
+                    id,
+                    format!("step {i}: an info that finishes the run is its last step"),
+                );
+            }
+            if button.is_some() != heading.is_some() || (*finish && button.is_some()) {
+                err(
+                    id,
+                    format!("step {i}: a warning names both its button and its heading, and does not finish the run"),
+                );
+            }
+        }
         match s {
             Step::Download { artifact: a, .. } => artifact(a, err),
             Step::WriteStick {

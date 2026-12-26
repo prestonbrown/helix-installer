@@ -1,14 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- One install, one screen per thing the installer needs from the user. -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import * as api from "../lib/api";
   import { ApiError } from "../lib/api";
   import BusyView from "../lib/BusyView.svelte";
   import Copyable from "../lib/Copyable.svelte";
   import Picture from "../lib/Picture.svelte";
   import PrinterTile from "../lib/PrinterTile.svelte";
-  import { openGuide } from "../lib/open";
+  import { focusScreen, radioKeys } from "../lib/focus";
+  import { openFolder, openGuide } from "../lib/open";
   import { printerName, session } from "../lib/session.svelte";
   import { signInInput, sudoInput } from "../lib/login";
   import {
@@ -18,21 +19,33 @@
     finishScreen,
     formatBytes,
     isUrl,
+    paragraphs,
     progressWarning,
+    refusedHeading,
     runNoun,
     runPurpose,
     sentence,
     stepLabel,
     stoppedHeading,
     unchangedLines,
+    unsupported,
   } from "../lib/text";
-  import { backupTitle, canSend, fits, leftOutLine, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
-  import { runHeading, stepsLine } from "../lib/candidates";
+  import { backupTitle, canSend, fits, leftOutLine, notCopied, partLine, partName, refusalLine, roomLine, shortLine, startChoice } from "../lib/backup";
+  import { printerWord, runHeading, stepsLine } from "../lib/candidates";
   import { canStop } from "../lib/runs";
   import type { AdvanceView, BackupPrompt, BackupScope, BackupTarget, Busy, Input } from "../lib/types";
   import Recovery from "./Recovery.svelte";
 
-  let { runId, onexit }: { runId: string; onexit: () => void } = $props();
+  let {
+    runId,
+    onexit,
+    onrestart,
+  }: {
+    runId: string;
+    onexit: () => void;
+    /** A refused run was started again as this new run. */
+    onrestart: (runId: string) => void;
+  } = $props();
 
   let view = $state<AdvanceView | null>(null);
   let busy = $state(false);
@@ -55,6 +68,10 @@
   let otherFolder = $state(false);
   let shownBackup: BackupPrompt | null = null;
   let startedByHand = $state(false);
+  let signingIn = $state(false);
+  let stopAsked = $state(false);
+  let folderFailed = $state(false);
+  let root = $state<HTMLElement | null>(null);
 
   const ev = $derived(view?.event ?? null);
   const run = $derived(view?.run ?? null);
@@ -65,6 +82,32 @@
   let liveBusy = $state<Busy | null>(null);
   let pollRound = 0;
   const shownBusy = $derived(ev?.event === "progress" ? (liveBusy ?? ev.busy ?? null) : null);
+
+  /** What tells one screen from the next. Progress is one screen however often it is told. */
+  const screenKey = $derived(
+    ev === null ? "" : ev.event === "need_input" ? JSON.stringify([ev.event, ev.prompt, run?.step]) : ev.event,
+  );
+  $effect(() => {
+    if (screenKey) tick().then(() => focusScreen(root?.querySelector<HTMLElement>("section.card")));
+  });
+
+  /** Stops the run while it works: the running `advance` returns it stopped. */
+  function stopWorking() {
+    stopAsked = true;
+    api.stopRun(runId).catch(() => (stopAsked = false));
+  }
+
+  /** Starts what was refused again, from asking the printer what it is. */
+  async function startAgain() {
+    busy = true;
+    error = null;
+    try {
+      onrestart(await api.startAgain(runId));
+    } catch (e) {
+      error = e as ApiError;
+      busy = false;
+    }
+  }
 
   /** `api.advance`, reading the busy view every half second until it answers. */
   async function advanceWatched(input: Input | null = null): Promise<AdvanceView> {
@@ -89,6 +132,7 @@
     busy = true;
     error = null;
     const sentLogin = input?.input === "login";
+    signingIn = sentLogin;
     try {
       let v = await advanceWatched(input);
       while (alive) {
@@ -108,6 +152,8 @@
       error = e as ApiError;
     } finally {
       busy = false;
+      signingIn = false;
+      stopAsked = false;
     }
   }
 
@@ -145,10 +191,6 @@
     } finally {
       busy = false;
     }
-  }
-
-  function paragraphs(text: string): string[] {
-    return text.split(/\n\s*\n/).filter((p) => p.trim());
   }
 
   onMount(() => {
@@ -194,7 +236,7 @@
   {#each location.split(/(?<=\/)/) as part}{part}<wbr />{/each}
 {/snippet}
 
-<div class="run">
+<div class="run" bind:this={root}>
   {#if run}
     {@const named = runHeading(run)}
     <header class="strip">
@@ -249,7 +291,7 @@
       </div>
     </section>
   {:else if ev.event === "need_input" && ev.prompt === "confirm"}
-    {@const heading = confirmHeading(ev.warn)}
+    {@const heading = confirmHeading(ev.warn, ev.heading)}
     <section class="card body">
       {#if heading}
         <h1>{heading}</h1>
@@ -278,11 +320,13 @@
   {:else if ev.event === "need_input" && ev.prompt === "ask"}
     <section class="card body">
       <h1>{ev.question}</h1>
+      {#if ev.detail}<p class="muted small">{ev.detail}</p>{/if}
       <div class="answers" class:list={answersAsList(ev.choices)}>
         {#each ev.choices as c (c.value)}
           <button class="answer" disabled={busy} onclick={() => send({ input: "choice", value: c.value })}>
             <Picture src={c.image} class="answer-shot" />
-            <span>{c.label}</span>
+            <span class:answer-title={c.detail}>{c.label}</span>
+            {#if c.detail}<span class="muted small">{c.detail}</span>{/if}
           </button>
         {/each}
       </div>
@@ -326,6 +370,7 @@
         The installer needs your printer's user name and password, or your SSH key, to {runPurpose(run?.task)}. It
         uses them only for this {runNoun(run?.task)} and never saves them.
       </p>
+      {#if ev.login_help}<p>{ev.login_help}</p>{/if}
       {#if ev.password_hint && !useKey}
         <p>The password is {ev.password_hint}.</p>
       {/if}
@@ -377,7 +422,9 @@
           </label>
         {/if}
         <div class="actions sticky">
-          <button class="primary" type="submit" disabled={busy || !user.trim()}>Sign in</button>
+          <button class="primary" type="submit" disabled={busy || !user.trim()}>
+            {signingIn ? "Signing in\u2026" : "Sign in"}
+          </button>
           {@render stopLink()}
         </div>
       </form>
@@ -425,7 +472,7 @@
           {@render stopLink()}
         </div>
       {:else}
-        <div class="drives" role="radiogroup" aria-label="USB sticks">
+        <div class="drives" role="radiogroup" aria-label="USB sticks" use:radioKeys>
           {#each ev.drives as d (d.id)}
             <button
               class="drive"
@@ -460,11 +507,16 @@
     {@const refused = refusalLine(ev, target, otherFolder ? folder : "")}
     <section class="card body">
       <h1>{run?.task === "backup" ? "Back up your printer" : "Back up your printer first"}</h1>
-      <p class="lead">A copy to put back if you want your printer as it is now.</p>
+      <p class="lead">
+        Saves your print history, settings and printer config. It does not include HelixScreen itself; you can
+        install that again at any time.
+      </p>
       <ul class="parts">
         {#each ev.parts as p (p.part)}
-          <li class:left={scope === "database_and_config" && p.part === "gcodes"}>
-            <span>{partName(p.part)}</span><span class="muted">{partLine(p)}</span>
+          {@const out = scope === "database_and_config" && p.part === "gcodes"}
+          <li class:left={out}>
+            <span>{partName(p.part)}</span>
+            <span class="muted">{out ? notCopied(room) : partLine(p)}</span>
           </li>
         {/each}
       </ul>
@@ -539,7 +591,7 @@
     </section>
   {:else if ev.event === "progress"}
     {@const warning = run?.committed
-      ? progressWarning(run.step_kind ?? null, shownBusy ? busyWords(shownBusy) : ev.title, shownBusy?.usually_s ?? null)
+      ? progressWarning(run.step_kind ?? null, shownBusy ? busyWords(shownBusy) : ev.title, shownBusy?.usually_s ?? null, run.task)
       : null}
     <section class="card body">
       {#if shownBusy}
@@ -552,17 +604,28 @@
       {#if warning}
         <div class="notice warn" role="status">{warning}</div>
       {/if}
+      {#if shownBusy?.can_stop}
+        {@const stopping = stopAsked || shownBusy.stopping}
+        <div class="actions">
+          <button class="link" disabled={stopping} onclick={stopWorking}>
+            {stopping ? "Stopping\u2026" : `Stop the ${runNoun(run?.task)}`}
+          </button>
+        </div>
+      {:else if stopAsked}
+        <p class="muted" role="status">It was too late to stop: the printer is already being changed.</p>
+      {/if}
     </section>
   {:else if ev.event === "done"}
     {@const finish = finishScreen(
       run?.done_kind ?? null,
       run?.done_note ?? null,
-      run?.printer_name ?? "printer",
+      run ? printerWord(run) : "printer",
       run?.updated_to ?? null,
       run?.finish_notes ?? [],
       run?.task ?? "install",
       run?.restores_to ?? null,
       run?.restarted ?? false,
+      run?.running ?? false,
     )}
     <section class="card body done">
       <div class="badge ok" aria-hidden="true">
@@ -572,7 +635,16 @@
       {#each finish.lines as line, i}
         <p class:lead={i === 0}>{line}</p>
       {/each}
-      {#if finish.folder}<code class="folder">{@render path(finish.folder)}</code>{/if}
+      {#if finish.folder}
+        {@const kept = finish.folder}
+        <code class="folder">{@render path(kept.path)}</code>
+        {#if kept.here}
+          <div class="open-folder">
+            <button onclick={() => openFolder(kept.path).catch(() => (folderFailed = true))}>Open folder</button>
+            {#if folderFailed}<span class="muted small" role="status">The folder couldn't be opened. Copy its path instead.</span>{/if}
+          </div>
+        {/if}
+      {/if}
       {#each finish.warnings as warning}
         <div class="notice warn" role="status">{warning}</div>
       {/each}
@@ -586,16 +658,22 @@
         <h1>{stoppedHeading(run?.task)}</h1>
         {#each unchangedLines(run?.finish_notes ?? []) as line, i}<p class:lead={i === 0}>{line}</p>{/each}
       {:else}
-        <h1>This printer can't be set up automatically</h1>
-        {#each unchangedLines(run?.finish_notes ?? []) as line, i}<p class:lead={i === 0}>{line}</p>{/each}
-        <p>
-          The installer stops whenever it isn't sure it has the right files for your printer. The install guide
-          shows how to do it by hand.
-        </p>
-        <p class="muted">Why it stopped: {sentence(ev.reason)}</p>
+        {@const cannot = unsupported(run?.task, run?.step_kind ?? null)}
+        <h1>{refusedHeading(run?.task, run?.step_kind ?? null)}</h1>
+        <p class="lead">Why: {sentence(ev.reason)}</p>
+        {#each unchangedLines(run?.finish_notes ?? []) as line}<p>{line}</p>{/each}
+        {#if cannot}<p>The install guide shows how to do it by hand.</p>{/if}
       {/if}
       <div class="actions sticky">
-        <button class="primary" onclick={() => openGuide(ev.doc)}>Open the install guide</button>
+        {#if !ev.cancelled}
+          <button class:primary={!unsupported(run?.task, run?.step_kind ?? null)} disabled={busy} onclick={startAgain}>
+            Try again
+          </button>
+        {/if}
+        <button
+          class:primary={!ev.cancelled && unsupported(run?.task, run?.step_kind ?? null)}
+          onclick={() => openGuide(ev.doc)}>Open the install guide</button
+        >
         <button onclick={onexit}>Back to printers</button>
       </div>
     </section>
@@ -797,8 +875,16 @@
     border-radius: var(--radius-sm);
   }
   .parts li.left {
-    opacity: 0.5;
+    color: var(--text-muted);
+  }
+  .parts li.left span:first-child {
     text-decoration: line-through;
+  }
+  .open-folder {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    margin: 0.5rem 0 0.75rem;
   }
   .targets {
     border: 0;
@@ -817,7 +903,7 @@
     align-content: start;
     gap: 0.2rem;
     padding: 0.75rem 1rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: var(--radius-sm);
     cursor: pointer;
     overflow-wrap: anywhere;

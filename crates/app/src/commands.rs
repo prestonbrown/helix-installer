@@ -31,7 +31,7 @@ use helix_installer_core::identify::{
 use helix_installer_core::keys::{ListKeys, ReleaseKeys};
 use helix_installer_core::manifest::{
     models_name, restarted_before, Channel, Manifest, ManifestCache, ManifestError, RestoreSel,
-    SignedManifest, Step, Verified,
+    SignedManifest, Step, Verified, WaitTarget,
 };
 use helix_installer_core::manifest_sig::{signatures_location, MAX_LIST_BYTES, MAX_LIST_SIG_BYTES};
 use helix_installer_core::printer_db::{self, DbCache, PrinterDb};
@@ -249,6 +249,8 @@ pub struct OfferView {
 pub struct RemoveView {
     /// What the removal puts back in HelixScreen's place, when the printer list says.
     pub restores_to: Option<String>,
+    /// It only switches the printer back to its other screen: HelixScreen stays on the printer.
+    pub keeps_installed: bool,
 }
 
 /// A run on an identified printer other than its install or update.
@@ -331,20 +333,33 @@ pub struct RunInfo {
     pub moonraker_start_by_hand: Option<String>,
     /// The run has seen the printer come back from a restart it made.
     pub restarted: bool,
+    /// The run has seen HelixScreen running on the printer.
+    pub running: bool,
 }
 
 /// What a run does, from the recipe it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunKind {
-    /// Installs or updates HelixScreen.
+    /// Puts HelixScreen on the printer.
     Install,
+    /// Updates the HelixScreen on it.
+    Update,
     /// Takes HelixScreen off, back to what the printer ran before.
     Remove,
+    /// Shows the printer's other screen again and leaves HelixScreen installed.
+    SwitchBack,
     /// Writes a backup back to the printer.
     RestoreBackup,
     /// Backs the printer up and changes nothing on it.
     Backup,
+}
+
+/// The recipe never takes HelixScreen's files off the printer.
+fn keeps_installed(m: &Manifest, recipe_id: &str) -> bool {
+    m.recipes
+        .get(recipe_id)
+        .is_some_and(|steps| !steps.iter().any(Step::uninstalls))
 }
 
 fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
@@ -352,7 +367,16 @@ fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
         return RunKind::Install;
     };
     if p.recipes.iter().any(|c| c.recipe == recipe_id) {
-        return RunKind::Install;
+        let updates = m.recipes.get(recipe_id).is_some_and(|steps| {
+            steps.iter().any(Step::updates)
+                    // ZMOD's own updater does the whole job; elsewhere it is one step of an install.
+                    || matches!(steps.first(), Some(Step::MoonrakerUpdate { .. }))
+        });
+        return if updates {
+            RunKind::Update
+        } else {
+            RunKind::Install
+        };
     }
     let names =
         |sel: &Option<RestoreSel>| sel.iter().flat_map(|r| r.recipes()).any(|r| r == recipe_id);
@@ -368,7 +392,9 @@ fn run_kind(m: &Manifest, printer_id: &str, recipe_id: &str) -> RunKind {
         .chain(p.restore.iter())
         .flat_map(|r| r.recipes())
         .any(|r| r == recipe_id);
-    if removes {
+    if removes && keeps_installed(m, recipe_id) {
+        RunKind::SwitchBack
+    } else if removes {
         RunKind::Remove
     } else {
         RunKind::Install
@@ -392,6 +418,9 @@ pub struct AdvanceView {
 pub struct RunSummary {
     pub run_id: String,
     pub printer_name: String,
+    /// As `RunInfo::model` and `RunInfo::host_name`, to tell two printers of one kind apart.
+    pub model: Option<String>,
+    pub host_name: Option<String>,
     pub address: String,
     pub step: usize,
     pub total_steps: Option<usize>,
@@ -598,6 +627,17 @@ fn run_info(r: &Runner) -> RunInfo {
         moonraker_stopped: state.moonraker_stopped.is_some(),
         moonraker_start_by_hand: start_by_hand(state),
         restarted: steps.is_some_and(|s| restarted_before(s, state.step_index)),
+        running: steps.is_some_and(|s| {
+            s.iter().take(state.step_index).any(|s| {
+                matches!(
+                    s,
+                    Step::WaitFor {
+                        target: WaitTarget::HelixService,
+                        ..
+                    }
+                )
+            })
+        }) && state.done_kind.is_none(),
     }
 }
 
@@ -630,6 +670,8 @@ fn summary(state: &RunState, m: Option<&Manifest>) -> RunSummary {
             || state.printer_id.clone(),
             |m| m.run_printer_name(&state.printer_id, &state.models),
         ),
+        model: state.model.clone(),
+        host_name: host_name(&state.facts),
         address: state.host.addr.clone(),
         step: state.step_index,
         total_steps: m.and_then(|m| m.recipes.get(&state.recipe_id).map(Vec::len)),
@@ -1078,6 +1120,7 @@ impl AppCore {
                     view.remove =
                         shared_task(m, &ids, &c.facts, Task::Remove).map(|(id, r)| RemoveView {
                             restores_to: printer(&id).and_then(|p| p.restores_to.get(&r).cloned()),
+                            keeps_installed: keeps_installed(m, &r),
                         });
                 }
                 view.printer_id = Some(printer_id);
@@ -1095,6 +1138,7 @@ impl AppCore {
                             RemoveView {
                                 restores_to: printer(&id)
                                     .and_then(|p| p.restores_to.get(&r).cloned()),
+                                keeps_installed: keeps_installed(m, &r),
                             }
                         });
                 }
@@ -1563,6 +1607,51 @@ impl AppCore {
         })
     }
 
+    /// Asks the run to stop. It ends, cancelled, at the next point where the printer is still as
+    /// the run found it; the running `advance` returns that.
+    pub fn stop_run(&self, run_id: &str) {
+        self.log(&format!("{run_id}: the user asked to stop"), &[]);
+        let lives = self.lives.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(live) = lives.get(run_id) {
+            live.ask_stop();
+        }
+    }
+
+    /// Closing the app now would leave a printer part-way changed, or with its web service off.
+    pub fn must_not_close(&self) -> bool {
+        self.lives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|l| l.must_not_close())
+    }
+
+    /// Starts what a refused run was for again, asking the printer afresh what it is.
+    pub async fn start_again(&self, run_id: &str) -> Result<String, CommandError> {
+        let runner = self.runner(run_id).await?;
+        let (state, kind) = {
+            let r = runner.lock().await;
+            let s = r.state();
+            let kind = run_kind(r.manifest(), &s.printer_id, &s.recipe_id);
+            (s.clone(), kind)
+        };
+        let addr = &state.host.addr;
+        let key = match discovery::manual_host(addr) {
+            Ok(_) => self.add_manual_host(addr).await?.key,
+            // A screen on a USB port, which answers only once its run opens the port.
+            Err(_) => addr.clone(),
+        };
+        let picked = state.models.is_empty().then_some(state.printer_id.as_str());
+        match kind {
+            RunKind::Install | RunKind::Update => self.start_run(&key, picked).await,
+            RunKind::Remove | RunKind::SwitchBack => {
+                self.start_task(&key, picked, Task::Remove).await
+            }
+            RunKind::RestoreBackup => self.start_task(&key, picked, Task::RestoreBackup).await,
+            RunKind::Backup => self.start_task(&key, picked, Task::Backup).await,
+        }
+    }
+
     /// Runs saved on this computer that neither finished nor were refused.
     pub async fn unfinished_runs(&self) -> Vec<RunSummary> {
         let current = self.manifest().await.ok();
@@ -1754,6 +1843,23 @@ pub mod ipc {
     #[tauri::command]
     pub fn search_progress(core: Core<'_>, network: bool) -> Option<SearchView> {
         core.search_progress(network)
+    }
+
+    #[tauri::command]
+    pub fn stop_run(core: Core<'_>, run_id: String) {
+        core.stop_run(&run_id)
+    }
+
+    #[tauri::command]
+    pub async fn start_again(core: Core<'_>, run_id: String) -> Result<String, CommandError> {
+        core.start_again(&run_id).await
+    }
+
+    /// Closes the app although a printer is part-way changed: the user was told and chose to.
+    #[tauri::command]
+    pub fn close_anyway(app: tauri::AppHandle, core: Core<'_>) {
+        core.log("closed by the user with work under way", &[]);
+        app.exit(0);
     }
 
     #[tauri::command]

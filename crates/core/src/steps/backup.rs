@@ -1081,6 +1081,9 @@ fn hold_moonraker(
     kept_db: Vec<String>,
     db_undo: Option<DbUndo>,
 ) {
+    if held {
+        ctx.live.holding();
+    }
     *ctx.moonraker_stopped = match spec.moonraker {
         Some(service) if held => Some(MoonrakerHold {
             start: service.start.clone(),
@@ -1824,24 +1827,29 @@ fn conflict_prompt(plan: &RestorePlan) -> Prompt {
     } else {
         String::new()
     };
-    let (files, are) = (files(n as u64, ""), if n == 1 { "is" } else { "are" });
+    let choice = |value: &str, label: &str, detail: &str| Choice {
+        value: value.into(),
+        label: label.into(),
+        image: None,
+        detail: Some(detail.into()),
+    };
     Prompt::Ask {
         question: format!(
-            "{files} on the printer {are} newer than in the backup: {}{more}. Keep the \
-             printer's copies?",
-            names.join(", ")
+            "{} on the printer changed after this backup was made",
+            files(n as u64, "")
         ),
+        detail: Some(format!("{}{more}", names.join(", "))),
         choices: vec![
-            Choice {
-                value: KEEP_NEWER.into(),
-                label: "Keep the printer's newer files".into(),
-                image: None,
-            },
-            Choice {
-                value: REPLACE_NEWER.into(),
-                label: "Replace them with the backup".into(),
-                image: None,
-            },
+            choice(
+                KEEP_NEWER,
+                "Keep the printer's newer files",
+                "Everything else in the backup is still written back.",
+            ),
+            choice(
+                REPLACE_NEWER,
+                "Replace them with the backup",
+                "The changes made since the backup are lost.",
+            ),
         ],
     }
 }
@@ -2281,6 +2289,7 @@ async fn write_back(
                     on_printer: false,
                 });
             }
+            let logs_left = job.logs_left();
             let mut text = format!("The backup was written back: {}", files(job.written, ""));
             if job.kept > 0 {
                 text.push_str(&format!(
@@ -2298,6 +2307,15 @@ async fn write_back(
                 path: None,
                 on_printer: false,
             });
+            if logs_left {
+                ctx.finish_notes.push(FinishNote {
+                    step,
+                    text: "Log files are not written back. The printer keeps its own".into(),
+                    warn: false,
+                    path: None,
+                    on_printer: false,
+                });
+            }
             mark_for_removal(ctx, spec, job.from()).await;
             StepOutcome::Done
         }

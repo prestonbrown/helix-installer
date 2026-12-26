@@ -207,8 +207,10 @@ fn ask_if_showing() -> StepOutcome {
         value: value.into(),
         label: label.into(),
         image: None,
+        detail: None,
     };
     StepOutcome::NeedInput(Prompt::Ask {
+        detail: None,
         question: "Is HelixScreen showing on your printer's screen?".into(),
         choices: vec![choice("yes", "Yes"), choice("no", "No")],
     })

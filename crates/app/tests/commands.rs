@@ -1610,6 +1610,36 @@ async fn a_printer_running_helixscreen_offers_its_removal_and_says_what_comes_ba
 }
 
 #[tokio::test]
+async fn a_removal_that_keeps_helixscreen_is_a_switch_back() {
+    let f = Fakes::new();
+    let (data, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = write_manifest_with_tasks(src.path());
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["recipes"]["remove"] = json!([
+        { "type": "info", "text": "x" },
+        { "type": "moonraker_gcode", "script": "DISPLAY_ON", "commits": true }
+    ]);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    write_signed(Path::new(&path), &bytes, sign_list(&bytes));
+    let c = AppCore::new(AppConfig {
+        discovery: Arc::new(Fixed(vec![Candidate::new(
+            Host::new(ADDR),
+            facts(json!({ "has_moonraker": true, "klipper_hostname": "pi-box",
+                          "helix_installed": true, "helix_version": "1.1.0" })),
+        )])),
+        app_version: "0.2.0".into(),
+        ..config(&f, data.path(), Some(path))
+    });
+    let views = c.discover().await.unwrap();
+    let card = serde_json::to_value(&views[0]).unwrap();
+    assert_eq!(card["remove"]["keeps_installed"], true);
+    let remove = serde_json::from_value(json!("remove")).unwrap();
+    let run = c.start_task(&views[0].key, None, remove).await.unwrap();
+    let view = c.advance(&run, None).await.unwrap();
+    assert_eq!(serde_json::to_value(view.run.task).unwrap(), "switch_back");
+}
+
+#[tokio::test]
 async fn a_printer_with_a_backup_recipe_offers_a_backup_that_runs_only_the_backup() {
     for installed in [true, false] {
         let f = Fakes::new();
