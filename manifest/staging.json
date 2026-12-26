@@ -970,10 +970,10 @@
     }
   ],
   "artifacts": {
-    "zmod_1.7.4_ad5x": {
-      "url": "https://github.com/ghzserg/zmod/releases/download/1.7.4/AD5X-zmod-1.7.4.tgz",
-      "sha256": "6f230debd47343a3bec1284e009ea341f34f8d2cdd96b896588349eef4e7f565",
-      "filename": "AD5X-zmod-1.7.4.tgz"
+    "zmod_1.7.8_ad5x": {
+      "url": "https://github.com/ghzserg/zmod/releases/download/1.7.8/AD5X-zmod-1.7.8.tgz",
+      "sha256": "47c432ed09bbe408839642c662e0d494b5c7a174359849be96ae4b45ac5ec438",
+      "filename": "AD5X-zmod-1.7.8.tgz"
     },
     "forgex_1.4.1": {
       "url": "https://github.com/DrA1ex/ff5m/releases/download/1.4.1/Adventurer5M-ForgeX-1.4.1.tgz",
@@ -1718,12 +1718,12 @@
       },
       {
         "type": "download",
-        "artifact": "zmod_1.7.4_ad5x"
+        "artifact": "zmod_1.7.8_ad5x"
       },
       {
         "type": "write_stick",
         "artifacts": [
-          "zmod_1.7.4_ad5x"
+          "zmod_1.7.8_ad5x"
         ]
       },
       {

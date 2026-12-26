@@ -1488,21 +1488,21 @@ fn flash_answers<'a>(
 #[test]
 fn ad5x_zmod_artifact_is_the_upstream_release_file() {
     let m = staging();
-    let a = &m.artifacts["zmod_1.7.4_ad5x"];
+    let a = &m.artifacts["zmod_1.7.8_ad5x"];
     assert_eq!(
         a.url,
-        "https://github.com/ghzserg/zmod/releases/download/1.7.4/AD5X-zmod-1.7.4.tgz"
+        "https://github.com/ghzserg/zmod/releases/download/1.7.8/AD5X-zmod-1.7.8.tgz"
     );
     assert_eq!(
         a.sha256,
-        "6f230debd47343a3bec1284e009ea341f34f8d2cdd96b896588349eef4e7f565"
+        "47c432ed09bbe408839642c662e0d494b5c7a174359849be96ae4b45ac5ec438"
     );
 }
 
 #[tokio::test]
 async fn a_stock_ad5x_picked_from_the_grid_gets_zmod_then_helixscreen() {
     let rig = Rig::new();
-    let m = with_test_firmware(&rig, "zmod_1.7.4_ad5x");
+    let m = with_test_firmware(&rig, "zmod_1.7.8_ad5x");
     let picked = identify_as(&m, "ad5x", &Facts::new());
     assert_eq!(picked, recipe("ad5x", StartState::Stock, "ad5x_zmod"));
     let mut r = rig.runner(&m, &picked, Facts::new());
@@ -1510,7 +1510,7 @@ async fn a_stock_ad5x_picked_from_the_grid_gets_zmod_then_helixscreen() {
     let trace = drive(&mut r, flash_answers(&rig, "1.1.7", zmod_ad5x_objects())).await;
     assert!(trace.done(), "{:?}", trace.end);
     assert_eq!(
-        rig.drives.file("usb1", "AD5X-zmod-1.7.4.tgz").as_deref(),
+        rig.drives.file("usb1", "AD5X-zmod-1.7.8.tgz").as_deref(),
         Some(FIRMWARE)
     );
     assert_eq!(
@@ -1534,7 +1534,7 @@ async fn a_stock_ad5x_picked_from_the_grid_gets_zmod_then_helixscreen() {
 async fn an_ad5x_outside_the_zmod_window_is_refused_before_the_stick() {
     for version in ["0"] {
         let rig = Rig::new();
-        let m = with_test_firmware(&rig, "zmod_1.7.4_ad5x");
+        let m = with_test_firmware(&rig, "zmod_1.7.8_ad5x");
         let picked = identify_as(&m, "ad5x", &Facts::new());
         let mut r = rig.runner(&m, &picked, Facts::new());
 
@@ -1544,7 +1544,7 @@ async fn an_ad5x_outside_the_zmod_window_is_refused_before_the_stick() {
             "{version}: {:?}",
             trace.end
         );
-        assert_eq!(rig.drives.file("usb1", "AD5X-zmod-1.7.4.tgz"), None);
+        assert_eq!(rig.drives.file("usb1", "AD5X-zmod-1.7.8.tgz"), None);
     }
 }
 
@@ -1615,7 +1615,7 @@ fn the_ad5m_window_is_forgexs_own() {
 #[tokio::test]
 async fn an_ad5x_that_answers_as_something_else_after_the_flash_stops() {
     let rig = Rig::new();
-    let m = with_test_firmware(&rig, "zmod_1.7.4_ad5x");
+    let m = with_test_firmware(&rig, "zmod_1.7.8_ad5x");
     let picked = identify_as(&m, "ad5x", &Facts::new());
     let mut r = rig.runner(&m, &picked, Facts::new());
 
@@ -1646,7 +1646,7 @@ async fn an_ad5x_found_by_udp_whose_address_answers_as_another_zmod_printer_afte
     // After the reboot DHCP hands the AD5X's address to an AD5M on ZMOD. Its object list carries
     // nothing of the AD5X's, and the UDP model from before the flash must not stand in for it.
     let rig = Rig::new();
-    let m = with_test_firmware(&rig, "zmod_1.7.4_ad5x");
+    let m = with_test_firmware(&rig, "zmod_1.7.8_ad5x");
     let f: Facts = serde_json::from_value(
         json!({ "flashforge_udp.model": "AD5X", "model": "AD5X", "serial": "SERIAL" }),
     )
