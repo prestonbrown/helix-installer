@@ -367,6 +367,11 @@ fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
     }
 }
 
+/// How long an unmounted stick gets to save what its own controller still holds before the
+/// installer says it can be pulled.
+#[cfg(target_os = "linux")]
+const STICK_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[cfg(target_os = "linux")]
 fn eject_blocking(drive: &Drive) -> Result<()> {
     let disks = sysinfo::Disks::new_with_refreshed_list();
@@ -378,9 +383,9 @@ fn eject_blocking(drive: &Drive) -> Result<()> {
         .ok_or_else(|| TransportError::Io("the drive is no longer mounted".into()))?;
     let dev = device.as_os_str();
     run("udisksctl", &["unmount".as_ref(), "-b".as_ref(), dev])?;
-    // Unmounting has already flushed every file; powering off only lets the stick be pulled
-    // without the desktop warning about it.
-    let _ = run("udisksctl", &["power-off".as_ref(), "-b".as_ref(), dev]);
+    // The stick keeps its power: a cheap stick refuses the cache flush `udisksctl power-off`
+    // sends, and cutting its power then loses the directory entry of the file just written.
+    std::thread::sleep(STICK_SETTLE);
     Ok(())
 }
 
