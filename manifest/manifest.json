@@ -739,6 +739,7 @@
       },
       "restore": "cc1_restore",
       "remove": "cc1_remove",
+      "restore_backup": "cc1_restore_backup",
       "backup": "cc1_backup",
       "restores_to": {
         "cc1_remove": "the screen COSMOS chooses"
@@ -2402,6 +2403,31 @@
         "type": "moonraker_gcode",
         "script": "DISPLAY_ON",
         "commits": true
+      }
+    ],
+    "cc1_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true,
+        "password_hint": "the password your COSMOS image uses for root"
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "/etc/init.d/moonraker stop",
+          "start": "/etc/init.d/moonraker start"
+        },
+        "commits": true,
+        "helix": {
+          "installed": [
+            "/etc/init.d/helixscreen"
+          ],
+          "service": {
+            "stop": "/etc/init.d/helixscreen stop",
+            "start": "/etc/init.d/helixscreen start"
+          }
+        }
       }
     ],
     "ad5x_forgex_restore_backup": [
