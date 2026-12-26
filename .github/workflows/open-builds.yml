@@ -12,7 +12,7 @@ permissions:
 
 env:
   # The release.yml run whose installers are opened.
-  RELEASE_RUN: "51896816986"
+  RELEASE_RUN: "51908528401"
 
 jobs:
   downloads:
