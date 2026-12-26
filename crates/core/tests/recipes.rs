@@ -1750,6 +1750,7 @@ async fn an_ad5x_with_helixscreen_updates_through_zmods_update_manager() {
     );
     let m = staging();
     let picked = identify(&m, &f);
+    ad5x_ssh(&rig);
     let mut r = rig.runner(&m, &picked, f);
     let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
@@ -1789,12 +1790,9 @@ async fn an_ad5x_back_on_its_stock_screen_gets_helixscreen_turned_on_again() {
     }))
     .unwrap();
     moonraker_answers(&rig, zmod_ad5x_objects());
-    rig.moonraker.set_system_info(
-        ADDR,
-        json!({ "system_info": { "service_state": { "helixscreen": { "active_state": "active" } } } }),
-    );
     let m = staging();
     let picked = identify(&m, &f);
+    ad5x_ssh(&rig);
     let mut r = rig.runner(&m, &picked, f);
     let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
@@ -2535,6 +2533,7 @@ async fn a_zmod_printer_whose_extra_plugins_are_on_skips_their_restart() {
             recipe_id.ends_with("_switch_screen"),
             "{printer}: {recipe_id}"
         );
+        ad5x_ssh(&rig);
         let mut r = rig.runner(&m, &picked, f);
         let trace = drive(&mut r, flash_answers(&rig, "", json!(null))).await;
         assert!(trace.done(), "{printer}: {:?}", trace.end);

@@ -1891,6 +1891,16 @@
         "text": "HelixScreen is installed, and the printer shows FlashForge's own screen. This turns HelixScreen on as the printer's screen. The printer restarts."
       },
       {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
         "type": "wait_for",
         "target": "klipper_ready",
         "timeout_s": 300,
@@ -1917,6 +1927,16 @@
         "equals": "true",
         "reason": "Moonraker on this printer has no update entry for HelixScreen, so the installer cannot update it. Turn its updates on in ZMOD's plugin menu (PLUGINS), or follow the guide.",
         "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
       },
       {
         "type": "moonraker_update",
@@ -2553,6 +2573,16 @@
       }
     ],
     "ad5x_switch_screen": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
       {
         "type": "wait_for",
         "target": "klipper_ready",
