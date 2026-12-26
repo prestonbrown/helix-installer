@@ -660,17 +660,45 @@ async fn a_stop_asked_of_work_that_failed_does_not_end_the_retry() {
     assert_eq!(info_text(&r.advance(None).await), "x");
 }
 
+/// A clock whose first sleep is when the user presses Stop.
+struct StopAtFirstSleep {
+    clock: FakeClock,
+    live: std::sync::Mutex<Option<Arc<helix_installer_core::busy::Live>>>,
+    sleeps: std::sync::atomic::AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl Clock for StopAtFirstSleep {
+    fn now(&self) -> std::time::SystemTime {
+        self.clock.now()
+    }
+    async fn sleep(&self, d: std::time::Duration) {
+        self.sleeps
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(live) = self.live.lock().unwrap().take() {
+            live.ask_stop();
+        }
+        self.clock.sleep(d).await
+    }
+}
+
 #[tokio::test]
-async fn a_stop_ends_a_wait_at_once() {
+async fn a_stop_ends_a_wait_at_its_next_look() {
     let f = Fakes::new();
+    let clock = Arc::new(StopAtFirstSleep {
+        clock: FakeClock::new(),
+        live: Default::default(),
+        sleeps: Default::default(),
+    });
+    let env = Env {
+        clock: clock.clone(),
+        ..f.env()
+    };
     let m = manifest(json!([
         { "type": "wait_for", "target": "moonraker", "timeout_s": 600, "message": "Waiting" }
     ]));
-    let mut r = Runner::new(f.env(), m, state("run1", json!({})));
-    let ev = r.advance(None).await;
-    assert!(matches!(ev, Event::Progress { .. }), "{ev:?}");
-    let before = f.env().clock.now();
-    r.live().ask_stop();
+    let mut r = Runner::new(env, m, state("run1", json!({})));
+    *clock.live.lock().unwrap() = Some(r.live());
     let ev = settle(&mut r, None).await;
     assert!(
         matches!(
@@ -682,7 +710,7 @@ async fn a_stop_ends_a_wait_at_once() {
         ),
         "{ev:?}"
     );
-    assert_eq!(f.env().clock.now(), before, "it polled no further");
+    assert_eq!(clock.sleeps.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
