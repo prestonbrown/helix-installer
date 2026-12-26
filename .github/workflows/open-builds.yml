@@ -15,92 +15,22 @@ env:
   RELEASE_RUN: "51885115992"
 
 jobs:
-  guard:
-    if: contains(github.event.head_commit.message, '[guard]')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  # The debug app a full guard run built (fa6081c, f81de16), driven again without a build.
+  guard-again:
+    runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 22
-      - run: npm ci
-        working-directory: ui
-      - run: npm run build
-        working-directory: ui
-      - name: Build the debug app
-        shell: bash
-        working-directory: crates/app
-        run: |
-          echo '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}' > ci-config.json
-          node ../../scripts/tauri-signed.cjs build --debug --config ci-config.json \
-            ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }}
-      - name: Close it mid-change (macOS)
-        if: runner.os == 'macOS'
-        run: bash e2e/open/mac.sh guard "$(ls -d "$PWD"/target/debug/bundle/macos/*.app)"
-      - name: Close it mid-change (Windows)
-        if: runner.os == 'Windows'
-        run: powershell -File e2e/open/windows.ps1 guard target/debug/helix_installer_app.exe
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always()
-        with:
-          name: guard-${{ matrix.os }}
-          path: out
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always() && runner.os == 'Windows'
-        with:
-          name: guard-exe
-          path: target/debug/helix_installer_app.exe
-
-  downloads:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: windows-latest, files: windows-x64-nsis}
-          - {os: windows-latest, files: windows-x64-msi}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Fetch the installer
-        shell: bash
+      - name: Close it mid-change
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$RELEASE_RUN" -n ${{ matrix.files }} -D dl
-          find dl -type f
-      - name: Open the disk image (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$(find dl -name '*.dmg')"
-          cp -R /tmp/dmg/*.app /Applications/
-          hdiutil detach /tmp/dmg
-          bash e2e/open/mac.sh real "$(ls -d /Applications/HelixScreen*.app)"
-      - name: Install and open (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $f = Get-ChildItem dl -Recurse -File | Where-Object Extension -in '.exe','.msi' | Select-Object -First 1
-          if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn' -Wait -PassThru }
-          else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
-          "installer exit code $($p.ExitCode)"
-          (Get-AuthenticodeSignature $f.FullName).Status
-          $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Depth 3 -Filter '*.exe' -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match 'HelixScreen' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1
-          $app.FullName
-          powershell -File e2e/open/windows.ps1 real $app.FullName real-${{ matrix.files }}
+          gh run download 51887445187 -n guard-exe -D app
+          powershell -File e2e/open/windows.ps1 guard "$pwd\app\helix_installer_app.exe"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: real-${{ matrix.files }}
+          name: guard-windows
           path: out
