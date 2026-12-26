@@ -3550,20 +3550,30 @@ fn the_published_list_installs_on_a_modded_k1_and_refuses_a_stock_one() {
 }
 
 #[test]
-fn first_installs_and_zmod_are_refused_with_their_guides_on_the_published_list() {
+fn the_published_list_installs_on_a_klipper_host_that_has_no_helixscreen() {
+    let m = published();
+    for (host, want) in [
+        ("pi3_mainsailos", "generic_install"),
+        ("cb1_voron", "generic_install_board"),
+    ] {
+        let mut f = fleet(host);
+        f.remove("helix_installed");
+        f.remove("helix_version");
+        assert_eq!(
+            identify(&m, &f),
+            recipe("generic_klipper", modded(), want),
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn a_stock_ad5m_and_zmod_are_refused_with_their_guides_on_the_published_list() {
     let m = published();
     refused_with(
         &identify_as(&m, "ad5m", &Facts::new()),
         "ad5m",
         "https://helixscreen.org/guide/install-ad5m/",
-    );
-    let mut f = fleet("pi3_mainsailos");
-    f.remove("helix_installed");
-    f.remove("helix_version");
-    refused_with(
-        &identify(&m, &f),
-        "generic_klipper",
-        "https://helixscreen.org/guide/install-generic/",
     );
     // ZMOD declares [zmod_ifs] only in its AD5X configs (ad5x_generic.cfg, ad5x_display_off.cfg),
     // so a ZMOD AD5M lists zmod and no zmod_ifs.

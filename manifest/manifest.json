@@ -87,6 +87,20 @@
             "cpu_arch": "armv7l"
           },
           "recipe": "generic_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "cpu_arch": "aarch64"
+          },
+          "recipe": "generic_install"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "cpu_arch": "armv7l"
+          },
+          "recipe": "generic_install"
         }
       ],
       "restore": "generic_restore",
@@ -145,6 +159,14 @@
             "helixscreen": "none (after generic_remove) -> v1.2.0-beta.3 (installer 9929a45, staging list)",
             "recipe": "generic_install_board",
             "behavior_sha256": "fef3b02b89047b864097ff2a11bcfa9899d23d5643bae9455f11a2bd455f3c66"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Raspberry Pi 3 Model B, key login, passwordless sudo",
+            "firmware": "MainsailOS (Debian 13 trixie)",
+            "helixscreen": "none (after generic_remove and a Moonraker restart) -> v1.2.0-beta.3 (installer 9386e2a, staging list)",
+            "recipe": "generic_install",
+            "behavior_sha256": "4847deb8fe8840fdeeab674dd364c49c12618352b5dd914e0a9b039ee4faf05f"
           }
         ]
       }
@@ -925,6 +947,40 @@
   ],
   "artifacts": {},
   "recipes": {
+    "generic_install": [
+      {
+        "type": "ssh_login",
+        "logins": [],
+        "ask_if_failed": true
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "dry_run": true
+      },
+      {
+        "type": "helix_install",
+        "platform": {
+          "from_arch": {
+            "aarch64": "pi",
+            "armv7l": "pi32"
+          }
+        },
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to start on the printer.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-generic/"
+      }
+    ],
     "generic_update": [
       {
         "type": "ssh_login",

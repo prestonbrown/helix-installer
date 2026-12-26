@@ -4,7 +4,8 @@
       "recipes": [
         "generic_update_board",
         "generic_update",
-        "generic_install_board"
+        "generic_install_board",
+        "generic_install"
       ],
       "verified": {
         "by": "helixscreen",
@@ -50,6 +51,14 @@
             "helixscreen": "none (after generic_remove) -> v1.2.0-beta.3 (installer 9929a45, staging list)",
             "recipe": "generic_install_board",
             "behavior_sha256": "fef3b02b89047b864097ff2a11bcfa9899d23d5643bae9455f11a2bd455f3c66"
+          },
+          {
+            "date": "2026-12-25",
+            "printer": "Raspberry Pi 3 Model B, key login, passwordless sudo",
+            "firmware": "MainsailOS (Debian 13 trixie)",
+            "helixscreen": "none (after generic_remove and a Moonraker restart) -> v1.2.0-beta.3 (installer 9386e2a, staging list)",
+            "recipe": "generic_install",
+            "behavior_sha256": "4847deb8fe8840fdeeab674dd364c49c12618352b5dd914e0a9b039ee4faf05f"
           }
         ]
       },
