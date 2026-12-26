@@ -10,6 +10,7 @@ use helix_installer_core::transport::{Fetch, Host, Moonraker, TransportError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -441,4 +442,16 @@ async fn the_questions_every_found_host_is_asked_take_a_smaller_reply() {
         .await
         .unwrap();
     assert_eq!(config["pad"].as_str().unwrap().len(), size);
+}
+
+#[tokio::test]
+async fn an_update_may_take_longer_than_any_other_request() {
+    let slow = post(|| async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        Json(json!({"result": "ok"}))
+    });
+    let host = serve(Router::new().route("/machine/update/upgrade", slow)).await;
+    let short = Duration::from_millis(50);
+    let mr = HttpMoonraker::with_timeouts(Duration::from_secs(2), short, short);
+    mr.update_upgrade(&host, "helixscreen").await.unwrap();
 }

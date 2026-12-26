@@ -11,6 +11,9 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const GCODE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Moonraker answers an update only once it has downloaded and installed it, which takes minutes
+/// on a slow printer or network.
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// The largest reply read from a printer for a config query, a file or any other `get_json`
 /// answer. Real ones are well under a megabyte (a config query is 70-180 KB); the cap keeps a
 /// misbehaving host from filling memory, since parsed JSON takes many times its text.
@@ -227,7 +230,7 @@ impl Moonraker for HttpMoonraker {
             host,
             "/machine/update/upgrade",
             &[("name", name)],
-            self.request_timeout,
+            UPDATE_TIMEOUT,
             SMALL_BODY,
         )
         .await
