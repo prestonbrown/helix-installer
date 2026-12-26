@@ -322,29 +322,39 @@ await server.listen();
 const base = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ headless: true, executablePath: browserPath() });
 const written = [];
+const tooWide = [];
 try {
-  for (const [w, h] of [
+  const capture = async ([w, h, theme]) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
+    for (const [name, screen, ready] of shots.filter(([n]) => !only || only.test(n))) {
+      const page = await ctx.newPage();
+      await page.goto(`${base}?screen=${screen}`);
+      await ready(page);
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(250);
+      const file = join(out, `${name}-${w}x${h}-${theme}.png`);
+      await page.screenshot({ path: file, fullPage: true, animations: "disabled" });
+      written.push(file);
+      const wide = () =>
+        [document.documentElement, ...document.querySelectorAll("body, #app, #app > *, main")].some(
+          (e) => e.scrollWidth > e.clientWidth,
+        );
+      if (await page.evaluate(wide)) tooWide.push(file);
+      await page.close();
+    }
+    await ctx.close();
+  };
+  const sizes = [
     [960, 720],
     [760, 640],
-  ]) {
-    for (const theme of ["light", "dark"]) {
-      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
-      for (const [name, screen, ready] of shots.filter(([n]) => !only || only.test(n))) {
-        const page = await ctx.newPage();
-        await page.goto(`${base}?screen=${screen}`);
-        await ready(page);
-        await page.mouse.move(0, 0);
-        await page.waitForTimeout(250);
-        const file = join(out, `${name}-${w}x${h}-${theme}.png`);
-        await page.screenshot({ path: file, fullPage: true, animations: "disabled" });
-        written.push(file);
-        await page.close();
-      }
-      await ctx.close();
-    }
-  }
+  ];
+  await Promise.all(sizes.flatMap(([w, h]) => ["light", "dark"].map((theme) => capture([w, h, theme]))));
 } finally {
   await browser.close();
   await server.close();
 }
 console.log(written.join("\n"));
+if (tooWide.length) {
+  console.error(`Wider than the window:\n${tooWide.join("\n")}`);
+  process.exit(1);
+}

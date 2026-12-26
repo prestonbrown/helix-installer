@@ -1049,7 +1049,11 @@ export function install(): void {
           throw { kind: "too_new", message: "manifest needs installer 0.3.0 or newer", doc: null };
         }
         if (screen === "no_list") {
-          throw { kind: "no_printer_list", message: "manifest signature is not valid", doc: null };
+          throw {
+            kind: "no_printer_list",
+            message: `no signature file for https://releases.helixscreen.org/installer/manifest.json: https://releases.helixscreen.org/installer/manifest.json.${"d139820376adb005".repeat(4)}.sig: HTTP status 404`,
+            doc: null,
+          };
         }
         return staging || screen === "picker_photos" || screen === "picker_models" ? stagingPrinters() : printers;
       case "discover": {
