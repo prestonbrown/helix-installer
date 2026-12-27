@@ -2873,6 +2873,16 @@
     ],
     "creator5_switch_screen": [
       {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
         "type": "wait_for",
         "target": "klipper_ready",
         "timeout_s": 300,
@@ -2901,6 +2911,16 @@
       }
     ],
     "creator5_zmod_update": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
       {
         "type": "moonraker_update",
         "name": "helixscreen",

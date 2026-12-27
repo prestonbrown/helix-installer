@@ -4002,6 +4002,7 @@ async fn creator5_switch_screen_updates_through_moonraker_then_turns_the_stock_d
         json!({ "objects": f["klipper_objects"].clone() }),
         "mips",
     );
+    ad5x_ssh(&rig);
     let m = staging();
     let picked = identify(&m, &f);
     let mut r = rig.runner(&m, &picked, f);
@@ -4023,6 +4024,7 @@ async fn creator5_update_only_updates_through_moonraker_and_restore_turns_the_di
         json!({ "objects": f["klipper_objects"].clone() }),
         "mips",
     );
+    ad5x_ssh(&rig);
     let m = staging();
     let picked = identify(&m, &f);
     let mut r = rig.runner(&m, &picked, f.clone());
