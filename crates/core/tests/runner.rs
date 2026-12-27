@@ -10,7 +10,7 @@ use helix_installer_core::transport::fake::FakeSerial;
 use helix_installer_core::transport::fake::{
     FakeClock, FakeDrives, FakeFetch, FakeMoonraker, FakeNet, FakeSsh,
 };
-use helix_installer_core::transport::{Clock, Env, ExecOutput, Host};
+use helix_installer_core::transport::{Clock, Env, ExecOutput, Host, TransportError};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -2146,7 +2146,7 @@ async fn the_committing_step_acts_on_the_identification_made_before_it() {
     assert_eq!(f.moonraker.gcodes().len(), 1);
 }
 
-async fn screen_switch_unanswered(uptime: f64) -> Event {
+async fn screen_switch_unanswered(error: TransportError, uptime: f64) -> Event {
     let f = Fakes::new();
     f.moonraker.set_json(
         ADDR,
@@ -2154,7 +2154,7 @@ async fn screen_switch_unanswered(uptime: f64) -> Event {
         json!({"status": {"print_stats": {"state": "standby"}}}),
     );
     f.moonraker
-        .no_answer_to_gcode("DISPLAY_OFF HELIX=1", uptime);
+        .no_answer_to_gcode("DISPLAY_OFF HELIX=1", error, uptime);
     let m = manifest(steps(&[GCODE]));
     let mut r = Runner::new(f.env(), m, state("run1", json!({})));
     let ev = settle(&mut r, None).await;
@@ -2164,13 +2164,19 @@ async fn screen_switch_unanswered(uptime: f64) -> Event {
 
 #[tokio::test]
 async fn an_unanswered_command_ran_when_the_printer_has_restarted_since() {
-    let ev = screen_switch_unanswered(1.0).await;
-    assert!(matches!(ev, Event::Done), "{ev:?}");
+    for error in [
+        TransportError::Timeout,
+        TransportError::Protocol("connection closed".into()),
+        TransportError::Http(503),
+    ] {
+        let ev = screen_switch_unanswered(error.clone(), 1.0).await;
+        assert!(matches!(ev, Event::Done), "{error}: {ev:?}");
+    }
 }
 
 #[tokio::test]
 async fn an_unanswered_command_fails_when_the_printer_has_been_on_all_along() {
-    let ev = screen_switch_unanswered(4.0 * 86400.0).await;
+    let ev = screen_switch_unanswered(TransportError::Timeout, 4.0 * 86400.0).await;
     assert!(matches!(&ev, Event::Failed { .. }), "{ev:?}");
 }
 

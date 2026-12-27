@@ -40,8 +40,8 @@ struct MoonrakerState {
     down_for: HashMap<String, u32>,
     /// A G-code script that restarts the printer, and for how many `printer_info` calls.
     restart_gcode: Option<(String, u32)>,
-    /// A G-code script that gets no answer, and the uptime the printer then reports.
-    silent_gcode: Option<(String, f64)>,
+    /// A G-code script that fails with this error, and the uptime the printer then reports.
+    silent_gcode: Option<(String, TransportError, f64)>,
     /// The one port Moonraker serves on, per address; unlisted addresses answer on any port.
     port: HashMap<String, u16>,
 }
@@ -87,9 +87,9 @@ impl FakeMoonraker {
     pub fn restart_on_gcode(&self, script: &str, calls: u32) {
         lock(&self.state).restart_gcode = Some((script.into(), calls));
     }
-    /// `script` is never answered; the printer reports `uptime` seconds from then on.
-    pub fn no_answer_to_gcode(&self, script: &str, uptime: f64) {
-        lock(&self.state).silent_gcode = Some((script.into(), uptime));
+    /// `script` gets `error` for an answer; the printer reports `uptime` seconds from then on.
+    pub fn no_answer_to_gcode(&self, script: &str, error: TransportError, uptime: f64) {
+        lock(&self.state).silent_gcode = Some((script.into(), error, uptime));
     }
     pub fn printer_info_calls(&self, addr: &str) -> u32 {
         lock(&self.state)
@@ -233,10 +233,10 @@ impl Moonraker for FakeMoonraker {
         if let Some((_, calls)) = st.restart_gcode.clone().filter(|(s, _)| s == script) {
             st.down_for.insert(host.addr.clone(), calls);
         }
-        if let Some((_, uptime)) = st.silent_gcode.clone().filter(|(s, _)| s == script) {
+        if let Some((_, error, uptime)) = st.silent_gcode.clone().filter(|(s, ..)| s == script) {
             let stats = serde_json::json!({ "system_uptime": uptime });
             st.proc_stats.insert(host.addr.clone(), stats);
-            return Err(TransportError::Timeout);
+            return Err(error);
         }
         Ok(())
     }

@@ -1445,7 +1445,7 @@ fn with_test_firmware(rig: &Rig, artifact: &str) -> Manifest {
 /// once DISPLAY_OFF turns that screen off, so nothing may identify the printer by it.
 fn zmod_ad5x_objects() -> serde_json::Value {
     json!({ "objects": ["webhooks", "configfile", "mcu", "mcu eboard", "zmod", "zmod_color",
-        "filament_switch_sensor head_switch_sensor", "zmod_ifs_switch_sensor head_switch_sensor",
+        "gcode_macro _PLUGIN_TOGGLE", "filament_switch_sensor head_switch_sensor", "zmod_ifs_switch_sensor head_switch_sensor",
         "extruder"] })
 }
 
@@ -1462,14 +1462,13 @@ fn moonraker_answers(rig: &Rig, objects: serde_json::Value) {
 }
 
 /// Restarts the Moonraker inside the AD5X's ZMOD chroot.
-const AD5X_MOONRAKER_RESTART: &str = "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start";
+const AD5X_MOONRAKER_RESTART: &str = r#"M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ "$Q" != "$P" ] && kill -0 $Q"#;
 
 /// What an AD5X is sent to get HelixScreen: its ZMOD plugin manager adds the update manager entry,
 /// with `helix` cleared first because the plugin button turns an active plugin off.
 fn ad5x_plugin_gcodes() -> Vec<(String, String)> {
     [
-        "SAVE_VARIABLE VARIABLE=helix VALUE=0",
-        "_PLUGIN_TOGGLE NAME=helixscreen",
+        "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen",
         "DISPLAY_OFF HELIX=1",
     ]
     .map(|g| (ADDR.to_string(), g.to_string()))
@@ -1801,6 +1800,42 @@ async fn an_ad5x_back_on_its_stock_screen_gets_helixscreen_turned_on_again() {
         vec![(ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())]
     );
     assert!(rig.moonraker.upgrades().is_empty());
+}
+
+/// `zmod_ifs` only says the stock screen is off: ZMOD may be showing GuppyScreen.
+#[test]
+fn an_ad5x_showing_guppyscreen_gets_helixscreen_turned_on_not_updated() {
+    let facts = |on: bool| -> Facts {
+        serde_json::from_value(json!({
+            "has_moonraker": true, "helix_installed": true, "helix_version": "v1.1.6",
+            "helix_update_entry": true, "zmod_helix": on,
+            "klipper_objects": zmod_ad5x_on_helixscreen()["objects"].clone(),
+        }))
+        .unwrap()
+    };
+    let picks = |on| match identify(&staging(), &facts(on)) {
+        Identified::Recipe { recipe_id, .. } => recipe_id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(picks(false), "ad5x_show_helix");
+    assert_eq!(picks(true), "ad5x_helix_update");
+}
+
+#[test]
+fn an_ad5x_whose_zmod_has_no_plugin_switch_is_refused_before_anything_runs() {
+    let mut objects = zmod_ad5x_objects()["objects"].clone();
+    objects
+        .as_array_mut()
+        .unwrap()
+        .retain(|o| o != "gcode_macro _PLUGIN_TOGGLE");
+    let f: Facts =
+        serde_json::from_value(json!({ "has_moonraker": true, "klipper_objects": objects }))
+            .unwrap();
+    let picked = identify(&staging(), &f);
+    assert!(
+        matches!(&picked, Identified::Refuse { printer_id, .. } if printer_id.as_deref() == Some("ad5x")),
+        "{picked:?}"
+    );
 }
 
 #[tokio::test]

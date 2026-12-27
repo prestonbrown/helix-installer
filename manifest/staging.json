@@ -315,6 +315,16 @@
         {
           "when": {
             "state": "helix",
+            "zmod_helix": "false",
+            "klipper_objects": {
+              "contains_all": ["zmod", "zmod_ifs"]
+            }
+          },
+          "recipe": "ad5x_show_helix"
+        },
+        {
+          "when": {
+            "state": "helix",
             "klipper_objects": {
               "contains_all": ["zmod", "zmod_ifs"]
             }
@@ -325,7 +335,7 @@
           "when": {
             "state": "modded:moonraker",
             "klipper_objects": {
-              "contains": "zmod"
+              "contains_all": ["zmod", "gcode_macro _PLUGIN_TOGGLE"]
             }
           },
           "recipe": "ad5x_enable_helix"
@@ -1769,11 +1779,7 @@
       },
       {
         "type": "moonraker_gcode",
-        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0"
-      },
-      {
-        "type": "moonraker_gcode",
-        "script": "_PLUGIN_TOGGLE NAME=helixscreen"
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen"
       },
       {
         "type": "ssh_login",
@@ -1787,7 +1793,7 @@
       },
       {
         "type": "ssh_run",
-        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ \"$Q\" != \"$P\" ] && kill -0 $Q",
         "timeout_s": 120,
         "label": "Restarting Moonraker"
       },
@@ -1838,7 +1844,7 @@
       },
       {
         "type": "moonraker_gcode",
-        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0",
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen",
         "commits": true
       },
       {
@@ -1846,12 +1852,8 @@
         "moonraker": "objects_list"
       },
       {
-        "type": "moonraker_gcode",
-        "script": "_PLUGIN_TOGGLE NAME=helixscreen"
-      },
-      {
         "type": "ssh_run",
-        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; chroot $M /etc/init.d/S65moonraker start",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ \"$Q\" != \"$P\" ] && kill -0 $Q",
         "timeout_s": 120,
         "label": "Restarting Moonraker"
       },

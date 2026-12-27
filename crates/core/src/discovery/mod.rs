@@ -14,7 +14,7 @@ use crate::facts::Facts;
 use crate::manifest::MoonrakerProbe;
 use crate::steps::probe::{
     moonraker_facts, release_info_facts, zmod_helix_on, RELEASE_INFO_DIRS, RELEASE_INFO_FILE,
-    ZMOD_VARIABLES_DIR, ZMOD_VARIABLES_FILE,
+    ZMOD_HELIX_FACT, ZMOD_VARIABLES_DIR, ZMOD_VARIABLES_FILE,
 };
 use crate::transport::{Env, Host, Moonraker, Result, TransportError};
 use serde_json::Value;
@@ -280,6 +280,14 @@ fn build_volume(settings: &Value) -> Option<Value> {
 /// point at an old install's folder. Without one, Z-Mod's `helix = 1` says HelixScreen is
 /// installed, version unknown, where a beta-channel install left the update manager no entry.
 async fn installed_facts(mr: &dyn Moonraker, host: &Host, f: &mut Facts) {
+    let zmod_helix = mr
+        .text_file(host, ZMOD_VARIABLES_DIR, ZMOD_VARIABLES_FILE)
+        .await
+        .ok()
+        .map(|text| zmod_helix_on(&text));
+    if let Some(on) = zmod_helix {
+        f.insert(ZMOD_HELIX_FACT.to_string(), Value::Bool(on));
+    }
     for dir in RELEASE_INFO_DIRS {
         let Ok(info) = mr.json_file(host, dir, RELEASE_INFO_FILE).await else {
             continue;
@@ -293,13 +301,8 @@ async fn installed_facts(mr: &dyn Moonraker, host: &Host, f: &mut Facts) {
     if f.contains_key("helix_installed") {
         return;
     }
-    if let Ok(text) = mr
-        .text_file(host, ZMOD_VARIABLES_DIR, ZMOD_VARIABLES_FILE)
-        .await
-    {
-        if zmod_helix_on(&text) {
-            f.insert("helix_installed".to_string(), Value::Bool(true));
-        }
+    if zmod_helix == Some(true) {
+        f.insert("helix_installed".to_string(), Value::Bool(true));
     }
 }
 

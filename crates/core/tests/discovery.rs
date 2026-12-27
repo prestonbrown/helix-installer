@@ -543,6 +543,7 @@ async fn zmods_helix_setting_shows_a_beta_install_with_its_version_unknown() {
     zmod_beta_install(&mr, "1");
     let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
     assert_eq!(f["helix_installed"], json!(true));
+    assert_eq!(f["zmod_helix"], json!(true));
     assert!(!f.contains_key("helix_version"), "{f:?}");
     assert!(!f.contains_key("helix_update_entry"), "{f:?}");
 }
@@ -553,6 +554,7 @@ async fn zmod_with_helix_off_is_not_an_install() {
     zmod_beta_install(&mr, "0");
     let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
     assert!(!f.contains_key("helix_installed"), "{f:?}");
+    assert_eq!(f["zmod_helix"], json!(false));
 }
 
 mod typed_target {

@@ -208,6 +208,10 @@ pub const RELEASE_INFO_FILE: &str = "release_info.json";
 pub const ZMOD_VARIABLES_DIR: &str = "config/mod_data";
 pub const ZMOD_VARIABLES_FILE: &str = "variables.cfg";
 
+/// Whether HelixScreen is the screen Z-Mod shows in place of the stock one. Absent when the
+/// printer has no Z-Mod settings file.
+pub const ZMOD_HELIX_FACT: &str = "zmod_helix";
+
 /// Whether Z-Mod's `variables.cfg` turns HelixScreen on (`helix = 1`). The file names no
 /// version.
 pub fn zmod_helix_on(variables: &str) -> bool {

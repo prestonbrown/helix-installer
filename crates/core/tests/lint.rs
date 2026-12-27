@@ -1393,6 +1393,22 @@ fn only_a_checked_step_may_restart_the_printer() {
 }
 
 #[test]
+fn a_backup_must_name_the_firmware_its_only_restore_names() {
+    let mut v = with_backups("0.2.0");
+    for s in v["recipes"]["put_back"].as_array_mut().unwrap() {
+        if s["type"] == "restore_backup" {
+            s["firmware"] = json!("A");
+        }
+    }
+    let errs = run(v, false);
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("names its firmware") && e.message.contains("\"remove\"")),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn a_printer_with_two_firmwares_names_one_in_every_backup_and_restore() {
     let mut v = with_backups("0.2.0");
     v["recipes"]["put_back_b"] = v["recipes"]["put_back"].clone();

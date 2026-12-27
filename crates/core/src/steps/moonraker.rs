@@ -25,8 +25,9 @@ pub async fn gcode(ctx: &mut StepCtx<'_>, script: &str) -> StepOutcome {
     let sent = unix_secs(ctx.env.clock.now());
     match ctx.env.moonraker.gcode(ctx.host, script).await {
         Ok(()) => StepOutcome::Done,
-        // A command that restarts the printer takes its own answer down with it.
-        Err(TransportError::Timeout | TransportError::Protocol(_))
+        // A command that restarts the printer takes its own answer down with it; Moonraker
+        // answers 503 for one Klipper left pending.
+        Err(TransportError::Timeout | TransportError::Protocol(_) | TransportError::Http(503))
             if restarted_since(ctx, sent).await =>
         {
             ctx.log(format!(
