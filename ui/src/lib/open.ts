@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Guides open in the user's own browser, never inside the installer window.
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openPage } from "./api";
 
 export async function openGuide(url: string): Promise<void> {
   try {
-    await openUrl(url);
+    await openPage(url);
   } catch {
     window.open(url, "_blank", "noopener");
   }

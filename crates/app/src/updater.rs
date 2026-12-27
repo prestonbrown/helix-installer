@@ -124,6 +124,16 @@ fn bundle_for(os: &str, arch: &str, package: Option<BundleType>) -> Option<AppBu
 pub async fn install<R: Runtime>(app: AppHandle<R>, core: &AppCore) -> Result<(), CommandError> {
     // Held until the app is gone, so no work on a printer starts in between.
     let _idle = install_pending(&app, core).await?;
+    #[cfg(target_os = "linux")]
+    if let Some(image) = app.env().appimage {
+        match crate::host_env::start_image(&image) {
+            Ok(()) => {
+                app.exit(0);
+                return std::future::pending().await;
+            }
+            Err(e) => core.log(&format!("the updated app did not start: {e}"), &[]),
+        }
+    }
     app.restart()
 }
 

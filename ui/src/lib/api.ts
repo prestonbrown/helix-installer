@@ -105,6 +105,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const appInfo = () => call<AppInfo>("app_info");
+/** Opens an https page in the user's own browser. */
+export const openPage = (url: string) => call<void>("open_page", { url });
 export const installUpdate = () => call<void>("install_update");
 /** The newer version the startup update check found, or null. */
 export const pendingUpdate = () => call<string | null>("pending_update");

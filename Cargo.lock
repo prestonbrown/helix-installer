@@ -2193,6 +2193,7 @@ dependencies = [
  "base64 0.22.1",
  "helix_installer_core",
  "minisign",
+ "open",
  "pq_test_key",
  "rustls",
  "serde",

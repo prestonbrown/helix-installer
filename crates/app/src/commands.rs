@@ -1811,6 +1811,21 @@ pub mod ipc {
         crate::updater::pending_version(&app)
     }
 
+    /// Opens an https page in the user's own browser.
+    #[tauri::command]
+    pub async fn open_page(url: String) -> Result<(), String> {
+        if !url.starts_with("https://") {
+            return Err(format!("{url:?} is not an https address"));
+        }
+        #[cfg(target_os = "linux")]
+        let opened = tauri::async_runtime::spawn_blocking(move || crate::host_env::open_page(&url))
+            .await
+            .map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        let opened = tauri_plugin_opener::open_url(url, None::<&str>);
+        opened.map_err(|e| e.to_string())
+    }
+
     #[tauri::command]
     pub fn app_info(core: Core<'_>) -> AppInfo {
         core.app_info()

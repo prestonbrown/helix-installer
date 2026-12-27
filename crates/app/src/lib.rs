@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod commands;
+#[cfg(target_os = "linux")]
+mod host_env;
 pub mod updater;
 
 use commands::{ipc, AppConfig, AppCore, LanDiscovery};
@@ -207,6 +209,7 @@ pub fn run() {
             ipc::delete_printer_backup,
             ipc::install_update,
             ipc::pending_update,
+            ipc::open_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HelixScreen Installer");
