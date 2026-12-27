@@ -28,7 +28,7 @@ The app recognizes these and does not set them up: a K2 on a community firmware 
 - **Windows** (`.exe` or `.msi`): the installers are not code-signed. At "Windows protected your PC", click **More info**, then **Run anyway**.
 - **Linux** (`.AppImage`, `.deb` or `.rpm`, each for x86-64 and ARM64): install or run it like any other package of that kind. The [download page](https://helixscreen.org/installer/) has the commands.
 
-The app updates itself.
+The `.dmg`, `.exe` and `.AppImage` copies update themselves. A copy installed from a `.msi`, `.deb` or `.rpm` tells you when a new version is out, and you install it over the old one from the [download page](https://helixscreen.org/installer/).
 
 ## What it changes on a printer
 
