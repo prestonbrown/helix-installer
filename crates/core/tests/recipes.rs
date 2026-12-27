@@ -3956,6 +3956,33 @@ fn a_zmod_creator5_gets_the_zmod_recipes_and_a_reforge_one_is_refused() {
     );
 }
 
+/// Without the plugin command (Z-Mod before 1.7.5) nothing can turn HelixScreen on.
+#[tokio::test]
+async fn a_creator5_with_z_mod_and_no_helixscreen_gets_it_as_a_plugin() {
+    let m = staging();
+    let mut f = creator5_facts(None);
+    refused_as(&f).expect("no plugin command");
+    let objects = json!([
+        "gcode_button extruder_grab1",
+        "zmod_color",
+        "gcode_macro _PLUGIN_TOGGLE"
+    ]);
+    f.insert("klipper_objects".into(), objects.clone());
+    let picked = identify(&m, &f);
+    assert_eq!(
+        picked,
+        recipe("flashforge_creator5", modded(), "creator5_enable_helix")
+    );
+    let rig = Rig::new();
+    moonraker_answers_on(&rig, json!({ "objects": objects }), "mips");
+    ad5x_ssh(&rig);
+    let mut r = rig.runner(&m, &picked, f);
+    let trace = drive(&mut r, showing_answers).await;
+    assert!(trace.done(), "{:?}", trace.end);
+    assert_eq!(rig.moonraker.gcodes(), ad5x_plugin_gcodes());
+    assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
+}
+
 #[tokio::test]
 async fn creator5_switch_screen_updates_through_moonraker_then_turns_the_stock_display_off() {
     let rig = Rig::new();

@@ -938,6 +938,15 @@
             "state": "helix"
           },
           "recipe": "creator5_beta_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "klipper_objects": {
+              "contains": "gcode_macro _PLUGIN_TOGGLE"
+            }
+          },
+          "recipe": "creator5_enable_helix"
         }
       ],
       "fallback": {
@@ -2895,6 +2904,66 @@
         "timeout_s": 300,
         "message": "Waiting for HelixScreen to restart with the update.",
         "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_enable_helix": [
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ \"$Q\" != \"$P\" ] && kill -0 $Q",
+        "timeout_s": 120,
+        "label": "Restarting Moonraker"
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Moonraker restarts to add HelixScreen's update entry. Do not power off the printer.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "Z-Mod is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     ],
     "creator5_beta_update": [
