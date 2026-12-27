@@ -1046,7 +1046,7 @@ export function install(): void {
         }
         throw { kind: "update_refused", message: "the Ed25519 signature does not verify", doc: null };
       case "app_info":
-        return { version: "0.2.1", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
+        return { version: "0.2.2", platform: params.get("os") ?? "linux", image_base: `${location.origin}/img/` };
       case "printers":
         if (screen === "too_new" || screen === "too_new_no_update") {
           throw { kind: "too_new", message: "manifest needs installer 0.3.0 or newer", doc: null };
