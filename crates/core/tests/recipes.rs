@@ -3945,6 +3945,16 @@ fn a_zmod_creator5_gets_the_zmod_recipes_and_a_reforge_one_is_refused() {
             "creator5_zmod_update"
         )
     );
+    let mut switched_back = creator5_facts(Some("v1.1.0"));
+    switched_back.insert("zmod_helix".into(), json!(false));
+    assert_eq!(
+        identify(&m, &switched_back),
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix("v1.1.0".into()),
+            "creator5_show_helix"
+        )
+    );
     let mut reforge = creator5_facts(Some("0.0.1"));
     reforge.insert(
         "klipper_objects".into(),

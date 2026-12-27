@@ -526,21 +526,21 @@ async fn a_release_info_without_a_version_keeps_the_update_managers() {
 
 /// Z-Mod on the Creator 5 Pro with a beta-channel HelixScreen: install.sh wrote the update
 /// manager entry commented out, and Z-Mod lists no services, so only variables.cfg says so.
-fn zmod_beta_install(mr: &FakeMoonraker, helix: &str) {
+fn zmod_beta_install(mr: &FakeMoonraker, display_off: &str, helix: &str) {
     mr.set_printer_info("10.0.0.7", json!({"hostname": "creator5"}));
     mr.set_update_status("10.0.0.7", json!({"version_info": {"klipper": {}}}));
     mr.set_text_file(
         "10.0.0.7",
         "config/mod_data",
         "variables.cfg",
-        &format!("[Variables]\ndisplay_off = 1\nhelix = {helix}\n"),
+        &format!("[Variables]\ndisplay_off = {display_off}\nhelix = {helix}\n"),
     );
 }
 
 #[tokio::test]
 async fn zmods_helix_setting_shows_a_beta_install_with_its_version_unknown() {
     let mr = FakeMoonraker::new();
-    zmod_beta_install(&mr, "1");
+    zmod_beta_install(&mr, "1", "1");
     let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
     assert_eq!(f["helix_installed"], json!(true));
     assert_eq!(f["zmod_helix"], json!(true));
@@ -549,12 +549,15 @@ async fn zmods_helix_setting_shows_a_beta_install_with_its_version_unknown() {
 }
 
 #[tokio::test]
-async fn zmod_with_helix_off_is_not_an_install() {
-    let mr = FakeMoonraker::new();
-    zmod_beta_install(&mr, "0");
-    let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
-    assert!(!f.contains_key("helix_installed"), "{f:?}");
-    assert_eq!(f["zmod_helix"], json!(false));
+async fn zmod_with_helix_off_or_its_stock_screen_on_is_not_an_install() {
+    // Z-Mod keeps `helix = 1` when DISPLAY_ON brings the stock screen back.
+    for (display_off, helix) in [("1", "0"), ("0", "1")] {
+        let mr = FakeMoonraker::new();
+        zmod_beta_install(&mr, display_off, helix);
+        let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
+        assert!(!f.contains_key("helix_installed"), "{f:?}");
+        assert_eq!(f["zmod_helix"], json!(false));
+    }
 }
 
 mod typed_target {

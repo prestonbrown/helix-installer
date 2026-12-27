@@ -204,7 +204,7 @@ pub const UPDATE_ENTRY_FACT: &str = "helix_update_entry";
 pub const RELEASE_INFO_DIRS: &[&str] = &["config/mod_data/helixscreen"];
 pub const RELEASE_INFO_FILE: &str = "release_info.json";
 
-/// Z-Mod's settings file, under the config root: `helix = 1` when HelixScreen is its screen.
+/// Z-Mod's settings file, under the config root.
 pub const ZMOD_VARIABLES_DIR: &str = "config/mod_data";
 pub const ZMOD_VARIABLES_FILE: &str = "variables.cfg";
 
@@ -212,13 +212,17 @@ pub const ZMOD_VARIABLES_FILE: &str = "variables.cfg";
 /// printer has no Z-Mod settings file.
 pub const ZMOD_HELIX_FACT: &str = "zmod_helix";
 
-/// Whether Z-Mod's `variables.cfg` turns HelixScreen on (`helix = 1`). The file names no
-/// version.
+/// Whether Z-Mod's `variables.cfg` has HelixScreen on: `helix = 1`, and not `display_off = 0`,
+/// which shows the stock screen whatever `helix` says. The file names no version.
 pub fn zmod_helix_on(variables: &str) -> bool {
-    variables.lines().any(|l| {
-        l.split_once('=')
-            .is_some_and(|(k, v)| k.trim() == "helix" && v.trim() == "1")
-    })
+    let value = |key: &str| {
+        variables
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| k.trim() == key)
+            .map(|(_, v)| v.trim())
+    };
+    value("helix") == Some("1") && value("display_off") != Some("0")
 }
 
 /// The facts a HelixScreen `release_info.json` gives: installed, and the version it names.
