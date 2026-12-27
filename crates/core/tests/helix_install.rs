@@ -990,6 +990,21 @@ async fn install_sh_is_checked_against_the_signed_lists_installer_entry() {
     assert_no_github_request(&f.fetch);
 }
 
+/// One that does not is run without it (`a_dry_run_uploads_runs_dry_run_and_removes_its_files`).
+#[tokio::test]
+async fn an_install_sh_that_records_its_source_is_told_the_app_ran_it() {
+    let script = b"#!/bin/sh\ncase \"$1\" in\n  --progress) ;;\n  --source) ;;\nesac\n";
+    let f = Fakes::new(&["pi"], script);
+    let r = f.runner("root", install_step(json!("pi")), json!({}));
+    let (ev, _) = run_install(&f, r).await;
+    assert!(matches!(ev, Event::Done), "{ev:?}");
+    assert!(
+        spawned(&f)[0].0.ends_with(" --source helix-installer"),
+        "{}",
+        spawned(&f)[0].0
+    );
+}
+
 #[tokio::test]
 async fn an_install_sh_that_does_not_match_the_signed_list_is_refused() {
     let evil: &[u8] = b"#!/bin/sh\ncase \"$1\" in --progress) ;; esac\nrm -rf /\n";

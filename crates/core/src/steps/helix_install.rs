@@ -471,6 +471,8 @@ struct Resolved {
     tarball: Option<(Artifact, Option<u64>)>,
     script_sha256: String,
     script_local: PathBuf,
+    /// Whether this `install.sh` records which channel ran it.
+    takes_source: bool,
 }
 
 async fn resolve(
@@ -511,7 +513,8 @@ async fn resolve(
     // and exits, after the upload has already filled the printer's /tmp.
     let script_text = std::fs::read(&script_local)
         .map_err(|e| StepOutcome::failed(format!("install.sh: {e}")))?;
-    if !handles_progress(&String::from_utf8_lossy(&script_text)) {
+    let script_text = String::from_utf8_lossy(&script_text);
+    if !handles(&script_text, "--progress") {
         return Err(StepOutcome::failed(TOO_OLD));
     }
     Ok(Resolved {
@@ -520,6 +523,7 @@ async fn resolve(
         tarball,
         script_sha256,
         script_local,
+        takes_source: handles(&script_text, "--source"),
     })
 }
 
@@ -634,6 +638,7 @@ async fn prepare(
         tarball,
         script_sha256,
         script_local,
+        takes_source,
         ..
     } = resolve(ctx, target, mode).await?;
     let version = tag.trim_start_matches('v').to_string();
@@ -666,11 +671,17 @@ async fn prepare(
         .map(|(_, name)| format!("{dir}/{name}"));
     let command = match &tarball_remote {
         Some(remote) => format!(
-            "sh {} --local {} --progress{}{}",
+            "sh {} --local {} --progress{}{}{}",
             sh_quote(&script_remote),
             sh_quote(remote),
             if mode == Mode::Update {
                 " --update"
+            } else {
+                ""
+            },
+            // An install.sh that does not know the flag refuses the whole command.
+            if takes_source {
+                " --source helix-installer"
             } else {
                 ""
             },
@@ -745,11 +756,12 @@ fn release_tarball(
     Ok((asset.artifact(&name), asset.size))
 }
 
-/// Whether `install.sh` has a case arm for `--progress`.
-fn handles_progress(script: &str) -> bool {
+/// Whether `install.sh` has a case arm for `flag`.
+fn handles(script: &str, flag: &str) -> bool {
+    let (last, more) = (format!("{flag})"), format!("{flag}|"));
     script
         .lines()
-        .any(|l| l.contains("--progress)") || l.contains("--progress|"))
+        .any(|l| l.contains(&last) || l.contains(&more))
 }
 
 /// The remote paths this run uploaded and has not removed yet.
