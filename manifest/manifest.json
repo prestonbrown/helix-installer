@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "min_app_version": "0.2.0",
+  "min_app_version": "0.2.1",
   "printers": [
     {
       "id": "generic_klipper",
@@ -429,13 +429,145 @@
           }
         }
       ],
-      "recipes": [],
+      "recipes": [
+        {
+          "when": {
+            "state": "helix",
+            "helix_version": "=0.0.1",
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_switch_screen"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "klipper_objects": {
+              "contains": "zmod",
+              "without": [
+                "zmod_ifs"
+              ]
+            }
+          },
+          "recipe": "ad5x_show_helix"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "zmod_helix": "false",
+            "klipper_objects": {
+              "contains_all": [
+                "zmod",
+                "zmod_ifs"
+              ]
+            }
+          },
+          "recipe": "ad5x_show_helix"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "klipper_objects": {
+              "contains_all": [
+                "zmod",
+                "zmod_ifs"
+              ]
+            }
+          },
+          "recipe": "ad5x_helix_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "klipper_objects": {
+              "contains_all": [
+                "zmod",
+                "gcode_macro _PLUGIN_TOGGLE"
+              ]
+            }
+          },
+          "recipe": "ad5x_enable_helix"
+        }
+      ],
+      "restore": "ad5x_restore",
       "fallback": {
         "refuse": true,
         "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
       "address_hint": "On the printer's screen, open Settings, then About.",
-      "refused": true
+      "remove": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_remove"
+        }
+      ],
+      "backup": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_backup"
+        }
+      ],
+      "restores_to": {
+        "ad5x_remove": "FlashForge's own screen, with ZMOD kept"
+      },
+      "restore_backup": [
+        {
+          "when": {
+            "klipper_objects": {
+              "contains": "zmod"
+            }
+          },
+          "recipe": "ad5x_restore_backup"
+        }
+      ],
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-26",
+        "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+        "runs": [
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "none (plugin off, placeholder only) -> v1.1.6, settings kept (installer 85ff644, staging list)",
+            "recipe": "ad5x_enable_helix",
+            "behavior_sha256": "7959ac0856640713523a6ddfd5b027883c9c038cda26e3f514512219328d9987"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v1.1.6, turned on again from the stock screen (installer 85ff644, staging list)",
+            "recipe": "ad5x_show_helix",
+            "behavior_sha256": "346776c0ca563c2046edb7be5eddb336304a4ed23803c418bb446222e83ba2e7"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v0.0.1 placeholder -> v1.1.6, and the stock screen off (installer 85ff644, staging list)",
+            "recipe": "ad5x_switch_screen",
+            "behavior_sha256": "4551e3d9256fcd23cd4f5af0f52606c92792f41f641cc23aaa2927297b5bb147"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v1.1.5 as Moonraker read it -> v1.1.6 (installer 85ff644, staging list)",
+            "recipe": "ad5x_helix_update",
+            "behavior_sha256": "993a140e71756aaef7a303d7f933c765f71f494315d3785d990a69660c427e03"
+          }
+        ]
+      }
     },
     {
       "id": "ad5x_forgex",
@@ -765,9 +897,40 @@
       "recipes": [
         {
           "when": {
+            "state": "helix",
+            "helix_version": "=0.0.1",
+            "helix_update_entry": "true"
+          },
+          "recipe": "creator5_switch_screen"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "zmod_helix": "false"
+          },
+          "recipe": "creator5_show_helix"
+        },
+        {
+          "when": {
+            "state": "helix",
+            "helix_update_entry": "true"
+          },
+          "recipe": "creator5_zmod_update"
+        },
+        {
+          "when": {
             "state": "helix"
           },
           "recipe": "creator5_beta_update"
+        },
+        {
+          "when": {
+            "state": "modded:moonraker",
+            "klipper_objects": {
+              "contains": "gcode_macro _PLUGIN_TOGGLE"
+            }
+          },
+          "recipe": "creator5_enable_helix"
         }
       ],
       "fallback": {
@@ -783,8 +946,8 @@
       },
       "verified": {
         "by": "helixscreen",
-        "date": "2026-12-16",
-        "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+        "date": "2026-12-26",
+        "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
         "runs": [
           {
             "date": "2026-12-16",
@@ -793,6 +956,38 @@
             "helixscreen": "v1.1.0-rc.3 on the beta channel: refused before any change, with the guide (installer ec95ab3, staging list)",
             "recipe": "creator5_beta_update",
             "behavior_sha256": "579d1209f4af3092085a922f11a8eb7d0cd7b807c8a79d9a1327cd1629f74e15"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "none (plugin off, placeholder only) -> v1.1.6 (installer b1bcc97, staging list)",
+            "recipe": "creator5_enable_helix",
+            "behavior_sha256": "7959ac0856640713523a6ddfd5b027883c9c038cda26e3f514512219328d9987"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v1.2.0-beta.1, turned on again from Z-Mod's screen, version kept (installer 85ff644, staging list)",
+            "recipe": "creator5_show_helix",
+            "behavior_sha256": "346776c0ca563c2046edb7be5eddb336304a4ed23803c418bb446222e83ba2e7"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v0.0.1 placeholder -> v1.1.6, and the stock screen off (installer 85ff644, staging list)",
+            "recipe": "creator5_switch_screen",
+            "behavior_sha256": "4551e3d9256fcd23cd4f5af0f52606c92792f41f641cc23aaa2927297b5bb147"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v1.1.0-rc.3 -> v1.1.6 (installer 4c3bbed, staging list)",
+            "recipe": "creator5_zmod_update",
+            "behavior_sha256": "08986064fb57e35c3b39399b52963b85b01206ef26c9b0ddbb4659a3d21a2101"
           }
         ]
       }
@@ -1303,6 +1498,162 @@
         "commits": true
       }
     ],
+    "ad5x_enable_helix": [
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ \"$Q\" != \"$P\" ] && kill -0 $Q",
+        "timeout_s": 120,
+        "label": "Restarting Moonraker"
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Moonraker restarts to add HelixScreen's update entry. Do not power off the printer.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "ZMOD is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_show_helix": [
+      {
+        "type": "info",
+        "text": "HelixScreen is installed, but the printer shows another screen. This turns HelixScreen on as the printer's screen. The printer restarts."
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -x /usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen && echo yes || echo no",
+        "fact": "helix_files"
+      },
+      {
+        "type": "require",
+        "fact": "helix_files",
+        "equals": "true",
+        "reason": "HelixScreen's files are not on this printer yet, so turning it on would leave the screen blank. Restart the printer, then search again.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "ZMOD is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_helix_update": [
+      {
+        "type": "require",
+        "fact": "helix_update_entry",
+        "equals": "true",
+        "reason": "Moonraker on this printer has no update entry for HelixScreen, so the installer cannot update it. Turn its updates on in ZMOD's plugin menu (PLUGINS), or follow the guide.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to restart with the update.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      }
+    ],
+    "ad5x_restore": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to FlashForge's own screen and keeps ZMOD. To make the printer fully stock, run REMOVE_ZMOD from the console of its web page (Fluidd or Mainsail) afterwards; the AD5X guide explains it: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
+      }
+    ],
     "ad5m_forgex_update": [
       {
         "type": "ssh_login",
@@ -1509,6 +1860,45 @@
         "timeout_s": 300,
         "message": "Waiting for HelixScreen to start on the printer.",
         "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/install-generic/"
+      }
+    ],
+    "ad5x_switch_screen": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "ZMOD is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/install-ad5x/"
       }
     ],
     "ktouch_install": [
@@ -1720,6 +2110,176 @@
         "uninstall": true,
         "commits": true,
         "dir": "/user-resource"
+      }
+    ],
+    "creator5_switch_screen": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "Z-Mod is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_zmod_update": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 300,
+        "message": "Waiting for HelixScreen to restart with the update.",
+        "help": "If HelixScreen does not appear on the printer's screen, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_enable_helix": [
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "SAVE_VARIABLE VARIABLE=helix VALUE=0\n_PLUGIN_TOGGLE NAME=helixscreen",
+        "commits": true
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "ssh_run",
+        "command": "M=/usr/data/.mod/.zmod; P=$(chroot $M cat /run/moonraker.pid); chroot $M /etc/init.d/S65moonraker stop; N=0; while kill -0 $P 2>/dev/null && [ $N -lt 60 ]; do sleep 1; N=$((N+1)); done; echo Moonraker took $N s to stop; kill -9 $P 2>/dev/null && sleep 1; chroot $M /etc/init.d/S65moonraker start; sleep 2; Q=$(chroot $M cat /run/moonraker.pid); [ \"$Q\" != \"$P\" ] && kill -0 $Q",
+        "timeout_s": 120,
+        "label": "Restarting Moonraker"
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Moonraker restarts to add HelixScreen's update entry. Do not power off the printer.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "probe",
+        "moonraker": "objects_list"
+      },
+      {
+        "type": "moonraker_update",
+        "name": "helixscreen"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1"
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "Z-Mod is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      }
+    ],
+    "creator5_show_helix": [
+      {
+        "type": "info",
+        "text": "HelixScreen is installed, but the printer shows another screen. This turns HelixScreen on as the printer's screen. The printer restarts."
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -x /usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen && echo yes || echo no",
+        "fact": "helix_files"
+      },
+      {
+        "type": "require",
+        "fact": "helix_files",
+        "equals": "true",
+        "reason": "HelixScreen's files are not on this printer yet, so turning it on would leave the screen blank. Restart the printer, then search again.",
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_OFF HELIX=1",
+        "commits": true
+      },
+      {
+        "type": "wait_for",
+        "target": "helix_service",
+        "timeout_s": 600,
+        "message": "Z-Mod is restarting the printer with HelixScreen as its screen. Do not power off the printer.",
+        "help": "If HelixScreen does not appear, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       }
     ],
     "creator5_beta_update": [
@@ -1974,6 +2534,55 @@
         "message": "The printer is restarting so its screen starts. Do not power off the printer.",
         "help": "If the printer does not come back, follow the guide: https://helixscreen.org/guide/install-ad5m/",
         "expected_s": 240
+      }
+    ],
+    "ad5x_remove": [
+      {
+        "type": "info",
+        "text": "This switches the printer's screen back to FlashForge's own screen and keeps ZMOD. To make the printer fully stock, run REMOVE_ZMOD from the console of its web page (Fluidd or Mainsail) afterwards; the AD5X guide explains it: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "firmware": "ZMOD",
+        "db_dir": "/usr/data/config/mod_data/database",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
+      },
+      {
+        "type": "wait_for",
+        "target": "klipper_ready",
+        "timeout_s": 300,
+        "message": "Waiting for Klipper on the printer to be ready.",
+        "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "moonraker_gcode",
+        "script": "DISPLAY_ON",
+        "commits": true
       }
     ],
     "generic_restore_backup": [
@@ -2327,6 +2936,39 @@
         }
       }
     ],
+    "ad5x_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "backup",
+        "parts": [
+          "database",
+          "config"
+        ],
+        "targets": [
+          "computer"
+        ],
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "firmware": "ZMOD",
+        "db_dir": "/usr/data/config/mod_data/database",
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
+      }
+    ],
     "ad5m_backup": [
       {
         "type": "ssh_login",
@@ -2426,6 +3068,63 @@
         "moonraker": {
           "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
           "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "leave_out": {
+          "paths": [
+            "mod"
+          ]
+        }
+      }
+    ],
+    "ad5x_restore_backup": [
+      {
+        "type": "ssh_login",
+        "logins": [
+          {
+            "user": "root",
+            "password": "root"
+          }
+        ],
+        "ask_if_failed": true
+      },
+      {
+        "type": "restore_backup",
+        "moonraker": {
+          "stop": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker stop",
+          "start": "chroot /usr/data/.mod/.zmod /etc/init.d/S65moonraker start"
+        },
+        "commits": true,
+        "db_dir": "/usr/data/config/mod_data/database",
+        "firmware": "ZMOD",
+        "helix": {
+          "installed": [
+            "/usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen"
+          ],
+          "service": {
+            "stop": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" stop; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" stop; done; exit 1",
+            "start": "cd /usr/data/.mod/.zmod/etc/init.d 2>/dev/null && for s in S*helixscreen; do [ -x \"$s\" ] && exec chroot /usr/data/.mod/.zmod \"/etc/init.d/$s\" start; done; for s in /etc/init.d/S*helixscreen /etc/init.d/helixscreen; do [ -x \"$s\" ] && exec \"$s\" start; done; exit 1"
+          },
+          "screen": {
+            "file": "mod_data/variables.cfg",
+            "line": "helix = 1",
+            "lines": [
+              {
+                "file": "mod_data/variables.cfg",
+                "starts": [
+                  "helix =",
+                  "guppy =",
+                  "display_off ="
+                ]
+              },
+              {
+                "file": "printer.cfg",
+                "starts": [
+                  "[include ./mod/mod.cfg]",
+                  "[include ./mod/display_off.cfg]"
+                ]
+              }
+            ]
+          }
         },
         "leave_out": {
           "paths": [

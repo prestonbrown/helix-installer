@@ -16,10 +16,11 @@ Switch your printer on, open the app on a computer on the same network, and pick
 | Creality K2, K2 Plus, K2 Pro | No | Yes | No | No / No |
 | Flashforge Adventurer 5M, 5M Pro on Forge-X | No | Yes | Yes | Yes / No |
 | Elegoo Centauri Carbon on OpenCentauri COSMOS | Yes | Yes | Yes | Yes / Yes |
-| Flashforge Creator 5, 5 Pro on Z-Mod | No | No | Switches back to Z-Mod's screen; HelixScreen stays installed | Yes / Yes |
+| Flashforge Adventurer 5X on ZMOD 1.7.5 or newer | Yes | Yes | Switches back to the printer's own screen; HelixScreen stays installed | Yes / Yes |
+| Flashforge Creator 5, 5 Pro on Z-Mod 1.7.5 or newer | Yes | Yes | Switches back to Z-Mod's screen; HelixScreen stays installed | Yes / Yes |
 | BigTreeTech K-Touch, over USB | Yes | Yes | No | No / No |
 
-The app recognizes these and does not set them up: a K2 on a community firmware image, the Flashforge Adventurer 5X on ZMOD or stock firmware, the Snapmaker U1, QIDI printers with a TJC screen, the Sovol SV08, the Elegoo Neptune 4, a Creator 5 on Reforge and the Anycubic Kobra. It links to the guide that says [what works instead](https://helixscreen.org/guide/easy-installer-unsupported/).
+The app recognizes these and does not set them up: a K2 on a community firmware image, a Flashforge Adventurer 5X on its original firmware, the Snapmaker U1, QIDI printers with a TJC screen, the Sovol SV08, the Elegoo Neptune 4, a Creator 5 on Reforge and the Anycubic Kobra. It links to the guide that says [what works instead](https://helixscreen.org/guide/easy-installer-unsupported/).
 
 ## Opening it the first time
 

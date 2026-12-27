@@ -203,7 +203,56 @@
       ]
     },
     "ad5x": {
-      "refuse": true
+      "recipes": [
+        "ad5x_enable_helix",
+        "ad5x_show_helix",
+        "ad5x_switch_screen",
+        "ad5x_helix_update"
+      ],
+      "tasks": [
+        "remove",
+        "restore_backup",
+        "backup"
+      ],
+      "verified": {
+        "by": "helixscreen",
+        "date": "2026-12-26",
+        "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+        "runs": [
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "none (plugin off, placeholder only) -> v1.1.6, settings kept (installer 85ff644, staging list)",
+            "recipe": "ad5x_enable_helix",
+            "behavior_sha256": "7959ac0856640713523a6ddfd5b027883c9c038cda26e3f514512219328d9987"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v1.1.6, turned on again from the stock screen (installer 85ff644, staging list)",
+            "recipe": "ad5x_show_helix",
+            "behavior_sha256": "346776c0ca563c2046edb7be5eddb336304a4ed23803c418bb446222e83ba2e7"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v0.0.1 placeholder -> v1.1.6, and the stock screen off (installer 85ff644, staging list)",
+            "recipe": "ad5x_switch_screen",
+            "behavior_sha256": "4551e3d9256fcd23cd4f5af0f52606c92792f41f641cc23aaa2927297b5bb147"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Adventurer 5X, root login",
+            "firmware": "ZMOD 1.7.8 on FlashForge firmware",
+            "helixscreen": "v1.1.5 as Moonraker read it -> v1.1.6 (installer 85ff644, staging list)",
+            "recipe": "ad5x_helix_update",
+            "behavior_sha256": "993a140e71756aaef7a303d7f933c765f71f494315d3785d990a69660c427e03"
+          }
+        ]
+      }
     },
     "ad5x_forgex": {},
     "ad5m": {
@@ -288,6 +337,10 @@
     "flashforge_creator5_reforge": {},
     "flashforge_creator5": {
       "recipes": [
+        "creator5_enable_helix",
+        "creator5_show_helix",
+        "creator5_switch_screen",
+        "creator5_zmod_update",
         "creator5_beta_update"
       ],
       "tasks": [
@@ -297,8 +350,8 @@
       ],
       "verified": {
         "by": "helixscreen",
-        "date": "2026-12-16",
-        "firmware": "Z-Mod 1.7.5-270 on FlashForge 2.0.0",
+        "date": "2026-12-26",
+        "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
         "runs": [
           {
             "date": "2026-12-16",
@@ -307,6 +360,38 @@
             "helixscreen": "v1.1.0-rc.3 on the beta channel: refused before any change, with the guide (installer ec95ab3, staging list)",
             "recipe": "creator5_beta_update",
             "behavior_sha256": "579d1209f4af3092085a922f11a8eb7d0cd7b807c8a79d9a1327cd1629f74e15"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "none (plugin off, placeholder only) -> v1.1.6 (installer b1bcc97, staging list)",
+            "recipe": "creator5_enable_helix",
+            "behavior_sha256": "7959ac0856640713523a6ddfd5b027883c9c038cda26e3f514512219328d9987"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v1.2.0-beta.1, turned on again from Z-Mod's screen, version kept (installer 85ff644, staging list)",
+            "recipe": "creator5_show_helix",
+            "behavior_sha256": "346776c0ca563c2046edb7be5eddb336304a4ed23803c418bb446222e83ba2e7"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v0.0.1 placeholder -> v1.1.6, and the stock screen off (installer 85ff644, staging list)",
+            "recipe": "creator5_switch_screen",
+            "behavior_sha256": "4551e3d9256fcd23cd4f5af0f52606c92792f41f641cc23aaa2927297b5bb147"
+          },
+          {
+            "date": "2026-12-26",
+            "printer": "FlashForge Creator 5 Pro, root login",
+            "firmware": "Z-Mod 1.7.8 on FlashForge 2.0.0",
+            "helixscreen": "v1.1.0-rc.3 -> v1.1.6 (installer 4c3bbed, staging list)",
+            "recipe": "creator5_zmod_update",
+            "behavior_sha256": "08986064fb57e35c3b39399b52963b85b01206ef26c9b0ddbb4659a3d21a2101"
           }
         ]
       }
@@ -358,7 +443,7 @@
       }
     }
   },
-  "min_app_version": "0.2.0",
+  "min_app_version": "0.2.1",
   "notes": [
     "Each verified run records the behavior_sha256 (manifest-lint --digests) of the recipe as it ran, at the installer commit the run used. A recipe whose behavior changed since is listed in awaiting_rerun: CI lints it, the signing lint refuses it.",
     "Restore recipes are published unverified: the lint requires one per printer, and no app path reaches them yet.",
