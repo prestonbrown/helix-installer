@@ -463,6 +463,22 @@ async fn a_forgex_install_shows_through_its_release_info() {
 }
 
 #[tokio::test]
+async fn a_forgex_install_left_behind_on_a_printer_now_on_zmod_does_not_count() {
+    let mr = FakeMoonraker::new();
+    forgex_without_update_manager_entry(&mr);
+    mr.set_objects_list("10.0.0.9", json!({"objects": ["zmod", "extruder"]}));
+    mr.set_json_file(
+        "10.0.0.9",
+        RELEASE_INFO_DIR,
+        "release_info.json",
+        forgex_release_info(),
+    );
+    let f = probe_host(&mr, &Host::new("10.0.0.9")).await.unwrap();
+    assert!(!f.contains_key("helix_installed"), "{f:?}");
+    assert!(!f.contains_key("helix_version"), "{f:?}");
+}
+
+#[tokio::test]
 async fn no_release_info_means_not_installed() {
     let mr = FakeMoonraker::new();
     forgex_without_update_manager_entry(&mr);

@@ -288,7 +288,13 @@ async fn installed_facts(mr: &dyn Moonraker, host: &Host, f: &mut Facts) {
     if let Some(z) = &zmod {
         f.insert(ZMOD_HELIX_FACT.to_string(), Value::Bool(z.shown));
     }
-    for dir in RELEASE_INFO_DIRS {
+    // Z-Mod runs HelixScreen from its own folder and shares `mod_data` with Forge-X, so there the
+    // file can only be what a Forge-X install left behind.
+    let on_zmod = f
+        .get("klipper_objects")
+        .and_then(Value::as_array)
+        .is_some_and(|o| o.iter().any(|n| n == "zmod"));
+    for dir in RELEASE_INFO_DIRS.iter().filter(|_| !on_zmod) {
         let Ok(info) = mr.json_file(host, dir, RELEASE_INFO_FILE).await else {
             continue;
         };
