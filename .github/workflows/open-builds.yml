@@ -21,10 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, files: darwin-universal-dmg}
-          - {os: macos-15-intel, files: darwin-universal-dmg}
-          - {os: windows-latest, files: windows-x64-nsis}
-          - {os: windows-latest, files: windows-x64-msi}
+          - {os: windows-latest, files: windows-x64-nsis, try: 1}
+          - {os: windows-latest, files: windows-x64-nsis, try: 2}
+          - {os: windows-2022, files: windows-x64-nsis, try: 3}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -70,8 +69,11 @@ jobs:
           $A = [System.Windows.Automation.AutomationElement]; $w = $A::FromHandle($app.MainWindowHandle)
           $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Update and restart')
           $b = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+          function State($t) { "$(Get-Date -Format HH:mm:ss) $t version $(Ver) file $((Get-Item $exe).LastWriteTime) processes: " + ((Get-Process | Where-Object { $_.Path -match 'Helix|Temp' } | ForEach-Object { "$($_.Id) $($_.Path)" }) -join '; ') }
+          "button found: $($b -ne $null) enabled $($b.Current.IsEnabled)"; State 'before press'
           $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-          for ($n = 0; $n -lt 60; $n++) { if ((Ver) -like "$env:EXPECT*") { break }; Start-Sleep 2 }
+          for ($n = 0; $n -lt 40; $n++) { if ($n -lt 12 -or $n % 8 -eq 0) { State "after press"; Shot "s$n" }; if ((Ver) -like "$env:EXPECT*") { break }; Start-Sleep 2 }
+          Get-ChildItem "$env:APPDATA","$env:LOCALAPPDATA" -Recurse -Depth 3 -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object FullName -match 'helix' | ForEach-Object { $_.FullName; Get-Content $_.FullName -Tail 20 }
           Start-Sleep 20; Shot 'after'
           $now = Get-Process $name -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id
           "after: $(Ver) pid $($now.Id)"; $bad = 0
@@ -81,5 +83,5 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: update-${{ matrix.files }}-${{ matrix.os }}
+          name: update-${{ matrix.files }}-${{ matrix.try }}
           path: out
