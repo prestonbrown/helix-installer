@@ -5,6 +5,7 @@ use helix_installer_core::facts::Facts;
 use helix_installer_core::manifest::{Login, Manifest, Step};
 use helix_installer_core::run_state::{recipe_sha256, DoneKind, RunState, RunStatus};
 use helix_installer_core::runner::{Event, Input, Prompt, Runner};
+use helix_installer_core::steps::wait_for::HELIX_RUNNING;
 use helix_installer_core::steps::{StepCtx, StepHandler, StepOutcome};
 use helix_installer_core::transport::fake::FakeSerial;
 use helix_installer_core::transport::fake::{
@@ -1738,7 +1739,7 @@ async fn wait_for_helix_service_falls_back_to_pidof_over_a_held_login() {
     f.moonraker
         .set_system_info(ADDR, json!({ "system_info": { "service_state": {} } }));
     f.ssh.accept(ADDR, "root", PASSWORD);
-    f.ssh.on_command("pidof helix-screen", out("1234\n"));
+    f.ssh.on_command(HELIX_RUNNING, out("1234\n"));
     let m = manifest(json!([
         { "type": "ssh_login", "logins": [{ "user": "root", "password": PASSWORD }] },
         { "type": "wait_for", "target": "helix_service", "timeout_s": 10, "message": "w" }
@@ -1746,7 +1747,7 @@ async fn wait_for_helix_service_falls_back_to_pidof_over_a_held_login() {
     let mut r = Runner::new(f.env(), m, state("run1", json!({})))
         .with_handler("ssh_login", Arc::new(TestLogin));
     assert!(matches!(settle(&mut r, None).await, Event::Done));
-    assert!(f.ssh.commands().contains(&"pidof helix-screen".to_string()));
+    assert!(f.ssh.commands().contains(&HELIX_RUNNING.to_string()));
 }
 
 #[tokio::test]

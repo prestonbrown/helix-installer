@@ -929,7 +929,6 @@
         {
           "when": {
             "state": "helix",
-            "helix_update_entry": "true",
             "zmod_helix": "false"
           },
           "recipe": "creator5_show_helix"
@@ -1904,7 +1903,7 @@
     "ad5x_show_helix": [
       {
         "type": "info",
-        "text": "HelixScreen is installed, and the printer shows FlashForge's own screen. This turns HelixScreen on as the printer's screen. The printer restarts."
+        "text": "HelixScreen is installed, but the printer shows another screen. This turns HelixScreen on as the printer's screen. The printer restarts."
       },
       {
         "type": "ssh_login",
@@ -1922,6 +1921,18 @@
         "timeout_s": 300,
         "message": "Waiting for Klipper on the printer to be ready.",
         "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/install-ad5x/"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -x /usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen && echo yes || echo no",
+        "fact": "helix_files"
+      },
+      {
+        "type": "require",
+        "fact": "helix_files",
+        "equals": "true",
+        "reason": "HelixScreen's files are not on this printer yet, so turning it on would leave the screen blank. Restart the printer, then search again.",
+        "doc": "https://helixscreen.org/guide/install-ad5x/"
       },
       {
         "type": "moonraker_gcode",
@@ -2997,7 +3008,7 @@
     "creator5_show_helix": [
       {
         "type": "info",
-        "text": "HelixScreen is installed, and the printer shows Z-Mod's own screen. This turns HelixScreen on as the printer's screen. The printer restarts."
+        "text": "HelixScreen is installed, but the printer shows another screen. This turns HelixScreen on as the printer's screen. The printer restarts."
       },
       {
         "type": "ssh_login",
@@ -3015,6 +3026,18 @@
         "timeout_s": 300,
         "message": "Waiting for Klipper on the printer to be ready.",
         "help": "If the printer's screen shows an error, follow the guide: https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
+      },
+      {
+        "type": "probe",
+        "ssh": "test -x /usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen && echo yes || echo no",
+        "fact": "helix_files"
+      },
+      {
+        "type": "require",
+        "fact": "helix_files",
+        "equals": "true",
+        "reason": "HelixScreen's files are not on this printer yet, so turning it on would leave the screen blank. Restart the printer, then search again.",
+        "doc": "https://helixscreen.org/guide/easy-installer-unsupported/#flashforge-creator-5"
       },
       {
         "type": "moonraker_gcode",

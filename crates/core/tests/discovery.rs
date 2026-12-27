@@ -549,13 +549,13 @@ async fn zmods_helix_setting_shows_a_beta_install_with_its_version_unknown() {
 }
 
 #[tokio::test]
-async fn zmod_with_helix_off_or_its_stock_screen_on_is_not_an_install() {
-    // Z-Mod keeps `helix = 1` when DISPLAY_ON brings the stock screen back.
+async fn zmod_showing_its_stock_screen_still_counts_an_install_that_helix_names() {
+    // DISPLAY_ON brings the stock screen back and keeps `helix = 1`.
     for (display_off, helix) in [("1", "0"), ("0", "1")] {
         let mr = FakeMoonraker::new();
         zmod_beta_install(&mr, display_off, helix);
         let f = probe_host(&mr, &Host::new("10.0.0.7")).await.unwrap();
-        assert!(!f.contains_key("helix_installed"), "{f:?}");
+        assert_eq!(f.contains_key("helix_installed"), helix == "1", "{f:?}");
         assert_eq!(f["zmod_helix"], json!(false));
     }
 }

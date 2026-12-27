@@ -212,9 +212,16 @@ pub const ZMOD_VARIABLES_FILE: &str = "variables.cfg";
 /// printer has no Z-Mod settings file.
 pub const ZMOD_HELIX_FACT: &str = "zmod_helix";
 
-/// Whether Z-Mod's `variables.cfg` has HelixScreen on: `helix = 1`, and not `display_off = 0`,
-/// which shows the stock screen whatever `helix` says. The file names no version.
-pub fn zmod_helix_on(variables: &str) -> bool {
+/// What Z-Mod's `variables.cfg` says about HelixScreen. The file names no version.
+pub struct ZmodHelix {
+    /// `helix = 1`: HelixScreen is installed and picked as the replacement screen.
+    pub installed: bool,
+    /// It is also the screen shown: `display_off = 0` brings the stock screen back and leaves
+    /// `helix` alone.
+    pub shown: bool,
+}
+
+pub fn zmod_helix(variables: &str) -> ZmodHelix {
     let value = |key: &str| {
         variables
             .lines()
@@ -222,7 +229,11 @@ pub fn zmod_helix_on(variables: &str) -> bool {
             .find(|(k, _)| k.trim() == key)
             .map(|(_, v)| v.trim())
     };
-    value("helix") == Some("1") && value("display_off") != Some("0")
+    let installed = value("helix") == Some("1");
+    ZmodHelix {
+        installed,
+        shown: installed && value("display_off") != Some("0"),
+    }
 }
 
 /// The facts a HelixScreen `release_info.json` gives: installed, and the version it names.

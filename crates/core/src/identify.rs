@@ -167,6 +167,9 @@ pub fn choose_for(m: &Manifest, printer_id: &str, f: &Facts) -> Option<Identifie
     Some(choose_recipe(printer, f))
 }
 
+/// Z-Mod's macro that turns a plugin on, which its versions before 1.7.5 lack.
+const ZMOD_PLUGIN_MACRO: &str = "gcode_macro _PLUGIN_TOGGLE";
+
 /// A printer with no matching choice always refuses; `fallback.refuse` is not consulted. One
 /// the list can update but not install from scratch says so, since that is the usual reason.
 fn refuse(printer: &Printer) -> Identified {
@@ -174,7 +177,14 @@ fn refuse(printer: &Printer) -> Identified {
         .recipes
         .iter()
         .any(|c| matches!(c.when.get("state"), Some(Cond::Exact(s)) if s == "helix"));
-    let reason = if updates {
+    let installs_through_zmod = printer.recipes.iter().any(|c| {
+        matches!(c.when.get("klipper_objects"),
+            Some(Cond::Contains { contains, .. }) if contains == ZMOD_PLUGIN_MACRO)
+    });
+    let reason = if installs_through_zmod {
+        "the installer sets up HelixScreen on this printer only with Z-Mod 1.7.5 or newer on it"
+            .to_string()
+    } else if updates {
         "the installer can update HelixScreen on this printer, but can't do a first install yet"
             .to_string()
     } else {

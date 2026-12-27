@@ -179,7 +179,7 @@ const WORKS_INSTEAD: Record<string, string> = {
   sovol: "Install by hand, or run HelixScreen as a remote screen.",
   "elegoo-neptune-4": "Run HelixScreen as a remote screen on a separate touchscreen device.",
   "elegoo-centauri-carbon": "Flash COSMOS firmware first, then run this installer again. Stock firmware can't run it.",
-  "flashforge-creator-5": "Z-Mod and Reforge bring HelixScreen with them. Update it from those.",
+  "flashforge-creator-5": "With Z-Mod, update Z-Mod to 1.7.5 or newer, then search again. Reforge brings its own HelixScreen: update it from there.",
   "anycubic-kobra": "Needs community firmware such as Rinkhals, then a remote screen or an on-device install.",
 };
 

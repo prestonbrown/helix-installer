@@ -264,6 +264,10 @@ async fn poll(ctx: &mut StepCtx<'_>, target: WaitTarget) -> Poll {
 /// Moonraker's service state where it has one; otherwise `pidof` over the held SSH login.
 /// A printer whose Moonraker answers without listing the service, with no login held, can
 /// only be judged by the user; one whose Moonraker does not answer may still be rebooting.
+/// Exits 0 when a HelixScreen process runs from a program file that is still in place. An
+/// update replaces the file, so a process whose file is deleted is the version on its way out.
+pub const HELIX_RUNNING: &str = r#"for p in $(pidof helix-screen); do case "$(readlink /proc/$p/exe 2>/dev/null)" in *"(deleted)") ;; *) exit 0;; esac; done; exit 1"#;
+
 async fn helix_service(ctx: &mut StepCtx<'_>) -> Poll {
     let info = ctx.env.moonraker.system_info(ctx.host).await;
     let moonraker_answered = info.is_ok();
@@ -284,7 +288,7 @@ async fn helix_service(ctx: &mut StepCtx<'_>) -> Poll {
         };
     }
     let ran = match ctx.ssh().await {
-        Ok(s) => s.exec("pidof helix-screen", None, PIDOF_TIMEOUT).await,
+        Ok(s) => s.exec(HELIX_RUNNING, None, PIDOF_TIMEOUT).await,
         Err(e) => Err(e),
     };
     match ran {

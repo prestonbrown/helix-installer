@@ -21,6 +21,7 @@ use helix_installer_core::steps::helix_install::INSTALLED_VERSION_PROBE;
 use helix_installer_core::steps::keep_gcodes::{
     restore_script, set_aside_pending, set_aside_script,
 };
+use helix_installer_core::steps::wait_for::HELIX_RUNNING;
 #[cfg(target_os = "linux")]
 use helix_installer_core::steps::RESTORES_TO_FACT;
 use helix_installer_core::transport::fake::FakeSerial;
@@ -102,7 +103,7 @@ impl Rig {
         let ssh = FakeSsh::new();
         ssh.set_fallback(|cmd| match cmd {
             "id -u" => out("0\n", 0),
-            "pidof helix-screen" => out("1234\n", 0),
+            HELIX_RUNNING => out("1234\n", 0),
             _ => out("", 127),
         });
         let rig = Rig {
@@ -349,7 +350,7 @@ async fn generic_install_asks_for_the_login_and_installs_for_the_cpu() {
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "pi", "raspberry");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         "sudo -n true" => out("", 1),
         _ => out("", 127),
@@ -384,7 +385,7 @@ async fn generic_update_on_the_voron_passes_update_and_stays_on_stable() {
     rig.publish(Channel::Beta, "1.1.0-beta.10");
     rig.ssh.accept(ADDR, "biqu", "biqu");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         "sudo -n true" => out("", 0),
         c if c == board_probe() => out("yes\n", 0),
@@ -493,7 +494,7 @@ async fn qidi_install_warns_about_studio_then_falls_back_to_mks_with_sudo() {
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "mks", "makerbase");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         QIDI_HELIX_PROBE => out("no\n", 0),
         "sudo -n true" => out("", 1),
@@ -525,7 +526,7 @@ async fn qidi_install_tries_qidi_first() {
     rig.ssh.accept(ADDR, "qidi", "qiditech");
     rig.ssh.accept(ADDR, "mks", "makerbase");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         QIDI_HELIX_PROBE => out("no\n", 0),
         "sudo -n true" => out("", 0),
@@ -1475,7 +1476,11 @@ fn ad5x_plugin_gcodes() -> Vec<(String, String)> {
     .to_vec()
 }
 
+const ZMOD_HELIX_FILES: &str =
+    "test -x /usr/data/.mod/.zmod/srv/helixscreen/bin/helix-screen && echo yes || echo no";
+
 fn ad5x_ssh(rig: &Rig) {
+    rig.ssh.on_command(ZMOD_HELIX_FILES, out("yes\n", 0));
     rig.ssh.accept(ADDR, "root", "root");
     rig.ssh.script_job(vec![("", Some(0))]);
 }
@@ -2189,7 +2194,7 @@ async fn a_forgex_install_restarts_the_printer_and_ends_only_once_helixscreen_ru
             .expect("a restart");
         let seen = cmds
             .iter()
-            .rposition(|c| c == "pidof helix-screen")
+            .rposition(|c| c == HELIX_RUNNING)
             .expect("a check");
         assert!(install < reboot && reboot < seen, "{recipe_id}: {cmds:?}");
         assert_eq!(other_jobs(&rig).len(), 1, "{:?}", other_jobs(&rig));
@@ -2199,7 +2204,7 @@ async fn a_forgex_install_restarts_the_printer_and_ends_only_once_helixscreen_ru
 #[tokio::test]
 async fn a_forgex_install_whose_helixscreen_never_starts_is_not_done() {
     let rig = forgex_rig();
-    rig.ssh.on_command("pidof helix-screen", out("", 1));
+    rig.ssh.on_command(HELIX_RUNNING, out("", 1));
     let m = staging();
     let picked = identify_as(&m, "ad5m", &fleet("ad5m_forgex"));
     let mut r = rig.runner(&m, &picked, fleet("ad5m_forgex"));
@@ -2721,7 +2726,7 @@ async fn a_cb1_voron_whose_board_is_not_whitelisted_is_refused_before_any_change
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "biqu", "biqu");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         c if c == board_probe() => out("no\n", 0),
         _ => out("", 127),
@@ -3688,7 +3693,7 @@ fn qidi_rig(helix_there: bool) -> Rig {
     let rig = Rig::new();
     rig.ssh.accept(ADDR, "mks", "makerbase");
     rig.ssh.set_fallback(move |cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         "sudo -n true" => out("", 1),
         QIDI_HELIX_PROBE => out(if helix_there { "yes\n" } else { "no\n" }, 0),
@@ -3726,7 +3731,7 @@ async fn a_stable_install_is_refused_before_any_change_until_helixscreen_1_1() {
     rig.publish(Channel::Stable, "1.0.5");
     rig.ssh.accept(ADDR, "pi", "raspberry");
     rig.ssh.set_fallback(|cmd| match cmd {
-        "pidof helix-screen" => out("1234\n", 0),
+        HELIX_RUNNING => out("1234\n", 0),
         "id -u" => out("1000\n", 0),
         "sudo -n true" => out("", 1),
         _ => out("", 127),
@@ -3987,9 +3992,13 @@ async fn a_creator5_with_z_mod_and_no_helixscreen_gets_it_as_a_plugin() {
     moonraker_answers_on(&rig, json!({ "objects": objects }), "mips");
     ad5x_ssh(&rig);
     let mut r = rig.runner(&m, &picked, f);
-    let trace = drive(&mut r, showing_answers).await;
+    let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
     assert_eq!(rig.moonraker.gcodes(), ad5x_plugin_gcodes());
+    assert!(rig
+        .ssh
+        .commands()
+        .contains(&AD5X_MOONRAKER_RESTART.to_string()));
     assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
 }
 
@@ -4006,7 +4015,7 @@ async fn creator5_switch_screen_updates_through_moonraker_then_turns_the_stock_d
     let m = staging();
     let picked = identify(&m, &f);
     let mut r = rig.runner(&m, &picked, f);
-    let trace = drive(&mut r, showing_answers).await;
+    let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
     assert_eq!(
         rig.moonraker.gcodes(),
@@ -4028,7 +4037,7 @@ async fn creator5_update_only_updates_through_moonraker_and_restore_turns_the_di
     let m = staging();
     let picked = identify(&m, &f);
     let mut r = rig.runner(&m, &picked, f.clone());
-    let trace = drive(&mut r, showing_answers).await;
+    let trace = drive(&mut r, next_only).await;
     assert!(trace.done(), "{:?}", trace.end);
     assert!(rig.moonraker.gcodes().is_empty());
     assert_eq!(rig.moonraker.upgrades(), vec!["helixscreen".to_string()]);
@@ -4051,6 +4060,59 @@ async fn creator5_update_only_updates_through_moonraker_and_restore_turns_the_di
         rig.moonraker.gcodes(),
         vec![(ADDR.to_string(), "DISPLAY_ON".to_string())]
     );
+}
+
+/// A beta install has no update entry; switched back to the stock screen, it is turned on again
+/// as it is, never replaced by the stable release.
+#[tokio::test]
+async fn a_switched_back_creator5_is_turned_on_without_an_update_when_its_files_are_there() {
+    let m = staging();
+    let mut f = creator5_beta_facts();
+    f.insert("zmod_helix".into(), json!(false));
+    f.get_mut("klipper_objects")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .push(json!("gcode_macro _PLUGIN_TOGGLE"));
+    let picked = identify(&m, &f);
+    assert_eq!(
+        picked,
+        recipe(
+            "flashforge_creator5",
+            StartState::Helix(String::new()),
+            "creator5_show_helix"
+        )
+    );
+    for there in [true, false] {
+        let rig = Rig::new();
+        moonraker_answers_on(
+            &rig,
+            json!({ "objects": f["klipper_objects"].clone() }),
+            "mips",
+        );
+        ad5x_ssh(&rig);
+        rig.ssh.on_command(
+            ZMOD_HELIX_FILES,
+            out(if there { "yes\n" } else { "no\n" }, 0),
+        );
+        let mut r = rig.runner(&m, &picked, f.clone());
+        let trace = drive(&mut r, next_only).await;
+        assert!(rig.moonraker.upgrades().is_empty());
+        if there {
+            assert!(trace.done(), "{:?}", trace.end);
+            assert_eq!(
+                rig.moonraker.gcodes(),
+                vec![(ADDR.to_string(), "DISPLAY_OFF HELIX=1".to_string())]
+            );
+        } else {
+            assert!(
+                matches!(&trace.end, Event::Refused { .. }),
+                "{:?}",
+                trace.end
+            );
+            assert!(rig.moonraker.gcodes().is_empty());
+        }
+    }
 }
 
 fn u1_facts(helix: bool) -> Facts {

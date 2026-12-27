@@ -35,7 +35,10 @@ pub async fn gcode(ctx: &mut StepCtx<'_>, script: &str) -> StepOutcome {
             ));
             StepOutcome::Done
         }
-        Err(e) => StepOutcome::failed(format!("Moonraker did not run {script}: {e}")),
+        Err(e) => StepOutcome::failed(format!(
+            "Moonraker did not run {script}: {e}. If the printer has restarted, it may have a new \
+             address: search for printers again."
+        )),
     }
 }
 
