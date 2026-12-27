@@ -11,19 +11,19 @@ permissions:
   actions: read
 
 env:
-  # The release.yml run whose installers are updated, and the version they must come back as.
-  RELEASE_RUN: "51908528401"
-  EXPECT: "0.2.1"
+  # The release.yml run whose installers are opened.
+  RELEASE_RUN: "52162496775"
 
 jobs:
-  updates:
+  downloads:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: windows-latest, files: windows-x64-nsis, try: 1}
-          - {os: windows-latest, files: windows-x64-nsis, try: 2}
-          - {os: windows-2022, files: windows-x64-nsis, try: 3}
+          - {os: macos-latest, files: darwin-universal-dmg}
+          - {os: macos-15-intel, files: darwin-universal-dmg}
+          - {os: windows-latest, files: windows-x64-nsis}
+          - {os: windows-latest, files: windows-x64-msi}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -32,56 +32,40 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$RELEASE_RUN" -n ${{ matrix.files }} -D dl
-      - name: Update from inside the app (macOS)
+        run: |
+          gh run download "$RELEASE_RUN" -n ${{ matrix.files }} -D dl
+          find dl -type f
+      - name: Open the disk image (macOS)
         if: runner.os == 'macOS'
         run: |
-          mkdir -p out
-          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$(find dl -name '*.dmg')"
-          cp -R /tmp/dmg/*.app /Applications/; hdiutil detach /tmp/dmg
-          app=$(ls -d /Applications/HelixScreen*.app); bin=$(ls "$app"/Contents/MacOS/* | head -1); name=$(basename "$bin")
-          ver() { defaults read "$app/Contents/Info.plist" CFBundleShortVersionString; }
-          echo "before: $(ver)"; open "$app"; sleep 20; old=$(pgrep -f "$bin" | head -1); echo "pid $old"; screencapture -x out/before.png
-          # Answers macOS's local network question when it covers the window.
-          osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' || true
-          osascript e2e/open/mac.applescript "$name" click "Update and restart"
-          for _ in $(seq 60); do [ "$(ver)" = "$EXPECT" ] && break; sleep 2; done
-          sleep 20; screencapture -x out/after.png; now=$(pgrep -f "$bin" | head -1)
-          echo "after: $(ver) pid ${now:-none}"; codesign --verify --deep --strict "$app" && echo "signature holds"
-          bad=0
-          [ "$(ver)" = "$EXPECT" ] && echo "PASS updated" || { echo "FAIL updated"; bad=1; }
-          [ -n "$now" ] && [ "$now" != "$old" ] && echo "PASS came back by itself" || { echo "FAIL came back by itself"; bad=1; }
-          exit $bad
-      - name: Update from inside the app (Windows)
+          dmg=$(find dl -name '*.dmg')
+          # What a browser marks a download with: Gatekeeper judges only marked files.
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$dmg"
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$dmg"
+          cp -R /tmp/dmg/*.app /Applications/
+          hdiutil detach /tmp/dmg
+          app=$(ls -d /Applications/HelixScreen*.app)
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl -a -vv -t exec "$app"
+          bash e2e/open/mac.sh real "$app"
+      - name: Install and open (Windows)
         if: runner.os == 'Windows'
-        shell: powershell
+        shell: pwsh
         run: |
-          $f = Get-ChildItem dl -Recurse -File | Where-Object { $_.Extension -in '.exe','.msi' } | Select-Object -First 1
-          if ($f.Extension -eq '.msi') { Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn' -Wait } else { Start-Process $f.FullName -ArgumentList '/S' -Wait }
-          $exe = (Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Depth 3 -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'HelixScreen' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1).FullName
-          New-Item -ItemType Directory -Force out | Out-Null
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
-          function Shot($n) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$pwd\out\$n.png") }
-          function Ver { (Get-Item $exe).VersionInfo.ProductVersion }
-          $name = [IO.Path]::GetFileNameWithoutExtension($exe)
-          "before: $(Ver) $exe"
-          $app = Start-Process $exe -PassThru; Start-Sleep 20; $app.Refresh(); Shot 'before'
-          $A = [System.Windows.Automation.AutomationElement]; $w = $A::FromHandle($app.MainWindowHandle)
-          $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Update and restart')
-          $b = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
-          function State($t) { "$(Get-Date -Format HH:mm:ss) $t version $(Ver) file $((Get-Item $exe).LastWriteTime) processes: " + ((Get-Process | Where-Object { $_.Path -match 'Helix|Temp' } | ForEach-Object { "$($_.Id) $($_.Path)" }) -join '; ') }
-          "button found: $($b -ne $null) enabled $($b.Current.IsEnabled)"; State 'before press'
-          $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-          for ($n = 0; $n -lt 40; $n++) { if ($n -lt 12 -or $n % 8 -eq 0) { State "after press"; Shot "s$n" }; if ((Ver) -like "$env:EXPECT*") { break }; Start-Sleep 2 }
-          Get-ChildItem "$env:APPDATA","$env:LOCALAPPDATA" -Recurse -Depth 3 -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object FullName -match 'helix' | ForEach-Object { $_.FullName; Get-Content $_.FullName -Tail 20 }
-          Start-Sleep 20; Shot 'after'
-          $now = Get-Process $name -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id
-          "after: $(Ver) pid $($now.Id)"; $bad = 0
-          if ((Ver) -like "$env:EXPECT*") { 'PASS updated' } else { 'FAIL updated'; $bad = 1 }
-          if ($now) { 'PASS came back by itself' } else { 'FAIL came back by itself'; $bad = 1 }
-          exit $bad
+          $f = Get-ChildItem dl -Recurse -File | Where-Object Extension -in '.exe','.msi' | Select-Object -First 1
+          if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn' -Wait -PassThru }
+          else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
+          "installer exit code $($p.ExitCode)"
+          (Get-AuthenticodeSignature $f.FullName).Status
+          $app = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Depth 3 -Filter '*.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'HelixScreen' -and $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          $app.FullName
+          powershell -File e2e/open/windows.ps1 real $app.FullName real-${{ matrix.files }}
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: update-${{ matrix.files }}-${{ matrix.try }}
+          name: real-${{ matrix.files }}-${{ matrix.os }}
           path: out
